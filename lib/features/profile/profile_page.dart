@@ -1,18 +1,33 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/api.dart';
+import '../../core/error_text.dart';
+import '../../core/haptics.dart';
+import '../../core/image_url.dart';
 import '../../core/layout.dart';
+import '../../core/look.dart';
 import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/navigation.dart';
-import '../../core/parse.dart';
+import '../../core/paging.dart';
 import '../../core/session.dart';
 import '../../core/shell_tabs.dart';
+import '../../core/status_store.dart';
 import '../../core/unread_monitor.dart';
 import '../../core/version.dart';
 import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
-import '../../core/widgets/shell_top_bar.dart';
+import '../../core/widgets/pager_tail.dart';
+import '../../core/widgets/refresh.dart';
+import '../../core/widgets/smart_image.dart';
+import '../../core/widgets/status_card_host.dart';
+import '../../core/widgets/transitions.dart';
+import '../../core/widgets/user_marks.dart';
+import '../../core/widgets/viewer_hero.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -22,9 +37,32 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
-  User? _user = WeiboApi.instance.cachedSelfProfile()?.user;
+  UserProfile? _profile = WeiboApi.instance.cachedSelfProfile();
+  ProfileExtras? _extras;
+  PagingController<Status>? _posts;
+  String? _postsUid;
+
   bool _loading = false;
+
+  /// Something was posted or edited elsewhere; the next time this tab is shown the posts follow.
+  bool _feedDirty = false;
+
+  Object? _error;
   DateTime? _loadedAt;
+
+  /// Bumped whenever a load is abandoned (logout, an account switch), so its answer cannot land
+  /// on the page after the state it was asked for is gone.
+  int _generation = 0;
+
+  final ScrollController _scroll = ScrollController();
+
+  /// 0 with the header open, 1 once only the bar is left.
+  final ValueNotifier<double> _folded = ValueNotifier<double>(0);
+
+  double? _headerHeight;
+
+  /// How far the header travels before it is under the bar; measured from the header's real height.
+  double _collapseExtent = 1;
 
   @override
   int get shellTab => 3;
@@ -33,51 +71,135 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   void initState() {
     super.initState();
     Session.instance.addListener(_sessionChanged);
-    if (Session.instance.state == SessionState.loggedIn) _loadUser();
+    StatusStore.instance.feedRevision.addListener(_feedChanged);
+    _scroll.addListener(_scrollMoved);
+    // No request here: this tab is built ahead of time offstage, and `onTabShown` is when the
+    // reader actually arrives.
   }
 
   @override
   void dispose() {
     Session.instance.removeListener(_sessionChanged);
+    StatusStore.instance.feedRevision.removeListener(_feedChanged);
+    _scroll.dispose();
+    _folded.dispose();
+    _posts?.dispose();
     super.dispose();
+  }
+
+  bool get _signedIn {
+    final session = Session.instance;
+    return session.state == SessionState.loggedIn || (session.state == SessionState.checking && _profile != null);
   }
 
   @override
   void onTabShown({required bool first}) {
+    if (Session.instance.state != SessionState.loggedIn) return;
     final last = _loadedAt;
-    if (last == null || DateTime.now().difference(last) > const Duration(minutes: 2)) _loadUser();
+    final stale = last == null || DateTime.now().difference(last) > const Duration(minutes: 2);
+    if (!stale && _feedDirty && _posts != null) {
+      _feedDirty = false;
+      unawaited(_posts!.refresh(background: true));
+      return;
+    }
+    if (stale || _feedDirty) {
+      _feedDirty = false;
+      unawaited(_sync(background: true));
+    }
   }
 
   void _sessionChanged() {
     final session = Session.instance;
     if (session.state == SessionState.loggedIn) {
-      if (_user != null && _user!.id != session.uid) setState(() => _user = null);
-      if (_loadedAt == null) _loadUser();
+      if (_profile != null && _profile!.user.id != session.uid) _reset();
+      if (currentShellTab.value == shellTab && _profile == null && _loadedAt == null) {
+        unawaited(_load());
+      }
     } else if (session.state == SessionState.loggedOut) {
-      setState(() {
-        _user = null;
-        _loading = false;
-        _loadedAt = null;
-      });
+      if (_profile != null || _extras != null || _posts != null) _reset();
     }
   }
 
-  Future<void> _loadUser() async {
+  /// A post or an edit just went through. Refresh now when the reader is here (the composer is a
+  /// page on top of this tab), otherwise remember it for [onTabShown].
+  void _feedChanged() {
+    _feedDirty = true;
+    if (currentShellTab.value != shellTab) return;
+    _feedDirty = false;
+    _posts?.refresh(background: true);
+  }
+
+  Future<void> _sync({required bool background}) async {
+    final hadPosts = _posts != null;
+    await _load();
+    if (hadPosts) await _posts?.refresh(background: background);
+  }
+
+  Future<void> _load() async {
     final uid = Session.instance.uid;
     if (uid == null || _loading) return;
-    setState(() => _loading = true);
+    final generation = ++_generation;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _ensurePosts(uid);
+    final extrasFuture = WeiboApi.instance.profileExtras(uid).catchError((Object _) => const ProfileExtras());
     try {
-      final user = await WeiboApi.instance.user(uid);
-      if (mounted && user != null) {
+      final profile = await WeiboApi.instance.userProfile(uid);
+      if (!mounted || generation != _generation) return;
+      if (profile == null) {
+        setState(() => _error = ApiException('个人资料暂时没加载出来'));
+      } else {
         setState(() {
-          _user = user;
+          _profile = profile;
           _loadedAt = DateTime.now();
         });
       }
-    } catch (_) {
+      final extras = await extrasFuture;
+      if (!mounted || generation != _generation) return;
+      setState(() => _extras = extras);
+    } catch (error) {
+      if (mounted && generation == _generation) setState(() => _error = error);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _generation) setState(() => _loading = false);
     }
+  }
+
+  void _ensurePosts(String uid) {
+    if (_posts != null && _postsUid == uid) return;
+    _posts?.dispose();
+    final pager = PagingController<Status>(
+      fetch: (cursor) => WeiboApi.instance.userTimeline(uid, cursor),
+      id: (status) => status.id,
+      remember: StatusStore.instance.remember,
+    );
+    setState(() {
+      _posts = pager;
+      _postsUid = uid;
+    });
+    unawaited(pager.refresh());
+  }
+
+  void _reset() {
+    _generation++;
+    _posts?.dispose();
+    setState(() {
+      _profile = null;
+      _extras = null;
+      _posts = null;
+      _postsUid = null;
+      _error = null;
+      _loadedAt = null;
+      _loading = false;
+      _feedDirty = false;
+    });
+  }
+
+  Future<bool> _refresh() async {
+    if (Session.instance.uid == null) return true;
+    await _load();
+    return await _posts?.refresh() ?? _loadedAt != null;
   }
 
   Future<void> _logout() async {
@@ -87,15 +209,117 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         title: const Text('退出登录'),
         content: const Text('退出后需要重新登录微博，确定退出吗？'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('退出')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('退出'),
+          ),
         ],
       ),
     );
-    if (confirmed == true) {
-      await Session.instance.logout();
-      await UnreadMonitor.instance.refresh(immediately: true);
+    if (confirmed != true) return;
+    await Session.instance.logout();
+    await UnreadMonitor.instance.refresh(immediately: true);
+  }
+
+  void _openAvatar(User user) {
+    final url = user.avatarUrl;
+    if (url == null) return;
+    openImage(
+      context,
+      media: [Media.image(avatarLarge(url), previewUrl: url)],
+      heroTag: _avatarTag,
+    );
+  }
+
+  void _scrollMoved() {
+    if (!_scroll.hasClients) return;
+    final next = (_scroll.position.pixels / _collapseExtent).clamp(0.0, 1.0);
+    if ((next - _folded.value).abs() > 0.001) _folded.value = next;
+  }
+
+  Future<void> _openHeader() async {
+    if (!_scroll.hasClients) return;
+    Haptic.selection.play();
+    await _scroll.animateTo(
+      0,
+      duration: InfMotion.push,
+      curve: InfMotion.emphasized,
+    );
+  }
+
+  void _headerMeasured(double height) {
+    if (!mounted || height == _headerHeight) return;
+    final top = MediaQuery.paddingOf(context).top;
+    setState(() {
+      _headerHeight = height;
+      _collapseExtent = math.max(height - top - kToolbarHeight, 1);
+    });
+  }
+
+  List<_QuickAction> _actions(BuildContext context) {
+    final uid = _profile?.user.id ?? Session.instance.uid;
+    void needsLogin(VoidCallback run) {
+      if (uid == null) {
+        openLogin(context);
+        return;
+      }
+      run();
     }
+
+    return [
+      _QuickAction(
+        icon: Icons.edit_note_rounded,
+        label: '草稿箱',
+        onTap: () => openDrafts(context),
+      ),
+      _QuickAction(
+        icon: Icons.article_outlined,
+        label: '我的微博',
+        onTap: () => needsLogin(() => openUser(context, uid!)),
+      ),
+      _QuickAction(
+        icon: Icons.history_rounded,
+        label: '浏览记录',
+        onTap: () => openViewed(context),
+      ),
+      _QuickAction(
+        icon: Icons.thumb_up_alt_outlined,
+        label: '赞过',
+        onTap: () => needsLogin(() => openLiked(context, uid!)),
+      ),
+      _QuickAction(
+        icon: Icons.people_outline_rounded,
+        label: '我的好友',
+        onTap: () => needsLogin(() => openFriends(context)),
+      ),
+      _QuickAction(
+        icon: Icons.tag_rounded,
+        label: '超话',
+        onTap: () => needsLogin(() => openSuperTopics(context)),
+      ),
+      _QuickAction(
+        icon: Icons.settings_outlined,
+        label: '设置',
+        onTap: () => openSettings(context),
+      ),
+      if (_signedIn)
+        _QuickAction(
+          icon: Icons.logout_rounded,
+          label: '退出登录',
+          onTap: () => _logout(),
+          danger: true,
+        )
+      else
+        _QuickAction(
+          icon: Icons.login_rounded,
+          label: '登录',
+          onTap: () => openLogin(context),
+        ),
+    ];
   }
 
   @override
@@ -103,259 +327,977 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     return AnimatedBuilder(
       animation: Session.instance,
       builder: (context, _) {
-        final scheme = Theme.of(context).colorScheme;
-        final session = Session.instance;
-        // While the session check runs, the account from last time is the best guess.
-        final signedIn = session.state == SessionState.loggedIn ||
-            (session.state == SessionState.checking && _user != null);
         return Scaffold(
           backgroundColor: Colors.transparent,
-          // The bar keeps its height when it leaves; the list is padded by it below instead.
-          extendBodyBehindAppBar: true,
-          appBar: ShellTopBar(child: AppBar(title: const Text('我'))),
-          // The padding has to be read below the Scaffold, which adds the bar's height to it.
-          body: Builder(
-            builder: (context) => ListView(
-            padding: EdgeInsets.only(
-              top: MediaQuery.paddingOf(context).top,
-              bottom: ShellLayout.clearance(context, 130) + MediaQuery.paddingOf(context).bottom,
-              left: contentGutter(context),
-              right: contentGutter(context),
-            ),
-            children: [
-              AnimatedSize(
-                duration: InfMotion.content,
-                curve: InfMotion.enter,
-                alignment: Alignment.topCenter,
-                child: AnimatedSwitcher(
-                  duration: InfMotion.content,
-                  child: signedIn || session.state == SessionState.checking
-                      ? _Header(
-                          key: const ValueKey('header'),
-                          user: _user,
-                          onRelations: (kind) {
-                            final uid = _user?.id ?? session.uid;
-                            if (uid != null) openRelations(context, uid: uid, kind: kind);
-                          },
-                        )
-                      : _LoggedOut(key: const ValueKey('login'), onLogin: () => openLogin(context)),
-                ),
-              ),
-              Divider(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-              _MenuTile(
-                icon: Icons.edit_note_rounded,
-                title: '草稿箱',
-                onTap: () => openDrafts(context),
-              ),
-              if (signedIn) ...[
-                _MenuTile(
-                  icon: Icons.article_outlined,
-                  title: '我的微博',
-                  onTap: () {
-                    final uid = _user?.id ?? session.uid;
-                    if (uid != null) openUser(context, uid);
-                  },
-                ),
-                _MenuTile(
-                  icon: Icons.history_rounded,
-                  title: '浏览记录',
-                  onTap: () => openViewed(context),
-                ),
-                _MenuTile(
-                  icon: Icons.thumb_up_alt_outlined,
-                  title: '赞过',
-                  onTap: () => openLiked(context, _user?.id ?? session.uid ?? ''),
-                ),
-                _MenuTile(
-                  icon: Icons.people_outline_rounded,
-                  title: '我的好友',
-                  onTap: () => openFriends(context),
-                ),
-                _MenuTile(
-                  icon: Icons.tag_rounded,
-                  title: '超话',
-                  onTap: () => openSuperTopics(context),
-                ),
-              ],
-              _MenuTile(
-                icon: Icons.settings_outlined,
-                title: '设置',
-                onTap: () => openSettings(context),
-              ),
-              if (session.state == SessionState.loggedIn) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: OutlinedButton(
-                    onPressed: _logout,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(44),
-                      foregroundColor: scheme.error,
-                      side: BorderSide(color: scheme.error.withValues(alpha: 0.4)),
-                    ),
-                    child: const Text('退出登录'),
+          body: InfRefreshIndicator(
+            onRefresh: _refresh,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                _posts?.onScroll(notification);
+                return false;
+              },
+              child: CustomScrollView(
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  _headerSliver(context),
+                  SliverToBoxAdapter(
+                    child: _QuickGrid(actions: _actions(context)),
                   ),
-                ),
-              ],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: Text(
-                  'INF $appVersion · 个人学习用的微博第三方客户端，通过网页版接口访问你自己的账号，与新浪微博官方无关。',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        height: 1.6,
-                      ),
-                ),
+                  SliverToBoxAdapter(child: _sectionHeader(context)),
+                  _postsSliver(context),
+                  SliverToBoxAdapter(child: _footer(context)),
+                ],
               ),
-            ],
-          ),
+            ),
           ),
         );
       },
     );
   }
+
+  Widget _headerSliver(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    final profile = _profile;
+    final Widget content;
+    if (profile != null) {
+      content = _ProfileHeader(
+        profile: profile,
+        extras: _extras,
+        topInset: top,
+        onAvatar: () => _openAvatar(profile.user),
+        onRelations: (kind) => openRelations(context, uid: profile.user.id, kind: kind),
+      );
+    } else if (Session.instance.state == SessionState.loggedOut) {
+      content = _LoggedOutHeader(
+        topInset: top,
+        onLogin: () => openLogin(context),
+      );
+    } else if (!_loading && _error != null) {
+      content = _FailedHeader(topInset: top, error: _error, onRetry: _load);
+    } else {
+      content = _HeaderSkeleton(topInset: top);
+    }
+    final header = SizeReporter(onHeight: _headerMeasured, child: content);
+    final openHeight = math.max(
+      (_headerHeight ?? top + kToolbarHeight + 240) - top,
+      kToolbarHeight,
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = InfChrome.of(context);
+    final bar = lookBarBackground(context) ?? ColoredBox(color: scheme.surface);
+    return ValueListenableBuilder<double>(
+      valueListenable: _folded,
+      child: header,
+      builder: (context, folded, header) {
+        final overCover = folded < 0.6;
+        final foreground = overCover ? Colors.white : scheme.onSurface;
+        final systemOverlayStyle = overCover
+            ? SystemUiOverlayStyle.light.copyWith(
+                statusBarColor: Colors.transparent,
+              )
+            : Theme.of(context).brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light.copyWith(
+                    statusBarColor: Colors.transparent,
+                  )
+                : SystemUiOverlayStyle.dark.copyWith(
+                    statusBarColor: Colors.transparent,
+                  );
+        return SliverAppBar(
+          pinned: true,
+          expandedHeight: openHeight,
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          shadowColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: foreground,
+          systemOverlayStyle: systemOverlayStyle,
+          title: Opacity(
+            opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
+            child: Text(
+              profile?.user.screenName ?? '我',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          flexibleSpace: _HeaderSpace(
+            header: header!,
+            folded: folded,
+            bar: bar,
+            barCanFade: chrome.panelsCanFade,
+            onTapBar: _openHeader,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sectionHeader(BuildContext context) {
+    final user = _profile?.user;
+    return ContentColumn(
+      child: SectionHeader(
+        title: '我的微博',
+        action: user == null
+            ? null
+            : TextButton(
+                onPressed: () => openUser(context, user.id),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('进入主页'),
+                    Icon(Icons.chevron_right_rounded, size: 18),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _postsSliver(BuildContext context) {
+    if (!_signedIn) {
+      return SliverToBoxAdapter(
+        child: _LoginPrompt(onLogin: () => openLogin(context)),
+      );
+    }
+    final pager = _posts;
+    if (pager == null) return const SliverToBoxAdapter(child: LoadingFooter());
+    return AnimatedBuilder(
+      animation: pager,
+      builder: (context, _) {
+        if (pager.items.isEmpty) {
+          final Widget state;
+          if (pager.error != null) {
+            state = Padding(
+              padding: const EdgeInsets.fromLTRB(24, 36, 24, 36),
+              child: ErrorView(error: pager.error, onRetry: pager.refresh),
+            );
+          } else if (pager.loading || pager.refreshedAt == null) {
+            state = const LoadingFooter();
+          } else {
+            state = const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36),
+              child: EmptyHint(text: '还没有发过微博', icon: Icons.edit_note_rounded),
+            );
+          }
+          return SliverToBoxAdapter(child: state);
+        }
+        final gutter = contentGutter(context);
+        return SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate((context, index) {
+              if (index == pager.items.length) return PagerTail(pager, gap: 24);
+              final status = pager.items[index];
+              return AppearIn(
+                key: ValueKey(status.id),
+                animate: pager.fresh.contains(status.id),
+                child: Column(
+                  children: [
+                    buildStatusCard(
+                      context,
+                      status,
+                      heroScope: 'me-${status.id}-$index',
+                    ),
+                    const Divider(),
+                  ],
+                ),
+              );
+            }, childCount: pager.items.length + 1),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _footer(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final gutter = contentGutter(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        gutter + 20,
+        18,
+        gutter + 20,
+        ShellLayout.clearance(context, 126) + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Text(
+        'INF $appVersion · 个人学习用的微博第三方客户端，通过网页版接口访问你自己的账号，与新浪微博官方无关。',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
+      ),
+    );
+  }
 }
 
-/// Keeps one layout whether or not the user has arrived yet: the name and counts start as
-/// placeholder bars of the same size and cross-fade into text, so nothing below them moves.
-class _Header extends StatelessWidget {
-  const _Header({super.key, required this.user, required this.onRelations});
+const _avatarTag = 'self-avatar';
 
-  final User? user;
+/// The two-row menu. Four cells to a row leaves one row for the ways into the account and one for
+/// its tools, and no cell changes width when another one's label wraps: it cannot, at one line.
+class _QuickGrid extends StatelessWidget {
+  const _QuickGrid({required this.actions});
+
+  final List<_QuickAction> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = InfChrome.of(context);
+    Widget row(List<_QuickAction> items) => Row(
+          children: [
+            for (final action in items) Expanded(child: _QuickTile(action: action)),
+          ],
+        );
+    return ContentColumn(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
+        child: Material(
+          color: chrome.fill(scheme, scheme.surfaceContainerLow, 0.9),
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              row(actions.sublist(0, 4)),
+              Divider(
+                height: 1,
+                thickness: 0.6,
+                indent: 14,
+                endIndent: 14,
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+              row(actions.sublist(4)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickAction {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool danger;
+}
+
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({required this.action});
+
+  final _QuickAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = InfChrome.of(context);
+    final color = action.danger ? scheme.error : scheme.primary;
+    return InkWell(
+      onTap: () {
+        Haptic.selection.play();
+        action.onTap();
+      },
+      child: SizedBox(
+        height: 82,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: chrome.fill(scheme, color, 0.1),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(action.icon, size: 21, color: color),
+            ),
+            const SizedBox(height: 7),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                action.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: action.danger ? scheme.error : scheme.onSurface,
+                      fontWeight: FontWeight.w500,
+                    ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The header sliding up under the bar as it folds, and the bar's own background coming in over it
+/// at the end. Folded, the bar is what opens it again.
+class _HeaderSpace extends StatelessWidget {
+  const _HeaderSpace({
+    required this.header,
+    required this.folded,
+    required this.bar,
+    required this.barCanFade,
+    required this.onTapBar,
+  });
+
+  final Widget header;
+  final double folded;
+  final Widget bar;
+  final bool barCanFade;
+  final VoidCallback onTapBar;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>()!;
+    final shift = settings.maxExtent - settings.currentExtent;
+    final barHeight = settings.minExtent;
+    // The header's own lower half reaches the bar well before the flexible space has finished
+    // folding, so the bar's fill has to start before that; otherwise the account facts and the
+    // counts show through the transparent toolbar while the page is still collapsing.
+    final barShown = ((folded - 0.45) / 0.25).clamp(0.0, 1.0);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned(top: -shift, left: 0, right: 0, child: header),
+        if (barShown > 0)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: barHeight,
+            child: IgnorePointer(
+              child: barCanFade
+                  ? Opacity(opacity: barShown, child: bar)
+                  : Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Glass cannot be faded (it would sample an empty layer and turn grey), so
+                        // a flat page-colour backing carries the fade and the glass arrives whole
+                        // once the bar is the only thing left.
+                        Opacity(
+                          opacity: barShown,
+                          child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                        ),
+                        if (barShown == 1) bar,
+                      ],
+                    ),
+            ),
+          ),
+        if (folded > 0.95)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: barHeight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: onTapBar,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+const _coverScrim = LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  colors: [Colors.black45, Colors.transparent, Colors.black38, Color(0xA8000000)],
+  stops: [0, 0.35, 0.7, 1],
+);
+
+class _CoverFallback extends StatelessWidget {
+  const _CoverFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary,
+            Color.lerp(scheme.primary, scheme.tertiary, 0.55)!,
+            scheme.tertiary,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({
+    required this.profile,
+    required this.extras,
+    required this.topInset,
+    required this.onAvatar,
+    required this.onRelations,
+  });
+
+  final UserProfile profile;
+  final ProfileExtras? extras;
+  final double topInset;
+  final VoidCallback onAvatar;
   final ValueChanged<RelationKind> onRelations;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final current = user;
-    final countStyle = Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
-    final Widget name = current == null
-        ? const SkeletonPulse(key: ValueKey('name-skeleton'), child: SkeletonBox(width: 130, height: 20))
-        : Text(
-            current.screenName,
-            key: const ValueKey('name'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22),
-          );
-    final Widget counts = current == null
-        ? const SkeletonPulse(key: ValueKey('counts-skeleton'), child: SkeletonBox(width: 180, height: 12))
-        : Wrap(
-            key: const ValueKey('counts'),
-            spacing: 15,
-            runSpacing: 3,
+    final textTheme = Theme.of(context).textTheme;
+    final user = profile.user;
+    final cover = extras?.coverUrl ?? profile.coverUrl;
+    final coverHeight = topInset + kToolbarHeight + 128;
+    final vip = extras?.vip;
+    final facts = extras?.facts ?? const <String>[];
+    final verifiedReason = profile.verifiedReason;
+    final gender = extras?.gender;
+    final badge = extras?.verified;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: coverHeight,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              GestureDetector(
-                onTap: () => onRelations(RelationKind.following),
-                child: _Count(text: '关注 ${compactCount(current.followingCount)}', style: countStyle),
+              if (cover == null) const _CoverFallback() else SmartImage(url: cover, fit: BoxFit.cover),
+              const DecoratedBox(
+                decoration: BoxDecoration(gradient: _coverScrim),
               ),
-              GestureDetector(
-                onTap: () => onRelations(RelationKind.followers),
-                child: _Count(text: '粉丝 ${compactCount(current.followersCount)}', style: countStyle),
-              ),
-              _Count(text: '微博 ${compactCount(current.statusesCount)}', style: countStyle),
-            ],
-          );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Row(
-        children: [
-          Avatar(url: current?.avatarUrl, size: 66, verified: current?.verified == true),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 30,
-                  child: AnimatedSwitcher(
-                    duration: InfMotion.content,
-                    layoutBuilder: _startAligned,
-                    child: name,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 14,
+                child: ContentColumn(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _CoverAvatar(user: user, onTap: onAvatar),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      user.screenName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.titleLarge?.copyWith(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        shadows: const [
+                                          Shadow(
+                                            color: Colors.black54,
+                                            blurRadius: 8,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (gender != null) ...[
+                                    const SizedBox(width: 5),
+                                    GenderMark(female: gender == 'f'),
+                                  ],
+                                  if (badge != null) ...[
+                                    const SizedBox(width: 4),
+                                    VerifiedMark(badge: badge),
+                                  ],
+                                  if (vip != null) ...[
+                                    const SizedBox(width: 4),
+                                    VipMark(vip: vip),
+                                  ],
+                                ],
+                              ),
+                              if (user.description.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  user.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.88),
+                                    height: 1.4,
+                                    shadows: const [
+                                      Shadow(
+                                        color: Colors.black45,
+                                        blurRadius: 6,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 3),
-                SizedBox(
-                  height: 18,
-                  child: AnimatedSwitcher(
-                    duration: InfMotion.content,
-                    layoutBuilder: _startAligned,
-                    child: counts,
+              ),
+            ],
+          ),
+        ),
+        ColoredBox(
+          color: scheme.surface,
+          child: ContentColumn(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (verifiedReason != null) ...[
+                    Text(
+                      verifiedReason,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (vip != null || facts.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        if (vip != null) _MemberChip(vip: vip),
+                        if (vip != null && facts.isNotEmpty) const SizedBox(width: 10),
+                        if (facts.isNotEmpty)
+                          Expanded(
+                            child: Text(
+                              facts.join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Wrap(
+                    spacing: 18,
+                    runSpacing: 6,
+                    children: [
+                      UserCount(
+                        label: '关注',
+                        value: user.followingCount,
+                        onTap: () => onRelations(RelationKind.following),
+                      ),
+                      UserCount(
+                        label: '粉丝',
+                        value: user.followersCount,
+                        onTap: () => onRelations(RelationKind.followers),
+                      ),
+                      UserCount(label: '微博', value: user.statusesCount),
+                      if (extras?.likes != null) UserCount(label: '获赞', value: extras!.likes!),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CoverAvatar extends StatelessWidget {
+  const _CoverAvatar({required this.user, required this.onTap});
+
+  final User user;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: user.avatarUrl == null ? null : onTap,
+      child: ViewerHero(
+        tag: _avatarTag,
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            shape: BoxShape.circle,
+            boxShadow: const [
+              BoxShadow(
+                color: Colors.black26,
+                blurRadius: 12,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Avatar(url: user.avatarUrl, size: 72),
+        ),
+      ),
+    );
+  }
+}
+
+class _MemberChip extends StatelessWidget {
+  const _MemberChip({required this.vip});
+
+  final VipIcon vip;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = InfChrome.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: chrome.fill(scheme, scheme.primary, 0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          VipMark(vip: vip, height: 14),
+          const SizedBox(width: 5),
+          Text(
+            vip.label ?? '微博会员',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderSkeleton extends StatelessWidget {
+  const _HeaderSkeleton({required this.topInset});
+
+  final double topInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final coverHeight = topInset + kToolbarHeight + 128;
+    return SkeletonPulse(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: coverHeight,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const SkeletonBox(radius: 0),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 14,
+                  child: ContentColumn(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          const SkeletonBox(width: 78, height: 78, radius: 39),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: const [
+                                SkeletonBox(width: 150, height: 22),
+                                SizedBox(height: 8),
+                                SkeletonBox(height: 12),
+                                SizedBox(height: 6),
+                                SkeletonBox(width: 190, height: 12),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
+            ),
+          ),
+          ColoredBox(
+            color: scheme.surface,
+            child: ContentColumn(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    SkeletonBox(width: 210, height: 12),
+                    SizedBox(height: 12),
+                    SkeletonBox(width: 250, height: 12),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
       ),
     );
   }
-
-  static Widget _startAligned(Widget? current, List<Widget> previous) => Stack(
-        alignment: AlignmentDirectional.centerStart,
-        children: [...previous, ?current],
-      );
 }
 
-/// A number that rolls over to its new value instead of being replaced in place.
-class _Count extends StatelessWidget {
-  const _Count({required this.text, this.style});
+class _LoggedOutHeader extends StatelessWidget {
+  const _LoggedOutHeader({required this.topInset, required this.onLogin});
 
-  final String text;
-  final TextStyle? style;
+  final double topInset;
+  final VoidCallback onLogin;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: InfMotion.content,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(begin: const Offset(0, 0.4), end: Offset.zero).animate(animation),
-          child: child,
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final coverHeight = topInset + kToolbarHeight + 128;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: coverHeight,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const _CoverFallback(),
+              const DecoratedBox(
+                decoration: BoxDecoration(gradient: _coverScrim),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 18,
+                child: ContentColumn(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 76,
+                          height: 76,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white54),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.person_rounded,
+                            size: 40,
+                            color: Colors.white70,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '未登录',
+                                style: textTheme.titleLarge?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  shadows: const [
+                                    Shadow(
+                                      color: Colors.black54,
+                                      blurRadius: 8,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '登录后，这里会显示你的主页背景、简介和会员信息',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.88),
+                                  height: 1.4,
+                                  shadows: const [
+                                    Shadow(
+                                      color: Colors.black45,
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
-      child: Text(text, key: ValueKey(text), style: style),
+        ColoredBox(
+          color: scheme.surface,
+          child: ContentColumn(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '登录微博，在这里看到你的主页和微博',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton(onPressed: onLogin, child: const Text('登录')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _LoggedOut extends StatelessWidget {
-  const _LoggedOut({super.key, required this.onLogin});
+class _FailedHeader extends StatelessWidget {
+  const _FailedHeader({
+    required this.topInset,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final double topInset;
+  final Object? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final coverHeight = topInset + kToolbarHeight + 128;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: coverHeight,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const _CoverFallback(),
+              const DecoratedBox(
+                decoration: BoxDecoration(gradient: _coverScrim),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 18,
+                child: ContentColumn(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 76,
+                          height: 76,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white54),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.person_off_outlined,
+                            size: 38,
+                            color: Colors.white70,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            '个人资料暂时没有加载出来',
+                            style: textTheme.titleMedium?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              shadows: const [
+                                Shadow(color: Colors.black54, blurRadius: 8),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ColoredBox(
+          color: scheme.surface,
+          child: ContentColumn(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+              child: ErrorView(error: error, onRetry: onRetry, compact: true),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LoginPrompt extends StatelessWidget {
+  const _LoginPrompt({required this.onLogin});
 
   final VoidCallback onLogin;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 26, 24, 26),
+      padding: const EdgeInsets.fromLTRB(24, 26, 24, 30),
       child: Column(
         children: [
+          Icon(
+            Icons.lock_outline_rounded,
+            size: 34,
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+          ),
+          const SizedBox(height: 10),
           Text(
-            '登录后，首页会显示你关注的人的微博',
-            style: Theme.of(context).textTheme.bodyMedium,
+            '登录后在这里看到你发过的微博',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 14),
           FilledButton(onPressed: onLogin, child: const Text('登录微博')),
         ],
       ),
-    );
-  }
-}
-
-class _MenuTile extends StatelessWidget {
-  const _MenuTile({required this.icon, required this.title, required this.onTap});
-
-  final IconData icon;
-  final String title;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(icon, size: 22),
-      title: Text(title),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-      onTap: onTap,
     );
   }
 }

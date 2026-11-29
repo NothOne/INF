@@ -193,4 +193,54 @@ extension WeiboApiWeiboCom on WeiboApi {
         referer: Session.loginUrl,
         whole: true,
       ));
+
+  /// Whether this account may edit this post right now, answered with the post as Weibo has it.
+  ///
+  /// A refusal arrives as `{ok: 0, message}` — "not your own weibo!", the daily or the 100-edit
+  /// quota, a post that carried an ad — and that sentence is what the reader is shown, so this is
+  /// asked before the editor opens rather than after the new words are written. A successful check
+  /// can still carry `tip_message`: Weibo sending the reader to its own client to finish the job.
+  Future<Status> editCheck(String statusId) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('编辑微博要用 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    final root = asMap(await _getWeiboCom(
+      'statuses/checkCanEdit',
+      {'mid': statusId},
+      referer: 'https://weibo.com/detail/$statusId',
+      whole: true,
+    ));
+    final tip = textOf(root?['tip_message']);
+    if (tip != null && tip.isNotEmpty) throw ApiException(tip);
+    final status = toStatus(root?['status']);
+    if (status == null) throw ApiException('这条微博现在不能编辑');
+    return status;
+  }
+
+  /// A post's 编辑记录: every version of its words, newest first, with the changes of who could see
+  /// it in between — see [parseEditHistory].
+  ///
+  /// Weibo pages the list, but the whole record is one screen's worth of reading and a post can be
+  /// edited 100 times at most, so the pages are read here instead of by the page's list. The bound
+  /// is the reason the loop cannot run away: Weibo's own editor stops at 100 edits.
+  Future<List<EditRecord>> editHistory(String statusId) async {
+    final records = <EditRecord>[];
+    for (var page = 1; page <= 8; page++) {
+      final root = await _getWeiboComOrVisitor((cookie, xsrf) async => await _getPublic(
+            'https://weibo.com/ajax/statuses/editHistory',
+            query: {'mid': statusId, 'page': '$page'},
+            referer: 'https://weibo.com/detail/$statusId',
+            cookie: cookie,
+            xsrf: xsrf,
+            whole: true,
+          ));
+      final pageRecords = parseEditHistory(root);
+      if (pageRecords.isEmpty) break;
+      records.addAll(pageRecords);
+      final total = intOf(asMap(root)?['total']);
+      if (total == null || records.length >= total) break;
+    }
+    return records;
+  }
 }

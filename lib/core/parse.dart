@@ -66,6 +66,9 @@ Status? toStatus(dynamic element) {
   final convertedText = rich.text;
   final links = _mergeUrlStructImages(json, rich.links);
   final pageInfo = asMap(json['page_info']);
+  // Parsed before the outer media is decided: weibo.com's copy of a repost repeats the quoted
+  // post's video in the repost's own `page_info`, and that video belongs to the quoted block.
+  final repost = toStatus(json['retweeted_status']);
   final mixed = _mediaFromMixMedia(json);
   final List<Media> media;
   if (mixed.isNotEmpty) {
@@ -79,7 +82,9 @@ Status? toStatus(dynamic element) {
     media = <Media>[...images];
   }
   final video = _videoFrom(pageInfo);
-  if (video != null && !media.any((m) => m.kind == MediaKind.video && _videoKey(m.url) == _videoKey(video.url))) {
+  if (video != null &&
+      !_quotedHasVideo(repost, video) &&
+      !media.any((m) => m.kind == MediaKind.video && _videoKey(m.url) == _videoKey(video.url))) {
     media.add(video);
   }
 
@@ -99,7 +104,7 @@ Status? toStatus(dynamic element) {
     createdAt: parseWeiboTime(textOf(json['created_at'])),
     source: sourceText == null ? null : weiboHtmlToText(sourceText).trim(),
     media: media,
-    repostOf: toStatus(json['retweeted_status']),
+    repostOf: repost,
     repostsCount: countOf(json['reposts_count']),
     commentsCount: countOf(json['comments_count']),
     likesCount: countOf(json['attitudes_count']),
@@ -123,6 +128,8 @@ Status? toStatus(dynamic element) {
     region: textOf(json['region_name']),
     pinned: intOf(json['isTop']) == 1 ||
         (textOf(asMap(json['title'])?['text'])?.contains('置顶') ?? false),
+    editCount: intOf(json['edit_count']) ?? 0,
+    visibleType: intOf(asMap(json['visible'])?['type']),
   );
 }
 
@@ -435,6 +442,18 @@ Status mergeStatusDetails(Status base, Status supplemental) {
 String _videoKey(String url) {
   final uri = Uri.tryParse(url);
   return uri == null ? url : '${uri.host}${uri.path}';
+}
+
+/// Whether [video] belongs to the quoted post or to one it quotes in turn. Weibo's weibo.com copy
+/// hangs that video's `page_info` on the repost as well, so without this the same video was drawn
+/// twice: once under the repost, which does not own it, and again inside the quoted block.
+bool _quotedHasVideo(Status? quoted, Media video) {
+  for (var current = quoted; current != null; current = current.repostOf) {
+    if (current.media.any((m) => m.kind == MediaKind.video && _videoKey(m.url) == _videoKey(video.url))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 Media? _videoFrom(Map<String, dynamic>? pageInfo) {
@@ -1578,6 +1597,46 @@ List<RecommendChannel> parseRecommendChannels(dynamic data) {
 List<Status> parseHotTimeline(dynamic data) =>
     asList(asMap(data)?['statuses']).map(toStatus).whereType<Status>().toList();
 
+/// weibo.com's `statuses/editHistory`: every version of a post's words, and every change of who
+/// could see it, newest first.
+///
+/// The versions are full status objects (`id: -1` on all of them, which is why they must not be
+/// filed into `Entities`). A change of visibility is not a version at all: it carries
+/// `history_type: 2`, the time it happened in `modify_visible_at`, and Weibo's own sentence
+/// ("从好友圈变为公开") in `text`.
+List<EditRecord> parseEditHistory(dynamic data) {
+  final records = <EditRecord>[];
+  for (final element in asList(asMap(data)?['statuses'])) {
+    final entry = asMap(element);
+    if (entry == null) continue;
+    if (intOf(entry['history_type']) == 2) {
+      final sentence = weiboHtmlToText(textOf(entry['text']) ?? '').trim();
+      records.add(
+        EditRecord(
+          createdAt: parseWeiboTime(
+            textOf(entry['modify_visible_at']) ?? textOf(entry['created_at']),
+          ),
+          visibleChange: sentence.isEmpty ? '可见范围有变化' : sentence,
+        ),
+      );
+      continue;
+    }
+    final version = toStatus(entry);
+    if (version == null) continue;
+    records.add(
+      EditRecord(
+        createdAt: version.createdAt,
+        text: version.text,
+        links: version.links,
+        images: version.media
+            .where((media) => media.kind == MediaKind.image)
+            .toList(),
+      ),
+    );
+  }
+  return records;
+}
+
 int? _hexColor(String? hex) {
   final value = hex?.trim().replaceFirst('#', '');
   if (value == null || (value.length != 6 && value.length != 8)) return null;
@@ -1788,7 +1847,13 @@ VipIcon? vipIconOf(Map<String, dynamic> user) {
       : boolOf(user['svip'])
           ? ('svip', 10, 54 / 42)
           : ('vip', 7, 1.0);
-  return VipIcon('https://h5.sinaimg.cn/upload/108/1866/2022/11/02/${kind}_${rank.clamp(1, top)}.png', aspect);
+  return VipIcon(
+    'https://h5.sinaimg.cn/upload/108/1866/2022/11/02/${kind}_${rank.clamp(1, top)}.png',
+    aspect,
+    kind: kind,
+    // The artwork stops short of the top levels; the label still says what Weibo reports.
+    level: rank,
+  );
 }
 
 /// weibo.com's plain lists of posts, `{list}`: the profile search.

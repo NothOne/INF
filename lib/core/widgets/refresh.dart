@@ -137,7 +137,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
         }
         if (notification.depth == _activeDepth) {
           _dragOffset += -notification.overscroll;
-          _updateDrag(notification.metrics.viewportDimension);
+          _updateDrag();
         }
       }
       return false;
@@ -155,7 +155,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
         }
         if (notification.depth == _activeDepth) {
           _dragOffset = (_dragOffset - delta).clamp(0.0, double.infinity);
-          _updateDrag(notification.metrics.viewportDimension);
+          _updateDrag();
         }
       } else if (_activeDepth == notification.depth && _dragOffset > 0) {
         if (notification.dragDetails == null) {
@@ -172,7 +172,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
           if (_dragOffset == 0) {
             _cancel();
           } else {
-            _updateDrag(notification.metrics.viewportDimension);
+            _updateDrag();
           }
         }
       }
@@ -191,8 +191,11 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
     return false;
   }
 
-  void _updateDrag(double viewport) {
-    final commit = InfRefreshIndicator.commitDistance(viewport);
+  /// The distance comes from the window, not from [ScrollMetrics.viewportDimension]: inside a
+  /// [NestedScrollView] the inner list's viewport is the screen minus the header, so a post with a
+  /// tall card made the same pull need 40dp on the detail page and 120dp on the home list.
+  void _updateDrag() {
+    final commit = InfRefreshIndicator.commitDistance(MediaQuery.sizeOf(context).height);
     final ratio = _dragOffset / commit;
     _position.value = (ratio / _maxOvershootFactor).clamp(0.0, 1.0);
     _threshold.update(ratio);

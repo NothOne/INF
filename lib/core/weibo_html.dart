@@ -20,7 +20,10 @@ String weiboHtmlToText(String html) => weiboHtmlToRichText(html).text;
 /// those links: their own words (a place's name, a super topic, 抽奖详情) and kind.
 ({String text, Map<String, WeiboLink> links}) weiboHtmlToRichText(String html) {
   final links = <String, WeiboLink>{};
-  final withoutAnchors = html.replaceFirst(voiceStub, '').replaceAllMapped(_anchorRegex, (match) {
+  // weibo.com leaves a 「展开」 control inside a truncated long post's text; it belongs to that
+  // page, not to the words, and reading it as text would put it into an edit's prefill.
+  final withoutExpand = html.replaceAll(_expandSpan, '');
+  final withoutAnchors = withoutExpand.replaceFirst(voiceStub, '').replaceAllMapped(_anchorRegex, (match) {
     final attributes = match.group(1) ?? '';
     final body = match.group(2) ?? '';
     final href = _attribute(attributes, 'href');
@@ -229,7 +232,24 @@ Media mediaFromPicId(String pid, {String? host}) {
   );
 }
 
+/// The ids of a post's own pictures, recovered from their addresses.
+///
+/// An edit has to hand the pictures back by id (`pic_id`) or Weibo takes them away, and the app
+/// only ever sees them as addresses. Pictures whose address yields no id are left out — a caller
+/// that must not lose any checks the count first.
+List<String> pictureIdsOf(Iterable<Media> media) => [
+      for (final item in media)
+        if (item.kind == MediaKind.image) ?picIdOfUrl(item.url),
+    ];
+
 final _anchorRegex = RegExp(r'<a\b([^>]*)>(.*?)</a\s*>', caseSensitive: false, dotAll: true);
+
+/// `<span class="expand">展开</span>`, weibo.com's marker that a long post is cut here.
+final _expandSpan = RegExp(
+  r'<span\b[^>]*\bclass\s*=\s*["\x27][^"\x27]*\bexpand\b[^"\x27]*["\x27][^>]*>.*?</span\s*>',
+  caseSensitive: false,
+  dotAll: true,
+);
 final _surlTextRegex = RegExp(
   r'<span\b[^>]*class\s*=\s*["\x27][^"\x27]*\bsurl-text\b[^"\x27]*["\x27][^>]*>(.*?)</span\s*>',
   caseSensitive: false,

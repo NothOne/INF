@@ -9,11 +9,14 @@ import '../../core/error_text.dart';
 import '../../core/haptics.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
+import '../../core/navigation.dart';
+import '../../core/parse.dart';
 import '../../core/prefs.dart';
 import '../../core/status_store.dart';
 import '../../core/temp_files.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/compose_options.dart';
+import '../../core/widgets/image_grid.dart';
 import '../../core/widgets/mention_picker.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/topic_picker.dart';
@@ -25,6 +28,7 @@ class ComposePage extends StatefulWidget {
     this.statusId,
     this.draftId,
     this.initialText,
+    this.editing,
   });
 
   final DraftType type;
@@ -33,6 +37,10 @@ class ComposePage extends StatefulWidget {
 
   /// Prefilled text for a new post, e.g. the hashtag of the topic it was started from.
   final String? initialText;
+
+  /// The post being rewritten when this is an edit, already checked and with its whole text. Null
+  /// for every other visit to this page.
+  final Status? editing;
 
   @override
   State<ComposePage> createState() => _ComposePageState();
@@ -56,6 +64,13 @@ class _ComposePageState extends State<ComposePage> {
   final EmojiKeyboard _emoji = EmojiKeyboard();
   String? _error;
 
+  /// The pictures the edited post already has. An edit hands them back by id instead of touching
+  /// them, so they are drawn read-only rather than in the picker's local-file grid.
+  List<Media> _keptImages = const [];
+
+  /// The words the edited post came with, for telling a real change from a page opened and closed.
+  String? _originalText;
+
   /// What the publish is doing right now, shown above the toolbar. `_uploadProgress` is the video's
   /// byte progress; null makes the bar indeterminate, which is what 「正在发布…」 is.
   double? _uploadProgress;
@@ -65,18 +80,23 @@ class _ComposePageState extends State<ComposePage> {
   DraftType get _type => widget.type;
   bool get _isOriginal => _type == DraftType.original;
   bool get _isRepost => _type == DraftType.repost;
+  bool get _isEdit => widget.editing != null;
 
   /// Whether the request this page is about to send can be answered with a captcha.
   ///
   /// Read from `endpoints.dart` rather than decided here: whether Weibo can ask for a captcha is a
   /// property of the endpoint, and this page is the one place the reader is about to lose a draft
-  /// to one, so it says so up front.
+  /// to one, so it says so up front. An edit is weibo.com's write and never raises one.
   bool get _mayNeedCaptcha =>
-      (_isRepost ? Endpoint.repost : Endpoint.postStatus).captchaRisk;
+      !_isEdit && (_isRepost ? Endpoint.repost : Endpoint.postStatus).captchaRisk;
   int get _length => _text.text.characters.length;
-  bool get _hasContent => _text.text.trim().isNotEmpty || _images.isNotEmpty || _videoPath != null;
+  bool get _hasContent =>
+      _text.text.trim().isNotEmpty || _images.isNotEmpty || _videoPath != null || _keptImages.isNotEmpty;
   bool get _canSend {
     if (_loading || _busy || _length > 2000) return false;
+    // An edit is only worth saving when something actually changed: Weibo counts every one against
+    // a 100-edit allowance.
+    if (_isEdit) return _hasContent && _text.text.trim() != (_originalText ?? '').trim();
     // A repost goes out with no words at all — Weibo fills in 转发微博 itself — so the button stays
     // live there and this is only the original post's rule.
     if (_isRepost) return true;
@@ -116,7 +136,13 @@ class _ComposePageState extends State<ComposePage> {
   }
 
   Future<void> _load() async {
-    if (widget.draftId != null) {
+    final editing = widget.editing;
+    if (editing != null) {
+      _originalText = editing.text;
+      _text.text = editing.text;
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      _keptImages = editing.media.where((media) => media.kind == MediaKind.image).toList();
+    } else if (widget.draftId != null) {
       final draft = Prefs.instance.drafts.where((d) => d.id == widget.draftId).firstOrNull;
       if (draft != null) {
         _draftId = draft.id;
@@ -192,6 +218,11 @@ class _ComposePageState extends State<ComposePage> {
   /// a disabled-looking button that does nothing reads as a bug, and swapping one attachment for
   /// another without being asked would throw away what the reader picked.
   void _onPickImage() {
+    if (_isEdit) {
+      Haptic.error.play();
+      showMessage(context, '编辑时只能改文字，换图请用微博官方客户端');
+      return;
+    }
     if (_videoPath != null) {
       Haptic.error.play();
       showMessage(context, '图片和视频不能同时发布');
@@ -317,14 +348,42 @@ class _ComposePageState extends State<ComposePage> {
     setState(() {
       _busy = true;
       _error = null;
-      _uploadStage = _videoPath != null
-          ? '上传视频 0%'
-          : _images.isEmpty
-              ? '正在发布…'
-              : '上传图片 1/${_images.length}';
+      _uploadStage = _isEdit
+          ? '正在保存…'
+          : _videoPath != null
+              ? '上传视频 0%'
+              : _images.isEmpty
+                  ? '正在发布…'
+                  : '上传图片 1/${_images.length}';
       _uploadProgress = null;
     });
     try {
+      if (_isEdit) {
+        final status = widget.editing!;
+        final content = _text.text.trim();
+        final saved = await WeiboApi.instance.editStatus(
+          status.id,
+          content,
+          picIds: pictureIdsOf(_keptImages),
+          visibleType: status.visibleType,
+        );
+        // The words just written are the post now, even when they are shorter than what was
+        // stored — which is why this replaces rather than merges. The whole text is known, so
+        // there is nothing left for the detail page to fetch either.
+        StatusStore.instance.replaceEdited(status.copyWith(
+          text: content,
+          editCount: (saved?.editCount ?? 0) > status.editCount ? saved!.editCount : status.editCount + 1,
+          isLongText: false,
+        ));
+        StatusStore.instance.bumpFeed();
+        if (!mounted) return;
+        Haptic.success.play();
+        final bar = infSnackBar(context, const Text('已保存修改'));
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).pop();
+        messenger.showSnackBar(bar);
+        return;
+      }
       if (_isRepost) {
         // A repost with pictures goes through weibo.com's own composer, which is the only one of
         // the two that accepts them.
@@ -384,6 +443,26 @@ class _ComposePageState extends State<ComposePage> {
   }
 
   Future<void> _requestClose() async {
+    // An edit is not a draft: leaving with it unsaved only means the post keeps its old words.
+    if (_isEdit) {
+      if (_text.text.trim() == (_originalText ?? '').trim()) {
+        Navigator.of(context).pop();
+        return;
+      }
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('放弃这次编辑？'),
+          content: const Text('改动还没有保存，这条微博仍会是原来的内容。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('继续编辑')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('放弃')),
+          ],
+        ),
+      );
+      if (discard == true && mounted) Navigator.of(context).pop();
+      return;
+    }
     if (!_hasContent) {
       await _removeDraft();
       if (mounted) Navigator.of(context).pop();
@@ -411,15 +490,20 @@ class _ComposePageState extends State<ComposePage> {
     if (action != null && action != 'cancel' && mounted) Navigator.of(context).pop();
   }
 
-  String get _title => switch (_type) {
-        DraftType.original => '发微博',
-        DraftType.repost => '转发微博',
-      };
+  String get _title => _isEdit
+      ? '编辑微博'
+      : switch (_type) {
+          DraftType.original => '发微博',
+          DraftType.repost => '转发微博',
+        };
 
-  String get _placeholder => switch (_type) {
-        DraftType.original => '分享新鲜事…',
-        DraftType.repost => _target == null ? '说说分享心得…' : '说点什么…（可以不写）',
-      };
+  String get _placeholder {
+    if (_isEdit) return '修改这条微博…';
+    return switch (_type) {
+      DraftType.original => '分享新鲜事…',
+      DraftType.repost => _target == null ? '说说分享心得…' : '说点什么…（可以不写）',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -455,7 +539,7 @@ class _ComposePageState extends State<ComposePage> {
                 child: FilledButton(
                   onPressed: _canSend ? _send : null,
                   style: FilledButton.styleFrom(minimumSize: const Size(64, 36)),
-                  child: const Text('发布'),
+                  child: Text(_isEdit ? '保存' : '发布'),
                 ),
               ),
           ],
@@ -481,7 +565,7 @@ class _ComposePageState extends State<ComposePage> {
                           TextField(
                             controller: _text,
                             focusNode: _focus,
-                            minLines: _isOriginal ? 6 : 4,
+                            minLines: _isOriginal || _isEdit ? 6 : 4,
                             maxLines: null,
                             keyboardType: TextInputType.multiline,
                             style: Theme.of(context).textTheme.titleMedium?.copyWith(height: 1.45),
@@ -508,6 +592,34 @@ class _ComposePageState extends State<ComposePage> {
                             _ComposeImageGrid(
                               images: _images,
                               onRemove: (index) => setState(() => _images.removeAt(index)),
+                            ),
+                          ],
+                          if (_isEdit) ...[
+                            if (_keptImages.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              StatusImageGrid(
+                                media: _keptImages,
+                                statusId: 'edit-${widget.editing!.id}',
+                                onOpen: (media, index, heroTag) =>
+                                    openImage(context, media: media, index: index, heroTag: heroTag),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.lock_outline_rounded, size: 14, color: scheme.onSurfaceVariant),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    '只能修改文字，图片和可见范围保持不变',
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                          fontSize: 12,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                           if (_error != null)
@@ -548,9 +660,9 @@ class _ComposePageState extends State<ComposePage> {
                   ),
                   if (_uploadStage != null)
                     _PublishProgress(value: _uploadProgress, stage: _uploadStage!),
-                  _optionStrip(context),
+                  if (!_isEdit) _optionStrip(context),
                   _Toolbar(
-                    showVideo: _isOriginal,
+                    showVideo: _isOriginal && !_isEdit,
                     emojiOpen: _emoji.open,
                     emojiVisible: _emoji.boardVisible,
                     count: _length,

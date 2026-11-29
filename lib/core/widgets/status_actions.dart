@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../api.dart';
+import '../error_text.dart';
 import '../haptics.dart';
 import '../media_save.dart';
 import '../models.dart';
 import '../native.dart';
-import '../navigation.dart' show openWeb;
+import '../navigation.dart' show openEditHistory, openEditStatus, openWeb;
+import '../parse.dart';
 import '../relation_store.dart';
 import '../session.dart';
 import '../share.dart';
@@ -88,6 +91,22 @@ List<StatusAction> statusActions(
       label: '复制链接',
       run: () async => copy(statusLink(status.id)),
     ),
+    // Only the post's own author can rewrite it, and only for a while — Weibo decides that, so the
+    // row is shown for one's own posts and tapping it asks before the editor opens.
+    if (own)
+      StatusAction(
+        icon: Icons.edit_outlined,
+        label: '编辑微博',
+        startsGroup: true,
+        run: () => _openEditor(context, current),
+      ),
+    if (current.editCount > 0)
+      StatusAction(
+        icon: Icons.history_rounded,
+        label: '查看编辑记录',
+        startsGroup: !own,
+        run: () async => openEditHistory(context, current),
+      ),
     if (onLongImage != null)
       StatusAction(
         icon: Icons.article_outlined,
@@ -129,6 +148,56 @@ List<StatusAction> statusActions(
       ),
     ],
   ];
+}
+
+/// Opens the editor for one of the reader's own posts.
+///
+/// Weibo decides whether a post may still be edited (its own 100-edit quota, a post that carried
+/// an ad, a post older than the feature itself), so that is asked first and its answer is what the
+/// reader sees instead of a refusal after writing. A long post is a second thing to get right: a
+/// card only carries the six-line cut, and saving that would replace the post with the cut, so the
+/// whole text is fetched before the editor opens.
+Future<void> _openEditor(BuildContext context, Status status) async {
+  final blocked = _editBlockedReason(status);
+  if (blocked != null) {
+    Haptic.error.play();
+    showMessage(context, blocked);
+    return;
+  }
+  try {
+    final fresh = await WeiboApi.instance.editCheck(status.id);
+    var editable = fresh;
+    if (fresh.isLongText) {
+      // Asked of the API rather than the store: the store's copy may predate an edit made
+      // somewhere else, and writing it back would undo that edit.
+      final whole = await WeiboApi.instance.longText(status.id);
+      if (whole == null) throw ApiException('没有取到这条长微博的全文，暂时不能编辑');
+      editable = fresh.copyWith(text: whole.text, links: whole.links, isLongText: false);
+    }
+    if (!context.mounted) return;
+    await openEditStatus(context, editable);
+  } catch (error) {
+    if (!context.mounted) return;
+    Haptic.error.play();
+    showMessage(context, friendlyError(error));
+  }
+}
+
+/// What INF cannot carry through an edit, in the reader's words.
+///
+/// Weibo's own editor keeps a post's video, article or product while the words change; INF's sends
+/// only words and pictures, so a post with any of those would come back without them. Pictures are
+/// kept by id, so one whose address yields no id would be the same loss.
+String? _editBlockedReason(Status status) {
+  if (status.media.any((media) => media.kind == MediaKind.video) || status.audio != null) {
+    return '带视频或音频的微博请在微博官方客户端编辑';
+  }
+  if (status.article != null) return '带头条文章的微博请在微博官方客户端编辑';
+  final pictures = status.media.where((media) => media.kind == MediaKind.image).toList();
+  if (pictureIdsOf(pictures).length != pictures.length) {
+    return '这条微博的图片认不出来，编辑会丢图，请在微博官方客户端编辑';
+  }
+  return null;
 }
 
 /// Saves every picture under a post, saying how many made it.

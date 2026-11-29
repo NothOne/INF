@@ -7,6 +7,7 @@ import '../haptics.dart';
 import '../image_url.dart';
 import '../models.dart';
 import '../motion.dart';
+import '../playback.dart';
 import 'smart_image.dart';
 
 String _clock(Duration duration) {
@@ -32,8 +33,6 @@ class AudioCard extends StatefulWidget {
 }
 
 class _AudioCardState extends State<AudioCard> {
-  static _AudioCardState? _current;
-
   VideoPlayerController? _controller;
   bool _loading = false;
   bool _failed = false;
@@ -64,6 +63,7 @@ class _AudioCardState extends State<AudioCard> {
   @override
   void initState() {
     super.initState();
+    Playback.instance.register(this, _makeQuiet);
     // A voice post from m.weibo.cn has neither a playable address nor its transcript.
     if (widget.audio.voice && widget.audio.url.isEmpty) _fetch();
   }
@@ -82,7 +82,7 @@ class _AudioCardState extends State<AudioCard> {
 
   @override
   void dispose() {
-    if (_current == this) _current = null;
+    Playback.instance.release(this);
     _controller?.removeListener(_onTick);
     _controller?.dispose();
     super.dispose();
@@ -129,7 +129,7 @@ class _AudioCardState extends State<AudioCard> {
       if (controller.value.isPlaying) {
         await controller.pause();
       } else {
-        _takeOver();
+        Playback.instance.claim(this);
         await controller.play();
       }
       return;
@@ -152,7 +152,7 @@ class _AudioCardState extends State<AudioCard> {
       }
       opened.addListener(_onTick);
       _controller = opened;
-      _takeOver();
+      Playback.instance.claim(this);
       final seek = _pendingSeek;
       _pendingSeek = null;
       if (seek != null) await opened.seekTo(seek);
@@ -165,11 +165,7 @@ class _AudioCardState extends State<AudioCard> {
     }
   }
 
-  void _takeOver() {
-    final previous = _current;
-    if (previous != null && previous != this) previous._controller?.pause();
-    _current = this;
-  }
+  void _makeQuiet() => _controller?.pause();
 
   @override
   Widget build(BuildContext context) {

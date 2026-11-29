@@ -160,6 +160,36 @@ void main() {
     });
   });
 
+  group('buildWeiboComEditFields', () {
+    test('an edit carries the mid it rewrites and the post\'s own visibility', () {
+      final fields = buildWeiboComEditFields(statusId: 's1', content: '改好的话', visibleType: 6);
+      expect(fields['mid'], 's1');
+      expect(fields['content'], '改好的话');
+      expect(fields['visible'], '6');
+      expect(fields.containsKey('pic_id'), isFalse);
+      expect(fields.containsKey('need_transcode'), isFalse);
+      expect(fields.containsKey('media'), isFalse);
+      expect(fields.containsKey('mblog_statement'), isFalse);
+    });
+
+    test('the pictures it already has go back by id, GIFs as GIFs', () {
+      // Position 21 of a Weibo picture id is its format letter.
+      final gif = '${List.filled(21, '0').join()}g30pv19zdpq';
+      final fields = buildWeiboComEditFields(statusId: 's1', content: 'x', picIds: ['a', gif]);
+      final pics = jsonDecode(fields['pic_id']!) as List;
+      expect(pics, [
+        {'type': 'image/jpeg', 'pid': 'a'},
+        {'type': 'image/gif', 'pid': gif},
+      ]);
+      expect(fields['need_transcode'], '1');
+    });
+
+    test('an unknown visibility is left out rather than sent as public', () {
+      final fields = buildWeiboComEditFields(statusId: 's1', content: 'x');
+      expect(fields.containsKey('visible'), isFalse);
+    });
+  });
+
   group('Draft JSON', () {
     test('a draft keeps its visibility, declaration and video across a round trip', () {
       final draft = Draft(

@@ -55,6 +55,48 @@ void main() {
       expect(status.source, '微博网页版');
       expect(status.createdAt.year, 2025);
     });
+
+    test('how often it was edited, and who could see it, survive the parse', () {
+      // 「已编辑」 and 编辑记录 are drawn from the count; an edit sends the visibility back so it
+      // cannot quietly change the audience.
+      expect(status.editCount, 16);
+      expect(status.visibleType, 0);
+    });
+  });
+
+  group('a post\'s edits: weibo.com statuses/editHistory', () {
+    final records = parseEditHistory(Fixture.load('edit_history').root);
+
+    test('a change of audience and the versions around it come in one list, newest first', () {
+      expect(records, hasLength(3));
+      expect(records[0].isVisibilityChange, isTrue);
+      expect(records[1].isVisibilityChange, isFalse);
+      expect(records[2].isVisibilityChange, isFalse);
+      expect(records[1].createdAt.isAfter(records[2].createdAt), isTrue);
+    });
+
+    test('a change of audience is Weibo\'s own sentence, at the time it was recorded', () {
+      expect(records.first.visibleChange, '从好友圈变为公开');
+      // The event time is `modify_visible_at` (14:34:19 +0800), not the entry's `created_at`.
+      expect(records.first.createdAt.toUtc(), DateTime.utc(2026, 11, 26, 6, 34, 19));
+      expect(records.first.images, isEmpty);
+    });
+
+    test('a version keeps its words and its pictures', () {
+      final version = records[1];
+      expect(version.text, startsWith('#厉娜强直性脊柱炎#'));
+      expect(version.text, isNot(contains('<a ')));
+      // A version carries its pictures as `mix_media_info`, the same blocks a post's own answer
+      // uses, so the grid draws them without another request.
+      expect(version.images, hasLength(2));
+      expect(version.images.first.url, contains('sinaimg.cn/'));
+      expect(version.images.first.url, contains('a93e75acly1ijfkzq13jjj20u01pc47t'));
+    });
+
+    test('the first version is the post as published, without the pictures added later', () {
+      expect(records.last.images, isEmpty);
+      expect(records.last.text, startsWith('#厉娜强直性脊柱炎#'));
+    });
   });
 
   group('comments: m.weibo.cn comments/hotflow', () {

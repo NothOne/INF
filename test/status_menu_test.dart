@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inf_flutter/core/entities.dart';
+import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/prefs.dart';
+import 'package:inf_flutter/core/session.dart';
 import 'package:inf_flutter/core/widgets/status_actions.dart';
 import 'package:inf_flutter/core/widgets/status_menu_geometry.dart';
 import 'package:inf_flutter/core/widgets/status_menu_route.dart';
@@ -198,6 +201,53 @@ void main() {
       expect(destructive.destructive, isTrue);
     });
   });
+  group('editing rows follow who wrote the post and whether it was edited', () {
+    Status post({String author = 'me', int editCount = 0}) => Status(
+          id: 's1',
+          author: User(id: author, screenName: '某人'),
+          text: '正文',
+          createdAt: DateTime(2026),
+          editCount: editCount,
+        );
+
+    Future<List<StatusAction>> rows(WidgetTester tester, Status status) async {
+      late List<StatusAction> actions;
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          actions = statusActions(context, status);
+          return const SizedBox();
+        }),
+      ));
+      return actions;
+    }
+
+    setUp(() {
+      Entities.instance.clear();
+      Session.instance.uid = 'me';
+    });
+    tearDown(() => Session.instance.uid = null);
+
+    testWidgets('only the author is offered the editor', (tester) async {
+      expect((await rows(tester, post())).map((action) => action.label), contains('编辑微博'));
+      final other = (await rows(tester, post(author: 'someone-else'))).map((action) => action.label);
+      expect(other, isNot(contains('编辑微博')));
+    });
+
+    testWidgets('编辑记录 is offered to anyone when the post has been edited', (tester) async {
+      final clean = (await rows(tester, post())).map((action) => action.label);
+      expect(clean, isNot(contains('查看编辑记录')));
+
+      final own = (await rows(tester, post(editCount: 2))).map((action) => action.label).toList();
+      expect(own, containsAll(['编辑微博', '查看编辑记录']));
+
+      final edited = (await rows(tester, post(author: 'someone-else', editCount: 3)))
+          .map((action) => action.label)
+          .toList();
+      expect(edited, contains('查看编辑记录'));
+      expect(edited, isNot(contains('编辑微博')));
+    });
+  });
+
   group('a row runs on a tap, never on the lift that opened the menu', () {
     testWidgets('opening and letting go runs nothing', (tester) async {
       var ran = 0;

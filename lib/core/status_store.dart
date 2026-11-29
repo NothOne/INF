@@ -332,6 +332,18 @@ class StatusStore extends ChangeNotifier {
   /// for untouched posts.
   void seed(Status status) => remember(status);
 
+  /// Files the version this device just saved on Weibo's side, and forgets the whole text that was
+  /// fetched before the edit: the detail page puts that text back over whatever is stored, so a
+  /// post edited down to a sentence would otherwise still open as the long one.
+  Status replaceEdited(Status status) {
+    _longTexts.remove(status.id);
+    _longTextRequests.remove(status.id);
+    final stored = Entities.instance.replace(status);
+    _touch(status.id);
+    notifyListeners();
+    return stored;
+  }
+
   /// Files [status] only if [Entities] has never seen it, so a recycled list card never overwrites
   /// fresher counts fetched by a detail screen or a later refresh.
   void seedIfAbsent(Status status) => Entities.instance.putIfAbsent(status);

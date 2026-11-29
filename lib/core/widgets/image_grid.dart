@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/image_prefetch.dart';
 import '../../core/image_url.dart';
 import '../../core/models.dart';
+import '../../core/prefs.dart';
+import '../../core/video_session.dart';
+import '../../core/video_surface.dart';
 import 'smart_image.dart';
 import 'viewer_hero.dart';
 
@@ -70,14 +74,22 @@ class StatusImageGrid extends StatelessWidget {
           final height = ratio >= 1 ? longest / bounded : longest;
           return Align(
             alignment: Alignment.centerLeft,
-            child: _Cell(
-              media: single,
-              single: true,
-              width: width,
-              height: height,
-              heroTag: (enabled && heroEnabled) ? _tag(0) : null,
-              onTap: enabled ? () => onOpen(media, 0, _tag(0)) : null,
-            ),
+            child: single.kind == MediaKind.video
+                ? _InlineVideoCell(
+                    media: single,
+                    statusId: statusId,
+                    width: width,
+                    height: height,
+                    onOpen: enabled ? () => onOpen(media, 0, _tag(0)) : null,
+                  )
+                : _Cell(
+                    media: single,
+                    single: true,
+                    width: width,
+                    height: height,
+                    heroTag: (enabled && heroEnabled) ? _tag(0) : null,
+                    onTap: enabled ? () => onOpen(media, 0, _tag(0)) : null,
+                  ),
           );
         }
         final columns = items.length == 2 || items.length == 4 ? 2 : 3;
@@ -232,6 +244,143 @@ class _Badge extends StatelessWidget {
                 Text(text, style: style),
               ],
             ),
+    );
+  }
+}
+
+/// The one video of a post, played where it is once 信息流内联播放 is on.
+///
+/// It is a mount point of [VideoSession] like the floating window is: the player belongs to the
+/// session, so tapping the playing picture opens the full page with the same player instead of
+/// starting over, and only one video plays at a time across the feed. Scrolling the card away stops
+/// it — the state is disposed with the cell.
+///
+/// Multi-video posts keep the grid and open the page: a square is no place to watch, and which of
+/// the clips a tap there means is a question the page answers better.
+class _InlineVideoCell extends StatefulWidget {
+  const _InlineVideoCell({
+    required this.media,
+    required this.statusId,
+    required this.width,
+    required this.height,
+    required this.onOpen,
+  });
+
+  final Media media;
+  final String statusId;
+  final double width;
+  final double height;
+
+  /// The full page; null when this grid is a preview and nothing may be opened.
+  final VoidCallback? onOpen;
+
+  @override
+  State<_InlineVideoCell> createState() => _InlineVideoCellState();
+}
+
+class _InlineVideoCellState extends State<_InlineVideoCell> {
+  final Object _cell = Object();
+
+  @override
+  void dispose() {
+    VideoSession.instance.stopInline(_cell);
+    super.dispose();
+  }
+
+  void _tap() {
+    final open = widget.onOpen;
+    if (open == null) return;
+    if (Prefs.instance.inlineVideo) {
+      _play();
+    } else {
+      open();
+    }
+  }
+
+  Future<void> _play() async {
+    final started = await VideoSession.instance.playInline(
+      VideoClip(url: widget.media.url, coverUrl: widget.media.previewUrl, statusId: widget.statusId),
+      _cell,
+    );
+    // A stream that will not start is not a reason to sit there doing nothing.
+    if (!started && mounted) widget.onOpen?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: VideoSession.instance,
+      builder: (context, _) {
+        final controller = VideoSession.instance.controller;
+        if (controller == null || !VideoSession.instance.playingIn(_cell)) {
+          return _Cell(
+            media: widget.media,
+            single: true,
+            width: widget.width,
+            height: widget.height,
+            heroTag: null,
+            onTap: widget.onOpen == null ? null : _tap,
+          );
+        }
+        return SizedBox(
+          width: widget.width,
+          height: widget.height,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: _InlineVideo(controller: controller, onOpen: widget.onOpen),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _InlineVideo extends StatelessWidget {
+  const _InlineVideo({required this.controller, required this.onOpen});
+
+  final VideoPlayerController controller;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: Colors.black),
+          if (value.isInitialized) VideoCover(controller: controller),
+          if (!value.isInitialized)
+            const Center(child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.2)),
+          Positioned.fill(
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onOpen),
+          ),
+          Positioned(
+            left: 5,
+            bottom: 5,
+            child: GestureDetector(
+              onTap: () {
+                if (value.isPlaying) {
+                  VideoSession.instance.pause();
+                } else {
+                  VideoSession.instance.play();
+                }
+              },
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), shape: BoxShape.circle),
+                alignment: Alignment.center,
+                child: Icon(
+                  value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

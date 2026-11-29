@@ -92,7 +92,12 @@ void main() {
     final models = File('lib/core/models.dart').readAsStringSync();
     final statuses = sources['lib/core/api_statuses.dart']!;
     for (final endpoint in Endpoint.values) {
-      final asked = literals.contains(endpoint.path) || all.contains("'${endpoint.path}'");
+      // A weibo.com row may be reached by its full address rather than by a path below the base
+      // URL, which the literal scan above cannot see (it only reads strings that look like a
+      // path). Both spellings count as asking for the row.
+      final asked = literals.contains(endpoint.path) ||
+          all.contains("'${endpoint.path}'") ||
+          all.contains("https://weibo.com/ajax/${endpoint.path}'");
       if (asked) continue;
       if (endpoint.host == EndpointHost.weiboCom && endpoint.path.startsWith('statuses/')) {
         final name = endpoint.path.substring('statuses/'.length);

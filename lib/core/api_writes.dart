@@ -139,6 +139,32 @@ extension WeiboApiWrites on WeiboApi {
     }, referer: '${WeiboApi._web}/compose/');
   }
 
+  /// Saves an edit to one of this account's posts.
+  ///
+  /// `statuses/modify` is weibo.com's, and the only endpoint that rewrites a post, so without that
+  /// cookie there is nothing to fall back to. The pictures are the ones the post already has, sent
+  /// back unchanged — Weibo's own editor can swap them, INF only rewrites the words — and the
+  /// visibility is the post's own, so an edit cannot quietly change who sees it.
+  Future<Status?> editStatus(
+    String statusId,
+    String content, {
+    List<String> picIds = const [],
+    int? visibleType,
+  }) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('编辑微博要用 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    final fields = buildWeiboComEditFields(
+      statusId: statusId,
+      content: content,
+      picIds: picIds,
+      visibleType: visibleType,
+    );
+    final root = asMap(await _postWeiboComForm('statuses/modify', fields, referer: 'https://weibo.com/'));
+    return toStatus(asMap(root)?['data']);
+  }
+
   /// Uploads a local video file through weibo.com's 4-step chunked multimedia pipeline
   /// (`dispatch` → `init` → binary chunks with per-chunk MD5 → `check` → optional cover screenshot).
   Future<VideoUploadResult> uploadVideo(
@@ -394,6 +420,34 @@ Map<String, String> buildWeiboComPostFields({
   }
   return fields;
 }
+
+/// Pure form-field builder for `POST https://weibo.com/ajax/statuses/modify`, which saves an edit.
+///
+/// The same fields a new post sends, minus everything an edit cannot touch here: no content
+/// statement, no video, no forwarding chain. The pictures the post already has go back exactly as
+/// they came (`pid` is what identifies them), and `visible` is the post's own — an omitted
+/// visibility keeps whatever the post had rather than making it public.
+Map<String, String> buildWeiboComEditFields({
+  required String statusId,
+  required String content,
+  List<String> picIds = const [],
+  int? visibleType,
+}) {
+  final fields = <String, String>{'content': content, 'mid': statusId};
+  if (visibleType != null) fields['visible'] = '$visibleType';
+  if (picIds.isNotEmpty) {
+    fields['pic_id'] = jsonEncode([
+      for (final pid in picIds) {'type': _picTypeOf(pid), 'pid': pid},
+    ]);
+    fields['need_transcode'] = '1';
+  }
+  return fields;
+}
+
+/// A picture's mime type, read off its id the same way `mediaFromPicId` reads the extension: GIFs
+/// keep animating only if the edit says so, and everything else is the JPEG Weibo stores.
+String _picTypeOf(String pid) =>
+    pid.length > 21 && (pid[21] == 'g' || pid[21] == 'G') ? 'image/gif' : 'image/jpeg';
 
 /// Pure form-field builder for `POST https://weibo.com/ajax/statuses/normal_repost`.
 Map<String, String> buildWeiboComRepostFields({

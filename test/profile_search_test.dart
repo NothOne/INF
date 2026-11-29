@@ -217,7 +217,10 @@ void main() {
       expect(verifiedBadgeOf({'verified': true, 'verified_type': 2}), VerifiedBadge.blue);
       expect(verifiedBadgeOf({'verified': false, 'verified_type': 220}), isNull);
       expect(vipIconOf({'mbrank': 9, 'mbtype': 12, 'svip': 0})?.url, endsWith('/vip_7.png'));
+      expect(vipIconOf({'mbrank': 9, 'mbtype': 12, 'svip': 0})?.label, 'VIP 9');
       expect(vipIconOf({'mbrank': 9, 'mbtype': 12, 'svip': 1})?.url, endsWith('/svip_9.png'));
+      expect(vipIconOf({'mbrank': 9, 'mbtype': 12, 'svip': 1})?.kind, 'svip');
+      expect(vipIconOf({'mbrank': 9, 'mbtype': 12, 'vvip': 1})?.label, 'VVIP 9');
       expect(vipIconOf({'mbrank': 3, 'mbtype': 2}), isNull);
       expect(vipIconOf({'mbrank': 0, 'mbtype': 0}), isNull);
     });

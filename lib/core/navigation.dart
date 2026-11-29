@@ -5,11 +5,13 @@ import '../core/links.dart';
 import '../core/models.dart';
 import '../core/pane.dart';
 import '../core/prefs.dart';
+import '../core/system_bars.dart';
 import '../core/widgets/covered_snapshot.dart';
 import '../core/widgets/viewer_hero.dart';
 import '../features/captcha/captcha_dialog.dart';
 import '../features/compose/compose_page.dart';
 import '../features/detail/comment_floor_page.dart';
+import '../features/detail/edit_history_page.dart';
 import '../features/detail/status_detail_page.dart';
 import '../features/friends/friends_page.dart';
 import '../features/history/drafts_page.dart';
@@ -170,6 +172,15 @@ Future<void> openCompose(
 
 Future<void> openLogin(BuildContext context) => pushInf(context, const LoginPage());
 
+/// Rewriting one of the reader's own posts: the same editor as 发微博, saving through
+/// `statuses/modify` with the post's own pictures and audience.
+Future<void> openEditStatus(BuildContext context, Status status) =>
+    pushInf(context, ComposePage(editing: status));
+
+/// 编辑记录: every version of a post's words, and every change of who could see it.
+Future<void> openEditHistory(BuildContext context, Status status) =>
+    pushInf(context, EditHistoryPage(status: status));
+
 Future<void> openSettings(BuildContext context) => pushInf(context, const SettingsPage());
 
 Future<void> openSuperTopics(BuildContext context) => pushInf(context, const SuperTopicsPage());
@@ -295,6 +306,9 @@ Future<void> openImage(
   final initial = images.indexOf(media[index]);
   final heroTags = viewerHeroTags(heroTag, media, index);
   ViewerHero.showing.value = heroTags[initial];
+  // The viewer hides the system bars; keep the pages behind on the padding they already have, or
+  // their app bars climb into the notch while it is open and drop back when it closes.
+  SystemBars.instance.lockFor(context);
   // The image viewer is a Hero-first route: fading the whole route while the
   // Hero shrinks makes the full-screen image flash for one frame on pop.
   // No barrier colour: the viewer paints its own backdrop so a drag can thin it.

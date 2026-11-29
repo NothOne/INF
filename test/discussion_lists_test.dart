@@ -50,6 +50,8 @@ void main() {
     required PagingController<Comment> comments,
     PagingController<Status>? reposts,
     bool showingReposts = false,
+    VoidCallback? onShowReposts,
+    VoidCallback? onShowComments,
   }) {
     return MaterialApp(
       home: Scaffold(
@@ -64,13 +66,30 @@ void main() {
           byTime: false,
           onSort: (_) {},
           showingReposts: showingReposts,
-          onShowReposts: () {},
-          onShowComments: () {},
+          onShowReposts: onShowReposts ?? () {},
+          onShowComments: onShowComments ?? () {},
           onComment: (_) {},
         ),
       ),
     );
   }
+
+  testWidgets('a short sideways flick no longer changes tab', (tester) async {
+    var repostsShown = 0;
+    final pager = comments([comment('1', '第一条')])..refresh();
+    await tester.pumpWidget(host(comments: pager, onShowReposts: () => repostsShown++));
+    await tester.pump();
+
+    // 90dp is past the old 64dp commit and, once the touch slop is removed, short of the new
+    // 80dp one; the drag is slow so the distance, not a fling, is what is being measured.
+    await tester.timedDrag(find.byType(ListView), const Offset(90, 0), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(repostsShown, 0);
+
+    await tester.timedDrag(find.byType(ListView), const Offset(170, 0), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(repostsShown, 1);
+  });
 
   testWidgets('comments render, and 转发 is what shows when that tab is picked', (tester) async {
     final pager = comments([comment('1', '第一条'), comment('2', '第二条')])..refresh();

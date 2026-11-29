@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart' show DownloadProgress, FileInfo;
 import 'package:video_player/video_player.dart';
 
@@ -13,8 +14,10 @@ import '../../core/media_save.dart';
 import '../../core/models.dart';
 import '../../core/native.dart';
 import '../../core/share.dart';
+import '../../core/system_bars.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
+import '../../core/video_surface.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/image_actions.dart';
 import '../../core/widgets/image_grid.dart';
@@ -22,7 +25,6 @@ import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/viewer_hero.dart';
-import 'video_surface.dart';
 
 class ImageViewerPage extends StatefulWidget {
   const ImageViewerPage({
@@ -73,10 +75,15 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   final ValueNotifier<bool> _livePlaying = ValueNotifier<bool>(false);
 
   Animation<double>? _route;
+  bool _systemBarsRestored = false;
 
   @override
   void initState() {
     super.initState();
+    // A viewer is the whole screen: the bars would only take a strip off the picture, exactly as
+    // on the video page. `openImage` locked the app's padding before pushing this route, so the
+    // pages behind do not re-lay-out as the bars go away.
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     // After the opening flight has its first frames, not during them.
     Future<void>.delayed(const Duration(milliseconds: 320), () {
       if (mounted) _precacheAround(_index);
@@ -104,11 +111,24 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   /// Cleared on the frame the closing flight lands: [dispose] comes a frame later, with the tree
   /// locked.
   void _onRouteStatus(AnimationStatus status) {
+    // The bars come back as the page starts to leave, not after it has gone: the padding the app
+    // locked is released only once they are back, and the page underneath never moves.
+    if (status == AnimationStatus.reverse) _restoreSystemBars();
     if (status == AnimationStatus.dismissed) ViewerHero.showing.value = null;
+  }
+
+  void _restoreSystemBars() {
+    if (_systemBarsRestored) return;
+    _systemBarsRestored = true;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   @override
   void dispose() {
+    _restoreSystemBars();
+    // The platform reports the bars back a frame or two after the request; releasing the lock
+    // before then would let the pages underneath drop once more on the way out.
+    WidgetsBinding.instance.addPostFrameCallback((_) => SystemBars.instance.release());
     _route?.removeStatusListener(_onRouteStatus);
     _pages.dispose();
     _backdrop.dispose();

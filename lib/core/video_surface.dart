@@ -1,8 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
-import '../../core/native.dart';
-import '../../core/prefs.dart';
+import 'native.dart';
+import 'prefs.dart';
 
 bool get _canFallBack => defaultTargetPlatform == TargetPlatform.android && !Native.isOhos;
 
@@ -35,4 +36,31 @@ Future<VideoPlayerController> startVideo(
   }
   Prefs.instance.setVideoSurfaceView();
   return second;
+}
+
+/// A video drawn to fill the box it is given, the way the poster it replaces was drawn.
+///
+/// The picture is cropped rather than letterboxed, so a feed cell that starts playing does not
+/// change size under the finger. The box it fills is sized from [VideoPlayerValue.aspectRatio] by
+/// the caller, so the crop is only what a mismatch between the poster and the stream needs.
+class VideoCover extends StatelessWidget {
+  const VideoCover({super.key, required this.controller});
+
+  final VideoPlayerController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = controller.value.size;
+    return SizedBox.expand(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: size.width > 0 ? size.width : 16,
+          height: size.height > 0 ? size.height : 9,
+          child: VideoPlayer(controller),
+        ),
+      ),
+    );
+  }
 }

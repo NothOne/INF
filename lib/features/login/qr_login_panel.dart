@@ -10,11 +10,16 @@ import '../../core/look.dart';
 import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/native.dart';
+import '../../core/prefs.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/smart_image.dart';
 
 /// Passport's own page polls every 4 seconds; faster only adds requests to a rate-limited host.
 const _pollEvery = Duration(seconds: 4);
+
+/// How long a code from an earlier run is still worth resuming. passport expires its own codes well
+/// inside this; the window is only there so a dead code is never offered as if it were live.
+const _pendingTtl = Duration(minutes: 10);
 
 /// The QR login: a code another phone's Weibo app can scan, and a button that hands the same
 /// code to the Weibo app on this phone, where 允许登录 confirms it. [onConfirmed] gets the first
@@ -52,7 +57,7 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
     if (!widget.active) {
       _timer?.cancel();
     } else if (_status?.state == QrLoginState.failed || _status?.state == QrLoginState.confirmed) {
-      _load();
+      _load(fresh: true);
     } else {
       _schedule();
     }
@@ -71,23 +76,74 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
     if (state == AppLifecycleState.resumed && widget.active) _poll();
   }
 
-  Future<void> _load() async {
+  /// [fresh] asks for a new code even when an earlier one is still pending: going back to this list
+  /// from the WebView means the reader chose to stop, not that the old code should be reopened.
+  Future<void> _load({bool fresh = false}) async {
     _timer?.cancel();
     setState(() {
       _loading = true;
       _error = null;
       _status = null;
+      _qr = null;
     });
     try {
+      if (!fresh && await _resume()) return;
       final qr = await WeiboApi.instance.qrLogin();
       if (!mounted) return;
       setState(() => _qr = qr);
+      await Prefs.instance.setPendingQr((qr: qr, at: DateTime.now(), url: null));
       _schedule();
     } catch (error) {
       if (mounted) setState(() => _error = friendlyError(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Finishes a code an earlier run left behind.
+  ///
+  /// Confirming happens in the Weibo app, so the app is in the background — and on a phone that
+  /// freezes background processes it may not be alive when the confirmation lands. The code's login
+  /// URL can be collected exactly once, by the first check after the confirmation, so whatever is on
+  /// disk is read before a new code is asked for.
+  Future<bool> _resume() async {
+    final pending = Prefs.instance.pendingQr;
+    if (pending == null) return false;
+    if (DateTime.now().difference(pending.at) > _pendingTtl) {
+      await Prefs.instance.setPendingQr(null);
+      return false;
+    }
+    setState(() => _qr = pending.qr);
+    final url = pending.url;
+    if (url != null && url.startsWith('https://')) {
+      setState(() => _status = const QrLoginStatus(QrLoginState.confirmed));
+      widget.onConfirmed(url);
+      return true;
+    }
+    try {
+      final status = await WeiboApi.instance.qrLoginStatus(pending.qr.qrid);
+      if (!mounted) return false;
+      final confirmed = status.url;
+      if (status.state == QrLoginState.confirmed && confirmed != null && confirmed.startsWith('https://')) {
+        await Prefs.instance.setPendingQr((qr: pending.qr, at: pending.at, url: confirmed));
+        setState(() => _status = status);
+        widget.onConfirmed(confirmed);
+        return true;
+      }
+      if (status.state == QrLoginState.waiting || status.state == QrLoginState.scanned) {
+        setState(() => _status = status);
+        _schedule();
+        return true;
+      }
+    } catch (_) {
+      // No answer now: asking for a new code is what the reader sees either way.
+    }
+    await Prefs.instance.setPendingQr(null);
+    setState(() {
+      _qr = null;
+      _status = null;
+    });
+    return false;
   }
 
   void _schedule() {
@@ -111,12 +167,17 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
           _timer?.cancel();
           final url = status.url;
           if (url != null && url.startsWith('https://')) {
+            final pending = Prefs.instance.pendingQr;
+            await Prefs.instance.setPendingQr(
+              (qr: qr, at: pending?.at ?? DateTime.now(), url: url),
+            );
             widget.onConfirmed(url);
           } else {
             setState(() => _error = '登录确认了，但没有拿到跳转地址，请刷新二维码重试');
           }
         case QrLoginState.failed:
           _timer?.cancel();
+          await Prefs.instance.setPendingQr(null);
         case QrLoginState.waiting:
         case QrLoginState.scanned:
           break;

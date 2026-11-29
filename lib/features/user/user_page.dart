@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/error_text.dart';
@@ -29,6 +28,7 @@ import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/transitions.dart';
+import '../../core/widgets/user_marks.dart';
 import '../../core/widgets/viewer_hero.dart';
 
 class UserPage extends StatefulWidget {
@@ -381,7 +381,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
     final top = MediaQuery.paddingOf(context).top;
-    final header = _SizeReporter(
+    final header = SizeReporter(
       onHeight: (height) {
         if (height != _headerHeight) setState(() => _headerHeight = height);
       },
@@ -567,35 +567,6 @@ class _HeaderLockPhysics extends ScrollPhysics {
     final end = position.maxScrollExtent;
     if (locked() && end > 0 && value < position.pixels && position.pixels >= end - 0.5) return value - position.pixels;
     return super.applyBoundaryConditions(position, value);
-  }
-}
-
-/// Tells [onHeight] its child's height after each layout that changes it.
-class _SizeReporter extends SingleChildRenderObjectWidget {
-  const _SizeReporter({required this.onHeight, super.child});
-
-  final ValueChanged<double> onHeight;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderSizeReporter(onHeight);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderSizeReporter renderObject) => renderObject.onHeight = onHeight;
-}
-
-class _RenderSizeReporter extends RenderProxyBox {
-  _RenderSizeReporter(this.onHeight);
-
-  ValueChanged<double> onHeight;
-  double? _reported;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    final height = size.height;
-    if (height == _reported) return;
-    _reported = height;
-    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
   }
 }
 
@@ -1021,16 +992,9 @@ class _ProfileHeader extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(user.screenName, style: textTheme.titleLarge),
-                      if (extras?.gender case final gender?) _GenderMark(female: gender == 'f'),
-                      if (extras?.verified case final badge?) _VerifiedMark(badge: badge),
-                      if (extras?.vip case final vip?)
-                        SmartImage(
-                          url: vip.url,
-                          width: 16 * vip.aspect,
-                          height: 16,
-                          fit: BoxFit.contain,
-                          placeholderColor: Colors.transparent,
-                        ),
+                      if (extras?.gender case final gender?) GenderMark(female: gender == 'f'),
+                      if (extras?.verified case final badge?) VerifiedMark(badge: badge),
+                      if (extras?.vip case final vip?) VipMark(vip: vip),
                     ],
                   ),
                   if (profile.verifiedReason != null && profile.verifiedReason!.isNotEmpty) ...[
@@ -1046,10 +1010,10 @@ class _ProfileHeader extends StatelessWidget {
                     spacing: 18,
                     runSpacing: 6,
                     children: [
-                      _Count(label: '关注', value: user.followingCount, onTap: () => onRelations(RelationKind.following)),
-                      _Count(label: '粉丝', value: user.followersCount, onTap: () => onRelations(RelationKind.followers)),
-                      _Count(label: '微博', value: user.statusesCount),
-                      if (extras?.likes != null) _Count(label: '获赞', value: extras!.likes!),
+                      UserCount(label: '关注', value: user.followingCount, onTap: () => onRelations(RelationKind.following)),
+                      UserCount(label: '粉丝', value: user.followersCount, onTap: () => onRelations(RelationKind.followers)),
+                      UserCount(label: '微博', value: user.statusesCount),
+                      if (extras?.likes != null) UserCount(label: '获赞', value: extras!.likes!),
                     ],
                   ),
                   if (interactions != null && interactions > 0) ...[
@@ -1143,70 +1107,6 @@ class _ProfileHeader extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _GenderMark extends StatelessWidget {
-  const _GenderMark({required this.female});
-
-  final bool female;
-
-  @override
-  Widget build(BuildContext context) => Icon(
-        female ? Icons.female_rounded : Icons.male_rounded,
-        size: 18,
-        color: female ? const Color(0xFFFF6B9A) : const Color(0xFF3D9BFF),
-      );
-}
-
-/// The V in weibo.com's colour for the kind of verification.
-class _VerifiedMark extends StatelessWidget {
-  const _VerifiedMark({required this.badge});
-
-  final VerifiedBadge badge;
-
-  @override
-  Widget build(BuildContext context) => Icon(
-        Icons.verified_rounded,
-        size: 18,
-        color: switch (badge) {
-          VerifiedBadge.gold => const Color(0xFFE8A200),
-          VerifiedBadge.orange => const Color(0xFFFF8200),
-          VerifiedBadge.yellow => const Color(0xFFFFC21A),
-          VerifiedBadge.blue => const Color(0xFF2D8CF0),
-          VerifiedBadge.red => const Color(0xFFE6162D),
-          VerifiedBadge.grey => const Color(0xFF9E9E9E),
-        },
-      );
-}
-
-class _Count extends StatelessWidget {
-  const _Count({required this.label, required this.value, this.onTap});
-
-  final String label;
-  final int value;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            compactCount(value),
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
     );
   }
 }

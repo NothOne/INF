@@ -8,6 +8,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/native.dart';
+import '../../core/prefs.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/web_view.dart';
@@ -52,7 +53,7 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   // The SSO chain (passport.weibo.com -> passport.weibo.cn second verify ->
   // login.sina.com.cn -> passport.*/sso/crossdomain -> m.weibo.cn) only writes
   // the signed-in `.weibo.cn` SUB on its last hop. Never redirect the WebView
@@ -83,6 +84,9 @@ class _LoginPageState extends State<LoginPage> {
         if (Native.isOhos) _skipFailedCrossdomain(url);
         _selectTab(url);
         _onUrl(url);
+        // The chain does not always end on m.weibo.cn (a visitor hop or an error page can be last),
+        // and the cookies are written on the way through, so every finished page is looked at.
+        if (!_finished) _check(manual: false);
       },
       // HarmonyOS's WebView has no HTTP error callback; there onPageFinished stands in.
       onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(error.request?.uri.toString()),
@@ -118,9 +122,23 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (Session.instance.state == SessionState.loggedOut) {
       Native.clearAuthCookies().then((_) => Session.instance.reloadCookies());
     }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the Weibo app: the confirmation may have been collected in the background already —
+  /// or the code may still be pending, which is the QR panel's own to resume.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_finished) _check(manual: false);
   }
 
   Future<void> _openWeb(_WebLogin form, {String? url}) async {
@@ -137,12 +155,7 @@ class _LoginPageState extends State<LoginPage> {
     await WidgetsBinding.instance.endOfFrame;
     if (!_webReady) {
       _webReady = true;
-      // WebView's default UA contains "; wv"; Sina's older SSO endpoint can
-      // return a non-2xx page for it. Use a normal mobile Chrome UA.
-      await _web.setUserAgent(
-        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
-      );
+      await _web.setUserAgent(Session.loginUserAgent);
       // The crossdomain hops set cookies for several registrable domains;
       // Android WebView defaults third-party cookies to off.
       try {
@@ -217,6 +230,7 @@ class _LoginPageState extends State<LoginPage> {
     final messenger = ScaffoldMessenger.of(context);
     if (loggedIn) {
       _finished = true;
+      Prefs.instance.setPendingQr(null).ignore();
       Haptic.success.play();
       final bar = infSnackBar(context, const Text('登录成功'));
       Navigator.of(context).pop();

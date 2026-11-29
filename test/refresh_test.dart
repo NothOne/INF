@@ -191,6 +191,44 @@ void main() {
     expect(refreshes, 2);
   });
 
+  testWidgets('a tall header does not shorten the pull the detail page needs', (tester) async {
+    var refreshes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InfRefreshIndicator(
+            onRefresh: () async {
+              refreshes++;
+              return true;
+            },
+            notificationPredicate: nestedScrollRefreshPredicate,
+            child: NestedScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              headerSliverBuilder: (context, _) => const [
+                SliverToBoxAdapter(child: SizedBox(height: 300)),
+              ],
+              body: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: 20,
+                itemBuilder: (context, index) => SizedBox(height: 48, child: Text('row-$index')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // The inner list's own viewport is 600 - 300 = 300, which used to make the commit 60dp while
+    // the home list needed 120dp for the same gesture.
+    await tester.drag(find.byType(ListView), const Offset(0, 90));
+    await tester.pumpAndSettle();
+    expect(refreshes, 0);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 140));
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+  });
+
   testWidgets('programmatic show() triggers onRefresh and false shows error feedback', (tester) async {
     final key = GlobalKey<InfRefreshIndicatorState>();
     var refreshes = 0;

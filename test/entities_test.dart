@@ -22,6 +22,7 @@ Status post({
   String? region,
   Map<String, WeiboLink> links = const {},
   Status? repostOf,
+  int edit = 0,
 }) =>
     Status(
       id: id,
@@ -37,6 +38,7 @@ Status post({
       region: region,
       links: links,
       repostOf: repostOf,
+      editCount: edit,
     );
 
 void main() {
@@ -82,6 +84,26 @@ void main() {
 
       final after = Entities.instance.put(post(id: 'a'));
       expect(after.media, hasLength(1));
+    });
+
+    test('an edit takes the shorter text, which is the point of editing', () {
+      Entities.instance.put(post(id: 'a', text: '一段很长的正文', edit: 1));
+      final after = Entities.instance.put(post(id: 'a', text: '一句话', edit: 2));
+      expect(after.text, '一句话');
+      expect(after.editCount, 2);
+    });
+
+    test('a copy that never carried edit_count does not take 「已编辑」 away', () {
+      Entities.instance.put(post(id: 'a', text: '正文', edit: 3));
+      final after = Entities.instance.put(post(id: 'a', text: '正文'));
+      expect(after.editCount, 3);
+    });
+
+    test('an edit this device made is filed as it is, with nothing merged into it', () {
+      Entities.instance.put(post(id: 'a', text: '原来的长文'));
+      final replaced = Entities.instance.replace(post(id: 'a', text: '短文', edit: 1));
+      expect(Entities.instance.status('a'), same(replaced));
+      expect(replaced.text, '短文');
     });
 
     test('an answer that carries pictures replaces the old ones', () {

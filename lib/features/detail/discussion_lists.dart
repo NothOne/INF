@@ -59,9 +59,10 @@ class _DiscussionListsState extends State<DiscussionLists> {
   bool _repostIntroClosed = false;
 
   /// A horizontal fling over the lists changes tab; a drag that starts at the screen edge belongs
-  /// to the system back gesture instead.
-  static const double _swipeCommit = 64;
-  static const double _swipeVelocity = 300;
+  /// to the system back gesture instead. The distance is deliberately longer than a thumb's casual
+  /// sideways drift: a short flick used to be enough to lose the comment.
+  static const double _swipeCommit = 80;
+  static const double _swipeVelocity = 400;
   static const double _edgeGuard = 24;
   double _swipeDistance = 0;
   bool _swipeFromEdge = false;

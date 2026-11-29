@@ -193,6 +193,9 @@ class CommentTile extends StatelessWidget {
                       extraReplies: extraReplies,
                       onTap: onOpenFloor,
                       onOpenImage: onOpenImage,
+                      onOpenUser: onOpenUser,
+                      onOpenTopic: onOpenTopic,
+                      onOpenUrl: onOpenUrl,
                     ),
                   ],
                 ],
@@ -290,12 +293,18 @@ class _InlineReplies extends StatelessWidget {
     required this.extraReplies,
     required this.onTap,
     required this.onOpenImage,
+    required this.onOpenUser,
+    required this.onOpenTopic,
+    required this.onOpenUrl,
   });
 
   final Comment comment;
   final List<Comment> extraReplies;
   final VoidCallback onTap;
   final void Function(List<Media> images, int index, String? heroTag) onOpenImage;
+  final ValueChanged<String> onOpenUser;
+  final ValueChanged<String> onOpenTopic;
+  final ValueChanged<String> onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -322,7 +331,14 @@ class _InlineReplies extends StatelessWidget {
               for (final reply in shown)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 3),
-                  child: _ReplyPreview(reply: reply, style: style, onOpenImage: onOpenImage),
+                  child: _ReplyPreview(
+                    reply: reply,
+                    style: style,
+                    onOpenImage: onOpenImage,
+                    onOpenUser: onOpenUser,
+                    onOpenTopic: onOpenTopic,
+                    onOpenUrl: onOpenUrl,
+                  ),
                 ),
               if (total > shown.length)
                 Text(
@@ -337,14 +353,24 @@ class _InlineReplies extends StatelessWidget {
   }
 }
 
-/// One line of the preview. Its links are only pictures: everything else here opens the floor, so
-/// a tap elsewhere in the row still reaches the [InkWell] above.
+/// One line of the preview. A link, mention or topic opens what it names, like it does in the
+/// comment above; a tap anywhere else still reaches the [InkWell] that opens the floor.
 class _ReplyPreview extends StatelessWidget {
-  const _ReplyPreview({required this.reply, required this.style, required this.onOpenImage});
+  const _ReplyPreview({
+    required this.reply,
+    required this.style,
+    required this.onOpenImage,
+    required this.onOpenUser,
+    required this.onOpenTopic,
+    required this.onOpenUrl,
+  });
 
   final Comment reply;
   final TextStyle? style;
   final void Function(List<Media> images, int index, String? heroTag) onOpenImage;
+  final ValueChanged<String> onOpenUser;
+  final ValueChanged<String> onOpenTopic;
+  final ValueChanged<String> onOpenUrl;
 
   void _open(String url, String? tag) {
     final target = sanitizeImageUrl(url);
@@ -372,6 +398,9 @@ class _ReplyPreview extends StatelessWidget {
           style: style,
           maxLines: 2,
           inlineImages: false,
+          onMention: onOpenUser,
+          onTopic: onOpenTopic,
+          onUrl: onOpenUrl,
           onOpenImage: _open,
         ),
         if (extra.isNotEmpty)

@@ -174,6 +174,18 @@ enum Endpoint {
   postStatusCom(EndpointHost.weiboCom, 'statuses/update', EndpointAuth.user),
   repostCom(EndpointHost.weiboCom, 'statuses/normal_repost', EndpointAuth.user),
   topicSuggest(EndpointHost.weiboCom, 'mblog/topic', EndpointAuth.visitor),
+
+  /// 编辑记录: every version of a post's words and every change of who could see it, newest first.
+  /// Anyone who can see the post can read this list, so a visitor is enough for a public one.
+  editHistory(EndpointHost.weiboCom, 'statuses/editHistory', EndpointAuth.visitor),
+
+  /// Whether this account may edit this post right now, answered with the post as Weibo has it.
+  /// A refusal is `ok: 0` plus a sentence (quota reached, an advertised post, someone else's
+  /// post), which is why the editor asks first instead of failing after the words are written.
+  editCheck(EndpointHost.weiboCom, 'statuses/checkCanEdit', EndpointAuth.user),
+
+  /// Saves an edit: the same fields as `statuses/update`, plus the `mid` being rewritten.
+  editStatusCom(EndpointHost.weiboCom, 'statuses/modify', EndpointAuth.user),
   videoDispatch(EndpointHost.weiboCom, 'multimedia/dispatch', EndpointAuth.user),
   videoOutput(EndpointHost.weiboCom, 'multimedia/output', EndpointAuth.user),
 

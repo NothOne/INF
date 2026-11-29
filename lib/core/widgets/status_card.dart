@@ -350,6 +350,9 @@ class _Header extends StatelessWidget {
                     child: Text(source, maxLines: 1, overflow: TextOverflow.ellipsis, style: subtitleStyle),
                   ),
                   if (region.isNotEmpty) Text(' · $region', maxLines: 1, style: subtitleStyle),
+                  // Weibo's own marker: the words have been changed since they went out, and the
+                  // post's menu offers 查看编辑记录 from the same count.
+                  if (status.editCount > 0) Text(' · 已编辑', maxLines: 1, style: subtitleStyle),
                 ],
               ),
             ],

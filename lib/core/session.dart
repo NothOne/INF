@@ -24,6 +24,12 @@ class Session extends ChangeNotifier {
   static const loginUrl =
       'https://passport.weibo.com/sso/signin?entry=wapsso&source=wapssowb&url=https%3A%2F%2Fm.weibo.cn%2F';
 
+  /// The login chain is given a normal mobile Chrome UA: Sina's older SSO endpoint refuses the
+  /// `; wv` that WebView's own UA carries.
+  static const loginUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) '
+      'Chrome/126.0.0.0 Mobile Safari/537.36';
+
   final Map<String, String> cookies = {};
   String? uid;
   String? st;
@@ -65,6 +71,14 @@ class Session extends ChangeNotifier {
   bool get hasSignedInCookie {
     final sub = cookies['SUB'];
     return sub != null && sub.isNotEmpty && !sub.startsWith('_2AkM');
+  }
+
+  /// Weibo's auto-login ticket. It outlives the SUB: on 2026-11-28 Weibo deleted only `.weibo.cn`'s
+  /// SUB/SUBP and left ALF (and SSOLoginState) behind, which is what passport needs to mint a new
+  /// one without a password.
+  bool get hasAutoLoginCookie {
+    final alf = cookies['ALF'];
+    return alf != null && alf.isNotEmpty;
   }
 
   Future<void> init() async {

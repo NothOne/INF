@@ -313,6 +313,26 @@ class Prefs extends ChangeNotifier {
     if (!videoSurfaceView) await _prefs.setBool('video_surface_view', true);
   }
 
+  /// Play a feed's video where it is instead of opening the full page. Off by default: the page is
+  /// what a tap has always done, and a post that starts talking at you while scrolling is a change
+  /// the reader asks for.
+  bool get inlineVideo => _prefs.getBool('inline_video') ?? false;
+
+  Future<void> setInlineVideo(bool enabled) async {
+    await _prefs.setBool('inline_video', enabled);
+    notifyListeners();
+  }
+
+  /// Where the floating video window sits: [x] below 0.5 is the left edge, [y] is how far down.
+  double get videoMiniX => (_prefs.getDouble('video_mini_x') ?? 0).clamp(0.0, 1.0);
+
+  double get videoMiniY => (_prefs.getDouble('video_mini_y') ?? 1).clamp(0.0, 1.0);
+
+  Future<void> setVideoMiniSpot(double x, double y) async {
+    await _prefs.setDouble('video_mini_x', x);
+    await _prefs.setDouble('video_mini_y', y);
+  }
+
   bool get recordHistory => _prefs.getBool('record_history') ?? true;
 
   Future<void> setRecordHistory(bool enabled) async {
@@ -325,6 +345,44 @@ class Prefs extends ChangeNotifier {
   Future<void> setFeedSourceKey(String key) async {
     await _prefs.setString('feed_source', key);
     notifyListeners();
+  }
+
+  /// The QR the login page is waiting on, with the moment it was made and the one-shot login URL
+  /// once Weibo confirms it. The confirmation arrives while the app sits in the background — often
+  /// after the system has killed it — and that URL can be collected exactly once, so the whole state
+  /// is kept on disk: the next open of the login page finishes the login instead of asking for a
+  /// new code. Not a user-facing setting, so it does not notify.
+  ({QrLogin qr, DateTime at, String? url})? get pendingQr {
+    final raw = _prefs.getString('pending_qr');
+    if (raw == null) return null;
+    final json = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final qrid = json['qrid'] as String?;
+    final image = json['image'] as String?;
+    final scan = json['scan'] as String?;
+    final at = json['at'] as int?;
+    if (qrid == null || image == null || scan == null || at == null) return null;
+    return (
+      qr: QrLogin(qrid: qrid, imageUrl: image, scanUrl: scan),
+      at: DateTime.fromMillisecondsSinceEpoch(at),
+      url: json['url'] as String?,
+    );
+  }
+
+  Future<void> setPendingQr(({QrLogin qr, DateTime at, String? url})? pending) async {
+    if (pending == null) {
+      await _prefs.remove('pending_qr');
+      return;
+    }
+    await _prefs.setString(
+      'pending_qr',
+      jsonEncode({
+        'qrid': pending.qr.qrid,
+        'image': pending.qr.imageUrl,
+        'scan': pending.qr.scanUrl,
+        'at': pending.at.millisecondsSinceEpoch,
+        'url': ?pending.url,
+      }),
+    );
   }
 
   /// The boards shown under 热搜, in the user's order; never empty.

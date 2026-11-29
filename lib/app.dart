@@ -10,9 +10,12 @@ import 'core/native.dart';
 import 'core/navigation.dart';
 import 'core/prefs.dart';
 import 'core/session.dart';
+import 'core/system_bars.dart';
 import 'core/theme.dart';
 import 'core/unread_monitor.dart';
 import 'core/widgets/covered_snapshot.dart';
+import 'core/widgets/video_mini_window.dart';
+import 'features/login/silent_login.dart';
 import 'features/shell/root_shell.dart';
 
 class InfApp extends StatefulWidget {
@@ -64,11 +67,13 @@ class _InfAppState extends State<InfApp> {
   void initState() {
     super.initState();
     Prefs.instance.addListener(_onPrefs);
+    Session.instance.addListener(_onSession);
     WeiboApi.captchaSolver = solveCaptcha;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       Native.requestPeakRefreshRate();
       await Session.instance.init();
       await Session.instance.refresh();
+      await SilentLogin.instance.recover();
       UnreadMonitor.instance.start();
     });
   }
@@ -76,7 +81,15 @@ class _InfAppState extends State<InfApp> {
   @override
   void dispose() {
     Prefs.instance.removeListener(_onPrefs);
+    Session.instance.removeListener(_onSession);
     super.dispose();
+  }
+
+  /// A session can also die while the app is open. `recover` itself decides whether a ticket is left
+  /// and refuses to run twice, so this only has to stay out of the build phase.
+  void _onSession() {
+    if (Session.instance.state != SessionState.loggedOut) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => SilentLogin.instance.recover());
   }
 
   void _onPrefs() {
@@ -128,28 +141,45 @@ class _InfAppState extends State<InfApp> {
           systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
           systemNavigationBarDividerColor: Colors.transparent,
         ));
-        return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-            statusBarBrightness: dark ? Brightness.dark : Brightness.light,
-            systemNavigationBarColor: Colors.transparent,
-            systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-            systemNavigationBarDividerColor: Colors.transparent,
-          ),
-          child: MediaQuery(
-            data: media.copyWith(textScaler: TextScaler.linear(appearance.textScale)),
-            child: InfLayout(
-              device: appearance.layout,
-              child: LiquidGlassTheme(
-                child: InfGlassQuality(
-                  look: look,
-                  onDowngraded: _askAboutDowngrade,
-                  child: child ?? const SizedBox.shrink(),
-                ),
+        final content = InfLayout(
+          device: appearance.layout,
+          child: LiquidGlassTheme(
+            child: InfGlassQuality(
+              look: look,
+              onDowngraded: _askAboutDowngrade,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  child ?? const SizedBox.shrink(),
+                  const SilentLoginHost(),
+                  // Above the navigator, so the floating video stays put as pages open and close.
+                  const VideoMiniWindow(),
+                ],
               ),
             ),
           ),
+        );
+        return ValueListenableBuilder<EdgeInsets?>(
+          valueListenable: SystemBars.instance.lockedPadding,
+          child: content,
+          builder: (context, locked, child) {
+            // While a full-screen page hides the bars, keep the padding the app was laid out with:
+            // every app bar and list inset below would otherwise move up with the status bar.
+            final data = SystemBars.padded(media, locked).copyWith(
+              textScaler: TextScaler.linear(appearance.textScale),
+            );
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+                statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+                systemNavigationBarColor: Colors.transparent,
+                systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+                systemNavigationBarDividerColor: Colors.transparent,
+              ),
+              child: MediaQuery(data: data, child: child!),
+            );
+          },
         );
       },
       home: const CoveredSnapshot(child: RootShell()),

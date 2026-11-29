@@ -56,6 +56,12 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   /// A long post's whole text once it has arrived, to put on whatever the requests return.
   ({String text, Map<String, WeiboLink> links})? _long;
 
+  /// The edit [_long] belongs to. An edit rewrites the post on Weibo's side, and the whole text
+  /// fetched before it must not be laid over the new words when a later answer comes back.
+  int _longEdit = -1;
+
+  bool _longIsCurrent(Status status) => _long != null && _longEdit == status.editCount;
+
   /// The route animations this page is waiting on before changing how tall it is.
   final List<(Animation<double>, AnimationStatusListener)> _waiting = [];
 
@@ -99,6 +105,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       // while it is still growing out of the card.
       if (seed.isLongText) {
         _long = StatusStore.instance.longTextNow(seed.id);
+        _longEdit = seed.editCount;
         if (_long != null) _status = _withLongText(seed);
       }
     }
@@ -148,9 +155,12 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   /// list behind this page shows the same text on the way back rather than the six-line cut it was
   /// parsed with.
   Status _withLongText(Status status, {bool notify = false}) {
-    if (_long == null) return notify ? StatusStore.instance.remember(status, notify: true) : status;
+    final long = _long;
+    if (long == null || _longEdit != status.editCount) {
+      return notify ? StatusStore.instance.remember(status, notify: true) : status;
+    }
     final mergedLinks = Map<String, WeiboLink>.from(status.links);
-    for (final entry in _long!.links.entries) {
+    for (final entry in long.links.entries) {
       final prev = mergedLinks[entry.key];
       if (prev != null && prev.images.length > entry.value.images.length) {
         mergedLinks[entry.key] = WeiboLink(
@@ -164,7 +174,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       }
     }
     final whole = status.copyWith(
-      text: _long!.text,
+      text: long.text,
       links: mergedLinks,
       isLongText: false,
     );
@@ -223,14 +233,18 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     // started it already, and the store shares that request rather than sending another. Without
     // a seed there is nothing to tell it is long until the post arrives.
     final seed = _status;
-    final needsLong = seed != null && seed.isLongText && _long == null;
+    final needsLong = seed != null && seed.isLongText && !_longIsCurrent(seed);
     final pendingLong = needsLong ? _pullLongText(seed.id) : null;
     pendingLong?.ignore();
     try {
       final status = await WeiboApi.instance.status(widget.statusId);
       if (status == null) throw ApiException('这条微博不存在或已被删除');
       if (!mounted) return;
-      StatusStore.instance.seed(status);
+      // Filed with a notification: the card this page grew out of reads [Entities] for its counts,
+      // so filing silently left it showing the numbers it was tapped with until something else
+      // rebuilt it. `_withLongText` below cannot wake it: by then the post is already stored and
+      // `remember` sees an identical copy.
+      StatusStore.instance.remember(status, notify: true);
       StatusStore.instance.recordViewed(status, enabled: Prefs.instance.recordHistory);
       // A skeleton has to be replaced at once; only text changing on a page that already has some
       // waits, as that is what makes the copy jump while it is still growing out of the card.
@@ -241,7 +255,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
           _error = null;
         });
       }, immediately: seed == null);
-      if (status.isLongText && _long == null) await (pendingLong ?? _pullLongText(status.id));
+      if (status.isLongText && !_longIsCurrent(status)) await (pendingLong ?? _pullLongText(status.id));
     } catch (error) {
       if (!mounted) return;
       if (_status != null) {
@@ -262,6 +276,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     final long = await StatusStore.instance.longText(id);
     if (long == null || !mounted) return;
     _long = long;
+    _longEdit = _status?.editCount ?? 0;
     _whenSettled(() {
       final status = _status;
       if (status != null) setState(() => _status = _withLongText(status, notify: true));
@@ -380,6 +395,9 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       // this covers a pull made on the repost tab, where no comment page was fetched at all.
       if (_showingReposts) CommentStore.instance.settle(fresh.id);
       setState(() => _status = _withLongText(fresh, notify: true));
+      // An edit made elsewhere rewrites a long post's words; the whole text held here is from
+      // before it, so the new one has to be fetched rather than left at the server's truncation.
+      if (fresh.isLongText && !_longIsCurrent(fresh)) _pullLongText(fresh.id).ignore();
     }
     return results.first;
   }

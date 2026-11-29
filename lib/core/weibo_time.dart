@@ -114,6 +114,15 @@ String relativeTime(DateTime instant, {DateTime? now}) {
   return '${date.year}-${_two(date.month)}-${_two(date.day)}';
 }
 
+/// The timestamp a 编辑记录 line carries, written the way weibo.com's own history page writes it:
+/// `2026年11月26日 18:03:24`. A relative time would be useless there — the point of the page is
+/// telling one edit from the next.
+String absoluteTime(DateTime instant) {
+  final date = instant.toLocal();
+  return '${date.year}年${date.month}月${date.day}日 '
+      '${_two(date.hour)}:${_two(date.minute)}:${_two(date.second)}';
+}
+
 String compactCount(int n) {
   if (n < 10000) return n.clamp(0, 1 << 62).toString();
   if (n < 100000000) {

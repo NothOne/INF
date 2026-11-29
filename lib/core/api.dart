@@ -308,13 +308,20 @@ class WeiboApi {
 
   dynamic _publicEnvelope(Response response, bool whole) {
     final status = response.statusCode ?? 0;
-    if (status >= 400) throw ApiException('HTTP $status');
     final body = response.data;
     final Map<String, dynamic>? map;
     try {
       map = asMap(body is String ? jsonDecode(body) : body);
     } on FormatException {
+      if (status >= 400) throw ApiException('HTTP $status');
       throw ApiException('接口返回格式错误', kind: FailureKind.parse);
+    }
+    // weibo.com refuses with the sentence in the body even when the status is 400 — the edit check
+    // answers `{"ok":0,"message":"not your own weibo!"}` that way — so read the body first.
+    if (status >= 400) {
+      throw ApiException(
+        textOf(map?['message']) ?? textOf(map?['msg']) ?? textOf(map?['error']) ?? 'HTTP $status',
+      );
     }
     // weibo.com answers {ok: 1}, m.s.weibo.com {code: "100000"}; passport's {retcode} is read
     // by its parser, since a QR code still waiting for its scan is an answer too.

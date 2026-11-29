@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../chrome.dart';
 import '../layout.dart';
@@ -293,4 +294,36 @@ String formatBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// Tells [onHeight] its child's height after each layout that changes it.
+///
+/// A header laid out inside a [SliverAppBar]'s flexible space does not get to say how tall the
+/// expanded bar should be; this is what lets the page measure it and hand the number over.
+class SizeReporter extends SingleChildRenderObjectWidget {
+  const SizeReporter({super.key, required this.onHeight, super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => RenderSizeReporter(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderSizeReporter renderObject) => renderObject.onHeight = onHeight;
+}
+
+class RenderSizeReporter extends RenderProxyBox {
+  RenderSizeReporter(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _reported) return;
+    _reported = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
+  }
 }

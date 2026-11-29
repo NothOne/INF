@@ -13,14 +13,16 @@ import '../../core/image_url.dart';
 import '../../core/layout.dart';
 import '../../core/models.dart';
 import '../../core/native.dart';
+import '../../core/playback.dart';
 import '../../core/prefs.dart';
 import '../../core/share.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
+import '../../core/video_session.dart';
+import '../../core/video_surface.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/smart_image.dart';
 import 'cast_sheet.dart';
-import 'video_surface.dart';
 
 class VideoPage extends StatefulWidget {
   const VideoPage({super.key, required this.url, this.coverUrl, this.statusId});
@@ -39,7 +41,10 @@ enum _Drag { none, seek, brightness, volume, dismiss }
 class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   late String _url = widget.url;
   bool _refreshed = false;
-  late VideoPlayerController _controller = _newController(preferredVideoView());
+  late VideoPlayerController _controller;
+
+  /// The player went to [VideoSession] (the 缩小 button); this page no longer owns it.
+  bool _handedOff = false;
 
   VideoPlayerController _newController(VideoViewType viewType) {
     final clean = secureUrl(_url);
@@ -96,21 +101,41 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     });
     Native.brightness().then((value) => _brightness = value);
     Native.volume().then((value) => _volume = value);
-    _controller.addListener(_onTick);
-    _initialize(resume: true);
+    final adopted = VideoSession.instance.takeForPage(_url);
+    if (adopted != null) {
+      // Already playing — the feed cell or the floating window had it. Carry on where it is.
+      _controller = adopted..addListener(_onTick);
+      _refreshed = true;
+      _ready = true;
+      _wasPlaying = adopted.value.isPlaying;
+      Native.keepScreenOn(_wasPlaying);
+      if (_wasPlaying) {
+        _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition());
+        _scheduleHide();
+      }
+    } else {
+      _controller = _newController(preferredVideoView())..addListener(_onTick);
+      _initialize(resume: true);
+    }
+    Playback.instance.register(this, _pauseForOthers);
   }
+
+  void _pauseForOthers() => _controller.pause();
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _savePosition();
+    Playback.instance.release(this);
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     _skipTimer?.cancel();
     _resumeTimer?.cancel();
     _downloadCancel?.cancel();
-    _controller.removeListener(_onTick);
-    _controller.dispose();
+    if (!_handedOff) {
+      _savePosition();
+      _controller.removeListener(_onTick);
+      _controller.dispose();
+    }
     Native.keepScreenOn(false);
     if (_brightnessChanged) Native.setBrightness(-1);
     if (_immersive == true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -177,6 +202,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     final playing = _controller.value.isPlaying;
     if (playing == _wasPlaying) return;
     _wasPlaying = playing;
+    if (playing) Playback.instance.claim(this);
     Native.keepScreenOn(playing);
     _saveTimer?.cancel();
     if (playing) {
@@ -192,15 +218,29 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   /// Short clips and ones watched to the end are forgotten rather than resumed.
   void _savePosition() {
     if (!_ready) return;
-    final value = _controller.value;
-    final duration = value.duration;
-    if (duration < const Duration(seconds: 15)) return;
-    final position = value.position;
-    final finished = value.isCompleted || duration - position < const Duration(seconds: 3);
-    Prefs.instance.setVideoPosition(
-      widget.url,
-      finished || position < const Duration(seconds: 3) ? null : position,
+    Prefs.instance.setVideoPosition(_url, resumePointOf(_controller.value));
+  }
+
+  /// Hands the player to the floating window and leaves; the video keeps playing over the app.
+  void _minimize() {
+    if (!_ready || _handedOff) return;
+    Haptic.toggleOn.play();
+    _handedOff = true;
+    // Handing the player over is handing over the sound with it: the page must stop being the
+    // one that gets paused when the window claims playback, or it would pause the player it just
+    // gave away.
+    Playback.instance.release(this);
+    _savePosition();
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    _skipTimer?.cancel();
+    _resumeTimer?.cancel();
+    _controller.removeListener(_onTick);
+    VideoSession.instance.adopt(
+      _controller,
+      VideoClip(url: _url, coverUrl: widget.coverUrl, statusId: widget.statusId),
     );
+    Navigator.of(context).pop();
   }
 
   @override
@@ -615,6 +655,12 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                           color: Colors.white,
                         ),
                       ),
+                      if (_ready)
+                        IconButton(
+                          onPressed: _minimize,
+                          icon: const Icon(Icons.close_fullscreen_rounded, color: Colors.white),
+                          tooltip: '缩小播放',
+                        ),
                       const Spacer(),
                       IconButton(
                         onPressed: () => showCastSheet(context, _url),

@@ -57,6 +57,18 @@ class Entities {
     }
   }
 
+  /// Files [incoming] as it is, merging nothing.
+  ///
+  /// For one case only: a post this device just edited on Weibo's side. [put] protects a longer
+  /// text from a poorer answer, which is right for feeds and wrong here — making a post shorter is
+  /// a reason to edit it.
+  Status replace(Status incoming) {
+    _statuses.remove(incoming.id);
+    _statuses[incoming.id] = incoming;
+    if (_statuses.length > _kept) _statuses.remove(_statuses.keys.first);
+    return incoming;
+  }
+
   void clear() => _statuses.clear();
 
   /// How many posts are being held, for tests that check the bound is real.
@@ -69,11 +81,20 @@ class Entities {
   /// leaves out is kept; content it carries replaces what was there, except a shorter text, which
   /// is an answer that still has the truncation the longer one had already lifted.
   Status _merge(Status existing, Status incoming) {
-    final text = incoming.text.trim().isEmpty
-        ? existing.text
-        : (incoming.text.length < existing.text.length ? existing.text : incoming.text);
+    // An edit makes the new text authoritative, shorter or not. Without this a post edited down
+    // to a sentence would keep reading as the novel it used to be on every row that re-parses it.
+    final edited = incoming.editCount > existing.editCount;
+    final text = edited
+        ? incoming.text
+        : incoming.text.trim().isEmpty
+            ? existing.text
+            : (incoming.text.length < existing.text.length ? existing.text : incoming.text);
     final author = incoming.author.screenName.isEmpty ? existing.author : incoming.author;
-    final media = _mergeMedia(existing.media, incoming.media);
+    // An edit may take pictures away, but an answer that carries none is still not proof of that:
+    // feed copies drop pictures. Keep what is stored unless the edit brought its own.
+    final media = edited
+        ? (incoming.media.isEmpty ? existing.media : incoming.media)
+        : _mergeMedia(existing.media, incoming.media);
     final links = _mergeLinks(existing.links, incoming.links);
     final source = incoming.source ?? existing.source;
     final region = incoming.region ?? existing.region;
@@ -87,6 +108,9 @@ class Entities {
         ? _merge(existing.repostOf!, incoming.repostOf!)
         : (incoming.repostOf ?? existing.repostOf);
     final topics = incoming.topics.isEmpty ? existing.topics : incoming.topics;
+    // A feed copy that never carried `edit_count` must not take the badge away.
+    final editCount = incoming.editCount > existing.editCount ? incoming.editCount : existing.editCount;
+    final visibleType = incoming.visibleType ?? existing.visibleType;
 
     final unchanged = text == existing.text &&
         _sameAuthor(author, existing.author) &&
@@ -106,7 +130,11 @@ class Entities {
         incoming.liked == existing.liked &&
         incoming.favorited == existing.favorited &&
         (incoming.isLongText || existing.isLongText) == existing.isLongText &&
-        (incoming.pinned || existing.pinned) == existing.pinned;
+        (incoming.pinned || existing.pinned) == existing.pinned &&
+        // A post that gained an edit (or another one) is a new copy even when the words did not
+        // change, because 「已编辑」 and 编辑记录 are drawn from these two.
+        editCount == existing.editCount &&
+        visibleType == existing.visibleType;
     // Same answer as before: hand back the stored object, so a caller can tell "nothing new" from
     // "new copy" by identity and skip a rebuild.
     if (unchanged) return existing;
@@ -135,6 +163,8 @@ class Entities {
       isLongText: incoming.isLongText || existing.isLongText,
       region: region,
       pinned: incoming.pinned || existing.pinned,
+      editCount: editCount,
+      visibleType: visibleType,
     );
   }
 

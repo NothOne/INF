@@ -26,6 +26,17 @@ void main() {
     expect(text, isNot(contains('全文')));
   });
 
+  test('absoluteTime writes the full timestamp a 编辑记录 line shows', () {
+    expect(absoluteTime(DateTime(2026, 11, 26, 8, 3, 4)), '2026年11月26日 08:03:04');
+    expect(absoluteTime(DateTime(2026, 1, 2, 23, 59, 0)), '2026年1月2日 23:59:00');
+  });
+
+  test('weiboHtmlToText drops the 「展开」 control at the end of a truncated post', () {
+    const html = '很长的一段话，后面还有…<span class="expand">展开</span>';
+    final text = weiboHtmlToText(html);
+    expect(text, '很长的一段话，后面还有…');
+  });
+
   test('absorbSetCookies follows a rotated XSRF-TOKEN', () {
     TestWidgetsFlutterBinding.ensureInitialized();
     final session = Session.instance;
@@ -116,6 +127,52 @@ void main() {
     expect(web.media[1].liveUrl, livePhotoUrl('xyz'));
     expect(web.media[2].liveUrl, livePhotoUrl('def'));
     expect(livePhotoUrl('xyz'), contains('livephoto.us.sinaimg.cn%2Fxyz.mov'));
+  });
+
+  test('a repost does not hoist the quoted video into its own media', () {
+    Map<String, dynamic> videoPage(String url) => {
+          'type': '11',
+          'object_type': 'video',
+          'page_pic': {'url': 'https://wx2.sinaimg.cn/orj480/cover.jpg'},
+          'media_info': {'stream_url': url, 'duration': 10.0},
+        };
+    final status = toStatus({
+      'id': '1',
+      'text': '转发',
+      'user': {'id': 'u1', 'screen_name': '甲'},
+      // weibo.com repeats the quoted video's page_info on the repost itself, at another rendition.
+      'page_info': videoPage('https://f.video.weibocdn.com/o0/a.mp4?label=mp4_hd'),
+      'retweeted_status': {
+        'id': '2',
+        'text': '原博',
+        'user': {'id': 'u2', 'screen_name': '乙'},
+        'page_info': videoPage('https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p'),
+      },
+    })!;
+    expect(status.media, isEmpty);
+    expect(status.repostOf, isNotNull);
+    expect(status.repostOf!.media.single.kind, MediaKind.video);
+
+    // The video can also sit two reposts down; the wrapper still must not claim it.
+    final chained = toStatus({
+      'id': '3',
+      'text': '转发',
+      'user': {'id': 'u1', 'screen_name': '甲'},
+      'page_info': videoPage('https://f.video.weibocdn.com/o0/a.mp4?label=mp4_hd'),
+      'retweeted_status': {
+        'id': '4',
+        'text': '再转',
+        'user': {'id': 'u3', 'screen_name': '丙'},
+        'retweeted_status': {
+          'id': '5',
+          'text': '原博',
+          'user': {'id': 'u2', 'screen_name': '乙'},
+          'page_info': videoPage('https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p'),
+        },
+      },
+    })!;
+    expect(chained.media, isEmpty);
+    expect(chained.repostOf!.repostOf!.media.single.kind, MediaKind.video);
   });
 
   test('parseTopicDetail reads when each board run started and ended', () {

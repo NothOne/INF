@@ -5,7 +5,7 @@ list holds and with every account's `user_token` replaced by `"scrubbed"`. Nothi
 a key inside a row is exactly as it came back, which is the whole point — a golden test here fails
 when Weibo renames a field, not when this repository's idea of a field drifts.
 
-All were taken on 2026-11-19 through the endpoints the app itself calls, anonymously where the
+All were taken on 2026-11-19, and `edit_history` on 2026-11-28, through the endpoints the app itself calls, anonymously where the
 service allows it (weibo.com and passport) and with an anonymous visitor cookie where it does not
 (m.weibo.cn). No account's own data is in any of them.
 
@@ -27,6 +27,7 @@ service allows it (weibo.com and passport) and with an anonymous visitor cookie 
 | `waterfall.json` | `weibo.com/ajax/profile/getWaterFallContent` | `list` + `next_cursor` |
 | `audiowall.json` | `weibo.com/ajax/profile/getAudioList` | `list`, `next_cursor` `-1` at the end |
 | `imagewall.json` | `weibo.com/ajax/profile/getImageWall` | `list` of `pid` + `mid`, `album_list` |
+| `edit_history.json` | `weibo.com/ajax/statuses/editHistory` | Two versions of the words (the newer one with pictures) and a change of audience (`history_type: 2`, `modify_visible_at`, `从好友圈变为公开`) |
 | `topic_detail.json` | `m.s.weibo.com/ajax_topic/detail` | `baseInfo.count`, `claim_info`, `band_info`, `media_info`, `baseData` |
 | `topic_trend.json` | `m.s.weibo.com/ajax_topic/trend` | 24 hourly `read` points |
 | `qrcode_image.json` | `passport.weibo.com/sso/v2/qrcode/image` | `retcode`, `qrid`, and the `data` parameter of the image address |

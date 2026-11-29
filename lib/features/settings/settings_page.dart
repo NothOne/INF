@@ -373,6 +373,24 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 const Divider(),
+                const _SectionTitle('视频'),
+                SwitchListTile(
+                  value: prefs.inlineVideo,
+                  onChanged: (enabled) {
+                    (enabled ? Haptic.toggleOn : Haptic.toggleOff).play();
+                    prefs.setInlineVideo(enabled);
+                  },
+                  title: const Text('信息流内联播放'),
+                  subtitle: const Text('单条视频在信息流里点一下就地播放，再点画面开全屏；多视频微博照旧开播放页'),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
+                  child: Text(
+                    '全屏播放时点左上角的缩小按钮，视频会飘在角落里继续播；拖到两侧松手会吸附到最近的一边',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                const Divider(),
                 const _SectionTitle('隐私'),
                 SwitchListTile(
                   value: prefs.recordHistory,

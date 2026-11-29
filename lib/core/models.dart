@@ -235,6 +235,14 @@ class Status {
   final String? region;
   final bool pinned;
 
+  /// How many times the post has been edited (`edit_count`); 0 means it never has. The feed draws
+  /// 「已编辑」 from it, and it is what opens 编辑记录.
+  final int editCount;
+
+  /// Who may see the post, as Weibo's `visible.type` spells it. An edit sends it back unchanged, so
+  /// rewriting the words cannot quietly change the audience; null when the answer did not say.
+  final int? visibleType;
+
   const Status({
     required this.id,
     required this.author,
@@ -257,6 +265,8 @@ class Status {
     this.isLongText = false,
     this.region,
     this.pinned = false,
+    this.editCount = 0,
+    this.visibleType,
   });
 
   /// The pictures of the post, or of the post it reposts when it has none of its own.
@@ -278,6 +288,8 @@ class Status {
     bool? isLongText,
     String? source,
     Map<String, WeiboLink>? links,
+    int? editCount,
+    int? visibleType,
   }) =>
       Status(
         id: id,
@@ -301,7 +313,37 @@ class Status {
         isLongText: isLongText ?? this.isLongText,
         region: region,
         pinned: pinned,
+        editCount: editCount ?? this.editCount,
+        visibleType: visibleType ?? this.visibleType,
       );
+}
+
+/// One entry of a post's 编辑记录 (`weibo.com/ajax/statuses/editHistory`).
+///
+/// Weibo puts both kinds of record in one list, newest first: a version of the words as they read
+/// at that moment, and a change of who could see the post. [visibleChange] tells them apart — for a
+/// change of audience Weibo writes the sentence itself ("从好友圈变为公开") and there is no text.
+class EditRecord {
+  const EditRecord({
+    required this.createdAt,
+    this.text = '',
+    this.links = const {},
+    this.images = const [],
+    this.visibleChange,
+  });
+
+  final DateTime createdAt;
+
+  /// The words of this version, plain text with the post's links alongside, ready for
+  /// `RichStatusText`. Empty for a change of audience.
+  final String text;
+  final Map<String, WeiboLink> links;
+  final List<Media> images;
+
+  /// Weibo's own sentence for a change of visibility; null for a version of the words.
+  final String? visibleChange;
+
+  bool get isVisibilityChange => visibleChange != null;
 }
 
 /// A badge Weibo draws beside a commenter's name: 铁粉 / 金粉 / 钻粉 (`loyal_fans`), 博主 (`blogger`), etc.
@@ -1240,7 +1282,17 @@ class ProfileExtras {
 class VipIcon {
   final String url;
   final double aspect;
-  const VipIcon(this.url, this.aspect);
+
+  /// Which membership the icon stands for: `vip`, `svip` or `vvip`.
+  final String kind;
+
+  /// The level Weibo reports inside [kind]; 0 when it did not say.
+  final int level;
+
+  const VipIcon(this.url, this.aspect, {this.kind = 'vip', this.level = 0});
+
+  /// `VIP 4`, `SVIP 9`, `VVIP 2`; null when the level is unknown.
+  String? get label => level <= 0 ? null : '${kind.toUpperCase()} $level';
 }
 
 /// weibo.com's V by colour: gold, orange and yellow for people (gold and orange the higher grades),
