@@ -7,6 +7,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassAdaptiveScope,
         GlassAdaptiveScopeData,
         GlassQuality,
+        GlassQualityCap,
         GlassQualityChangeReason,
         GlassTheme,
         GlassThemeData,
@@ -14,7 +15,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassThemeVariant,
         LiquidGlassSettings;
 import 'look.dart';
-import 'prefs.dart' show LiquidTier;
+import 'prefs.dart' show DarkTone, LiquidTier;
 
 /// The `liquid_glass_widgets` theme for the 液态玻璃 sliders. Each slider at its middle gives the
 /// library's own iOS 27 preset: [InfLook.refraction] thickens the lens, [InfLook.liquidClarity]
@@ -25,20 +26,25 @@ import 'prefs.dart' show LiquidTier;
 /// spends the brighter one iOS 27 measures on its controls. Everything else the shaders share
 /// stays at the slider's value, so switching tiers never moves a slider the user set.
 GlassThemeData liquidGlassTheme(InfLook look, {Color? tint}) {
-  GlassThemeSettings tune(GlassThemeSettings base, double body) => base.copyWith(
+  GlassThemeSettings tune(GlassThemeSettings base, double body, {double rimBoost = 1.0}) => base.copyWith(
         glassColor: tint ?? base.glassColor!.withValues(alpha: body),
         thickness: 12 + 40 * look.refraction,
         refractiveIndex: 1.1 + 0.28 * look.refraction,
         frost: 28 * (1 - look.liquidClarity),
-        rimLight: base.rimLight! * (look.liquidUltra ? 2.4 : 2) * look.liquidShine,
+        rimLight: base.rimLight! * (look.liquidUltra ? 2.4 : 2) * look.liquidShine * rimBoost,
       );
   final clarity = look.liquidClarity;
+  final (darkBody, darkRimBoost) = switch (look.darkTone) {
+    DarkTone.oled => (0.26 - 0.20 * clarity, 1.12),
+    DarkTone.deep => (0.22 - 0.2 * clarity, 1.0),
+    DarkTone.slate => (0.18 - 0.16 * clarity, 1.0),
+  };
   return GlassThemeData(
     light: GlassThemeVariant.light.copyWith(
       settings: tune(GlassThemeSettings.ios27Light, 0.85 - 0.64 * clarity),
     ),
     dark: GlassThemeVariant.dark.copyWith(
-      settings: tune(GlassThemeSettings.ios27Dark, 0.22 - 0.2 * clarity),
+      settings: tune(GlassThemeSettings.ios27Dark, darkBody, rimBoost: darkRimBoost),
     ),
   );
 }
@@ -333,6 +339,38 @@ class GlassQuiet extends InheritedWidget {
   bool updateShouldNotify(GlassQuiet oldWidget) => oldWidget.quiet != quiet;
 }
 
+/// Flat stand-in for a liquid-glass control while its page opens inside a translucent transition
+/// layer ([GlassQuiet]). Matches the settled glass's tone and subtle rim rather than snapping to
+/// opaque grey, so the hand-off to live glass at settle is seamless.
+BoxDecoration quietGlassDecoration(
+  BuildContext context, {
+  BorderRadiusGeometry? borderRadius,
+  BoxShape shape = BoxShape.rectangle,
+  Color? fill,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  final dark = scheme.brightness == Brightness.dark;
+  final look = InfLook.of(context);
+  final clarity = look.liquidClarity;
+  final base = fill ??
+      Color.lerp(
+        glassTintBase(scheme, look.darkTone),
+        dark ? Colors.white : scheme.surfaceContainerLowest,
+        dark ? (0.14 - 0.06 * clarity) : (0.72 - 0.24 * clarity),
+      )!;
+  return BoxDecoration(
+    color: fill ?? base.withValues(alpha: dark ? 0.86 : 0.92),
+    shape: shape,
+    borderRadius: shape == BoxShape.rectangle ? borderRadius : null,
+    border: Border.all(
+      color: (dark ? Colors.white : Colors.black).withValues(
+        alpha: dark ? (look.darkTone == DarkTone.oled ? 0.16 : 0.12) : 0.07,
+      ),
+      width: 0.7,
+    ),
+  );
+}
+
 /// Holds the glass inside it at [GlassQuality.standard] while [active], for a change that redraws
 /// the glass every frame and cannot wait for it.
 ///
@@ -351,15 +389,8 @@ class GlassDuring extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    if (!active) return child;
-    return GlassAdaptiveScope(
-      minQuality: GlassQuality.standard,
-      maxQuality: GlassQuality.standard,
-      initialQuality: GlassQuality.standard,
-      // No measuring, no stepping: this cap is the reason the scope exists here.
-      allowStepUp: false,
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => GlassQualityCap(
+        maxQuality: active ? GlassQuality.standard : null,
+        child: child,
+      );
 }

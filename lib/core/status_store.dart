@@ -5,6 +5,7 @@ import 'entities.dart';
 import 'failure.dart';
 import 'haptics.dart';
 import 'models.dart';
+import 'page_cache.dart';
 import 'prefs.dart';
 import 'session.dart';
 
@@ -186,25 +187,130 @@ class StatusStore extends ChangeNotifier {
   /// The feed cuts a long post at six lines and links to the rest, so the detail page has to ask
   /// for the whole text — by the time it is pushed the tap has usually already started that.
   final Map<String, Future<({String text, Map<String, WeiboLink> links})?>> _longTextRequests = {};
-  final Map<String, ({String text, Map<String, WeiboLink> links})> _longTexts = {};
+  final Map<String, ({String text, Map<String, WeiboLink> links, int? editCount})> _longTexts = {};
 
   /// How many long texts stay around: enough for the posts a session opens, and the oldest goes
   /// first. Each one is a few kilobytes of text.
   static const int _longTextKept = 50;
 
-  /// The whole text of a long post, fetched once per id while it is remembered. A failure is not
-  /// remembered, so the next tap asks again; there is no retry loop, which Weibo reads as abuse.
-  /// Errors reach whoever asked, as before; a prefetch taps the future's errors away.
-  Future<({String text, Map<String, WeiboLink> links})?> longText(String id) {
-    final done = _longTexts[id];
+  @visibleForTesting
+  Future<({String text, Map<String, WeiboLink> links})?> Function(String id)? longTextLoader;
+
+  String get _cacheScope => Session.instance.cacheScope ?? 'visitor';
+
+  static Map<String, dynamic> _encodeLongText(
+    String text,
+    Map<String, WeiboLink> links,
+    int? editCount,
+  ) =>
+      {
+        'text': text,
+        'editCount': ?editCount,
+        if (links.isNotEmpty)
+          'links': {
+            for (final entry in links.entries)
+              entry.key: {
+                'url': entry.value.url,
+                'label': entry.value.label,
+                'kind': entry.value.kind.name,
+                if (entry.value.images.isNotEmpty)
+                  'images': [
+                    for (final img in entry.value.images)
+                      {
+                        'url': img.url,
+                        if (img.previewUrl.isNotEmpty && img.previewUrl != img.url) 'preview': img.previewUrl,
+                        'live': ?img.liveUrl,
+                        if (img.width > 0) 'w': img.width,
+                        if (img.height > 0) 'h': img.height,
+                      },
+                  ],
+              },
+          },
+      };
+
+  static ({String text, Map<String, WeiboLink> links, int? editCount})? _decodeLongText(dynamic raw) {
+    if (raw is! Map) return null;
+    final text = raw['text'];
+    if (text is! String || text.isEmpty) return null;
+    final editCount = raw['editCount'] is int ? raw['editCount'] as int : null;
+    final linksRaw = raw['links'];
+    final links = <String, WeiboLink>{};
+    if (linksRaw is Map) {
+      for (final entry in linksRaw.entries) {
+        final key = entry.key;
+        final val = entry.value;
+        if (key is! String || val is! Map) continue;
+        final kindName = val['kind'];
+        final kind = LinkKind.values.where((k) => k.name == kindName).firstOrNull ?? LinkKind.web;
+        final images = <Media>[];
+        if (val['images'] is List) {
+          for (final item in val['images'] as List) {
+            if (item is! Map || item['url'] is! String) continue;
+            images.add(Media.image(
+              item['url'] as String,
+              previewUrl: item['preview'] as String?,
+              liveUrl: item['live'] as String?,
+              width: item['w'] is int ? item['w'] as int : 0,
+              height: item['h'] is int ? item['h'] as int : 0,
+            ));
+          }
+        }
+        links[key] = WeiboLink(
+          url: val['url'] is String ? val['url'] as String : key,
+          label: val['label'] is String ? val['label'] as String : '',
+          kind: kind,
+          images: images,
+        );
+      }
+    }
+    return (text: text, links: links, editCount: editCount);
+  }
+
+  /// Merges links from a fetched long text onto [existing], keeping any resolved multi-image
+  /// entries that carry more pictures than the freshly parsed anchor.
+  static Map<String, WeiboLink> mergeLongTextLinks(
+    Map<String, WeiboLink> existing,
+    Map<String, WeiboLink> incoming,
+  ) {
+    if (incoming.isEmpty) return existing;
+    final merged = Map<String, WeiboLink>.from(existing);
+    for (final entry in incoming.entries) {
+      final prev = merged[entry.key];
+      if (prev != null && prev.images.length > entry.value.images.length) {
+        merged[entry.key] = WeiboLink(
+          url: entry.key,
+          label: prev.label.isNotEmpty ? prev.label : entry.value.label,
+          kind: entry.value.kind,
+          images: prev.images,
+        );
+      } else {
+        merged[entry.key] = entry.value;
+      }
+    }
+    return merged;
+  }
+
+  /// The whole text of a long post, fetched once per id while it is remembered (and persisted to
+  /// [PageCache] so repeat opens start with the full text on frame 0). A failure is not remembered,
+  /// so the next tap asks again; there is no retry loop, which Weibo reads as abuse.
+  Future<({String text, Map<String, WeiboLink> links})?> longText(String id, {int? editCount}) {
+    final done = longTextNow(id, editCount: editCount);
     if (done != null) return Future.value(done);
     final pending = _longTextRequests[id];
     if (pending != null) return pending;
-    return _longTextRequests[id] = WeiboApi.instance.longText(id).then((value) {
+    final load = longTextLoader ?? WeiboApi.instance.longText;
+    return _longTextRequests[id] = load(id).then((value) {
       _longTextRequests.remove(id);
       if (value != null) {
-        _longTexts[id] = value;
+        final effectiveEdit = editCount ?? Entities.instance.status(id)?.editCount;
+        _longTexts.remove(id);
+        _longTexts[id] = (text: value.text, links: value.links, editCount: effectiveEdit);
         if (_longTexts.length > _longTextKept) _longTexts.remove(_longTexts.keys.first);
+        PageCache.instance.write(
+          _cacheScope,
+          'longtext-$id',
+          _encodeLongText(value.text, value.links, effectiveEdit),
+        );
       }
       return value;
     }, onError: (Object error, StackTrace stack) {
@@ -213,8 +319,21 @@ class StatusStore extends ChangeNotifier {
     });
   }
 
-  /// The whole text if it has already arrived, so a page can show it on its first frame.
-  ({String text, Map<String, WeiboLink> links})? longTextNow(String id) => _longTexts[id];
+  /// The whole text if it has already arrived (in memory or disk cache) for [editCount], so a page
+  /// can show it on its first frame.
+  ({String text, Map<String, WeiboLink> links})? longTextNow(String id, {int? editCount}) {
+    var entry = _longTexts[id];
+    if (entry == null) {
+      entry = _decodeLongText(PageCache.instance.read(_cacheScope, 'longtext-$id'));
+      if (entry != null) {
+        _longTexts[id] = entry;
+        if (_longTexts.length > _longTextKept) _longTexts.remove(_longTexts.keys.first);
+      }
+    }
+    if (entry == null) return null;
+    if (editCount != null && entry.editCount != null && entry.editCount != editCount) return null;
+    return (text: entry.text, links: entry.links);
+  }
 
   /// The post as every screen should draw it: the copy [Entities] holds, with this device's own
   /// changes laid over it.
@@ -338,6 +457,7 @@ class StatusStore extends ChangeNotifier {
   Status replaceEdited(Status status) {
     _longTexts.remove(status.id);
     _longTextRequests.remove(status.id);
+    PageCache.instance.remove(_cacheScope, 'longtext-${status.id}');
     final stored = Entities.instance.replace(status);
     _touch(status.id);
     notifyListeners();

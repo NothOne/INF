@@ -7,6 +7,7 @@ import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
+import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/prefs.dart';
@@ -72,6 +73,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   late final PagingController<Status> _reposts;
   final ScrollController _outerScroll = ScrollController();
   final GlobalKey _postKey = GlobalKey();
+  final GlobalKey _commentBarKey = GlobalKey();
   bool _jumpScheduled = false;
   bool _jumpedToComments = false;
   CommentSort _sort = CommentSort.hot;
@@ -104,7 +106,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       // here: the page then opens already showing what it will show, instead of growing taller
       // while it is still growing out of the card.
       if (seed.isLongText) {
-        _long = StatusStore.instance.longTextNow(seed.id);
+        _long = StatusStore.instance.longTextNow(seed.id, editCount: seed.editCount);
         _longEdit = seed.editCount;
         if (_long != null) _status = _withLongText(seed);
       }
@@ -159,23 +161,9 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     if (long == null || _longEdit != status.editCount) {
       return notify ? StatusStore.instance.remember(status, notify: true) : status;
     }
-    final mergedLinks = Map<String, WeiboLink>.from(status.links);
-    for (final entry in long.links.entries) {
-      final prev = mergedLinks[entry.key];
-      if (prev != null && prev.images.length > entry.value.images.length) {
-        mergedLinks[entry.key] = WeiboLink(
-          url: entry.key,
-          label: prev.label.isNotEmpty ? prev.label : entry.value.label,
-          kind: entry.value.kind,
-          images: prev.images,
-        );
-      } else {
-        mergedLinks[entry.key] = entry.value;
-      }
-    }
     final whole = status.copyWith(
       text: long.text,
-      links: mergedLinks,
+      links: StatusStore.mergeLongTextLinks(status.links, long.links),
       isLongText: false,
     );
     return StatusStore.instance.remember(whole, notify: notify);
@@ -273,7 +261,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   /// Holds on to the whole text and puts it on whatever the page shows, once the page has stopped
   /// growing. Throws like the request did, so a failure is reported as before.
   Future<void> _pullLongText(String id) async {
-    final long = await StatusStore.instance.longText(id);
+    final long = await StatusStore.instance.longText(id, editCount: _status?.editCount);
     if (long == null || !mounted) return;
     _long = long;
     _longEdit = _status?.editCount ?? 0;
@@ -297,22 +285,25 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     // the top of the list straight away, and the count went up in [StatusStore]; reloading the
     // whole thread was only ever a way to make the new comment appear, and it cost the reader
     // their place in a long one.
-    await showCommentSheet(context, anchor: anchor, status: status);
+    final bar = _commentBarKey.currentContext;
+    await showCommentSheet(
+      context,
+      anchor: bar ?? anchor,
+      foldToAnchor: bar != null,
+      originRadius: InfLook.of(context).liquid ? 23 : 20,
+      status: status,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return AnimatedBuilder(
-      // This post's own state, not the whole store: the page draws one post and the bar under it.
-      animation: Listenable.merge([
-        _comments,
-        _reposts,
-        CommentStore.instance,
-        StatusStore.instance.of([
-          widget.statusId,
-          if (widget.seed?.repostOf != null) widget.seed!.repostOf!.id,
-        ]),
+      // Only this post's state: comment/repost paging rebuilds [DiscussionLists] alone instead of
+      // re-laying out the Scaffold, post card, and liquid glass bottom bar while scrolling.
+      animation: StatusStore.instance.of([
+        widget.statusId,
+        if (widget.seed?.repostOf != null) widget.seed!.repostOf!.id,
       ]),
       builder: (context, _) {
         final status = _status;
@@ -358,6 +349,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
             ]),
           ),
           bottomNavigationBar: DetailBottomBar(
+            fieldKey: _commentBarKey,
             liked: applied?.liked ?? false,
             enabled: status != null,
             onComment: _comment,
@@ -422,17 +414,22 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
           SliverPadding(
             padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top).add(sides),
             sliver: SliverToBoxAdapter(
-              child: KeyedSubtree(
-                key: _postKey,
-                child: buildStatusCard(
-                  context,
-                  status,
-                  heroScope: status.id,
-                  detail: true,
-                  saveAllButton: true,
-                  detailStatusId: status.id,
-                  onToggleLike: _toggleLike,
-                  onLongImage: () => openLongImage(context, status),
+              child: AnimatedSize(
+                duration: InfMotion.scale(const Duration(milliseconds: 220)),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: KeyedSubtree(
+                  key: _postKey,
+                  child: buildStatusCard(
+                    context,
+                    status,
+                    heroScope: status.id,
+                    detail: true,
+                    saveAllButton: true,
+                    detailStatusId: status.id,
+                    onToggleLike: _toggleLike,
+                    onLongImage: () => openLongImage(context, status),
+                  ),
                 ),
               ),
             ),
@@ -477,6 +474,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
           onShowReposts: () => _showReposts(true),
           onShowComments: () => _showReposts(false),
           onComment: _comment,
+          commentBarKey: _commentBarKey,
         ),
       ),
     );

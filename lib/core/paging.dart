@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'models.dart';
+import 'motion.dart' show RouteTransitionGate;
 
 /// A small cursor pager. The Compose app used androidx Paging; a list this size does not justify a
 /// port of that machinery, but the states (first load, append, end, error) and the deduplication
@@ -153,6 +154,13 @@ class PagingController<T> extends ChangeNotifier {
         reached = more.items.any((item) => keptIds.contains(id(item)));
         next = after;
       }
+      // If a fast network answer arrived in the middle of a push/pop route animation, hold the
+      // UI commit until the transition settles so list layout and glass resampling do not hitch.
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) {
+        await settle;
+        if (_disposed || gen != _generation) return false;
+      }
       _seen.clear();
       items.clear();
       _append(page.items);
@@ -176,6 +184,11 @@ class PagingController<T> extends ChangeNotifier {
       return true;
     } catch (e) {
       if (_disposed || gen != _generation) return false;
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) {
+        await settle;
+        if (_disposed || gen != _generation) return false;
+      }
       if (items.isEmpty) {
         error = e;
         hasMore = false;

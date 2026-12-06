@@ -13,6 +13,7 @@ import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/web_view.dart';
 import 'qr_login_panel.dart';
+import 'silent_login.dart';
 
 /// Which form passport's page should show. It opens on whatever its config names first, so the
 /// other one is reached by tapping its tab once the page has drawn.
@@ -123,7 +124,7 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (Session.instance.state == SessionState.loggedOut) {
+    if (Session.instance.state == SessionState.loggedOut && !SilentLogin.instance.running) {
       Native.clearAuthCookies().then((_) => Session.instance.reloadCookies());
     }
   }
@@ -192,14 +193,8 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   /// for the next one in `cdurl`, and a successful hop just 302s there with
   /// `&url=`; do that redirect ourselves so the `.weibo.cn` hop still runs.
   bool _skipFailedCrossdomain(String? failedUrl) {
-    final uri = Uri.tryParse(failedUrl ?? '');
-    if (uri == null || !uri.path.endsWith('/crossdomain')) return false;
-    final next = uri.queryParameters['cdurl'];
-    if (next == null || next.isEmpty || !_skipped.add(failedUrl!)) return false;
-    final target = uri.queryParameters['url'];
-    final sep = next.contains('?') ? '&' : '?';
-    final resolved = target == null ? next : '$next${sep}url=${Uri.encodeQueryComponent(target)}';
-    if (Uri.tryParse(resolved)?.scheme != 'https') return false;
+    final resolved = nextCrossdomainUrl(failedUrl);
+    if (resolved == null || !_skipped.add(failedUrl!)) return false;
     if (mounted) setState(() => _bridging = true);
     _web.loadRequest(Uri.parse(resolved));
     return true;

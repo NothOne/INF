@@ -34,6 +34,11 @@ enum VideoStage {
   mini,
 }
 
+/// Outcome of [VideoSession.playInline]: distinguishes an actual playback failure (where the cell
+/// should fall back to opening the full-screen page) from cancellation (the reader tapped another
+/// clip, opened the page themselves, or scrolled the card away).
+enum InlineStartResult { started, cancelled, failed }
+
 /// Where a video was left off, or null to start over: short clips and ones watched to the end are
 /// forgotten rather than resumed. The page and the floating window both use this.
 Duration? resumePointOf(VideoPlayerValue value) {
@@ -83,9 +88,9 @@ class VideoSession extends ChangeNotifier {
     return VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: weiboImageHeaders(url), viewType: viewType);
   }
 
-  /// Plays [clip] inside the feed cell [cell]. False when it will not start.
-  Future<bool> playInline(VideoClip clip, Object cell) async {
-    if (playingIn(cell) && _controller != null) return true;
+  /// Plays [clip] inside the feed cell [cell].
+  Future<InlineStartResult> playInline(VideoClip clip, Object cell) async {
+    if (playingIn(cell) && _controller != null) return InlineStartResult.started;
     close();
     final generation = ++_generation;
     final first = _make(clip, preferredVideoView());
@@ -98,18 +103,19 @@ class VideoSession extends ChangeNotifier {
       final started = await startVideo(first, (viewType) => _make(clip, viewType));
       if (generation != _generation) {
         if (!identical(started, first)) await started.dispose();
-        return false;
+        return InlineStartResult.cancelled;
       }
       if (!identical(started, first)) {
         await first.dispose();
         _controller = started;
       }
       await _begin(started, clip);
-      return true;
+      return InlineStartResult.started;
     } catch (error) {
       debugPrint('INF video: inline start failed: $error');
-      if (generation == _generation) close();
-      return false;
+      if (generation != _generation) return InlineStartResult.cancelled;
+      close();
+      return InlineStartResult.failed;
     }
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../chrome.dart';
+import '../motion.dart';
 
 /// How a style makes a panel that is typed in: solid in every style, because words being written
 /// sit on something solid. The same hook `InfChrome.typingSheet` gives a sheet, so the route does
@@ -14,29 +15,26 @@ typedef SurfaceCardSurface = Widget Function(
   required Widget child,
 });
 
-/// Opens [builder]'s panel out of [anchor]'s rectangle and back into it on the way out — the travel
-/// a post's menu makes, for a surface that is typed in.
+/// Opens [builder]'s panel above the soft keyboard or screen foot.
 ///
-/// The panel rests flush against the bottom of the room above the keyboard, with square bottom
-/// corners by default so it meets the keyboard and the screen edge cleanly.
-///
-/// Nothing takes the focus until the panel has landed. Build the field with `autofocus: true` and
-/// it asks on the frame after the travel, which is the order iOS uses.
+/// When [foldToAnchor] is true and [anchor] is mounted (used for the bottom comment bar pill on
+/// detail and comment-floor pages), the panel expands out of that bottom box and folds cleanly back
+/// into it on close, tracking its live rectangle as the keyboard opens or dismisses. Otherwise it
+/// rises from and retracts straight back into the bottom edge of the available room.
 Future<T?> showSurfaceCard<T>(
   BuildContext context, {
-  required BuildContext anchor,
+  BuildContext? anchor,
+  bool foldToAnchor = false,
   required WidgetBuilder builder,
-  double originRadius = 16,
+  double originRadius = 20,
   BorderRadius radius = const BorderRadius.vertical(top: Radius.circular(20)),
 }) {
-  final box = anchor.findRenderObject();
-  if (box is! RenderBox || !box.hasSize) return Future.value();
-  return Navigator.of(anchor).push<T>(
+  final target = (anchor != null && anchor.mounted) ? anchor : context;
+  return Navigator.of(target).push<T>(
     SurfaceCardRoute<T>(
-      anchor: anchor,
-      origin: box.localToGlobal(Offset.zero) & box.size,
-      radius: radius,
+      anchor: foldToAnchor ? anchor : null,
       originRadius: originRadius,
+      radius: radius,
       surface: InfChrome.of(context).typingSheet,
       builder: builder,
     ),
@@ -58,35 +56,25 @@ double panelWidthFor(Size room) {
 /// The route behind [showSurfaceCard].
 class SurfaceCardRoute<T> extends PopupRoute<T> {
   SurfaceCardRoute({
-    required this.anchor,
-    required Rect origin,
+    this.anchor,
+    this.originRadius = 20,
     required this.builder,
     required this.surface,
     required this.radius,
-    this.originRadius = 16,
-  }) : _openedAt = origin;
+  });
 
-  /// The control the panel came from.
-  final BuildContext anchor;
+  /// The bottom comment box the panel expands from and folds back into, or null to slide from the
+  /// bottom edge of the room.
+  final BuildContext? anchor;
 
-  /// Where [anchor] is now; where it was at the tap if it has left the tree.
-  Rect get origin {
-    final box = anchor.mounted ? anchor.findRenderObject() : null;
-    if (box is RenderBox && box.hasSize) return box.localToGlobal(Offset.zero) & box.size;
-    return _openedAt;
-  }
-
-  /// The rectangle [anchor] had when the panel opened.
-  final Rect _openedAt;
+  /// Corner radius of [anchor] when folded.
+  final double originRadius;
 
   /// What the panel is made of, per style.
   final SurfaceCardSurface surface;
 
-  /// The panel's own corner radius.
+  /// The panel's own corner radius at rest.
   final BorderRadius radius;
-
-  /// The corner radius of [origin], so the growth starts from the tapped widget's own shape.
-  final double originRadius;
 
   final WidgetBuilder builder;
 
@@ -100,14 +88,24 @@ class SurfaceCardRoute<T> extends PopupRoute<T> {
   String? get barrierLabel => '关闭';
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => InfMotion.scale(const Duration(milliseconds: 300));
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+  Duration get reverseTransitionDuration => InfMotion.scale(const Duration(milliseconds: 230));
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
       _SurfaceCardPage<T>(route: this, animation: animation);
+}
+
+Rect? _anchorRect(BuildContext? anchor, BuildContext stageContext) {
+  if (anchor == null || !anchor.mounted) return null;
+  final box = anchor.findRenderObject();
+  final stage = stageContext.findRenderObject();
+  if (box is! RenderBox || !box.hasSize || stage is! RenderBox || !stage.hasSize) return null;
+  final topLeft = box.localToGlobal(Offset.zero, ancestor: stage);
+  if (!topLeft.dx.isFinite || !topLeft.dy.isFinite) return null;
+  return topLeft & box.size;
 }
 
 class _SurfaceCardPage<T> extends StatelessWidget {
@@ -119,31 +117,52 @@ class _SurfaceCardPage<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) {
-          final room = Size(
-            constraints.maxWidth,
-            (constraints.maxHeight - media.viewInsets.bottom).clamp(0.0, constraints.maxHeight),
-          );
-          final width = panelWidthFor(room);
-          // Measured and positioned synchronously in one layout pass so switching between the soft
-          // keyboard and the emoji panel never suffers a 1-frame height lag.
-          return _SurfaceCardStage(
-            child: _SurfaceCardWindow(
-              key: const ValueKey('surface-card-window'),
-              origin: route.origin,
-              progress: animation.value,
-              width: width,
-              room: room,
-              safe: media.padding,
-              radius: route.radius,
-              child: route.surface(context, radius: route.radius, child: route.builder(context)),
-            ),
-          );
-        },
-      ),
+    // Built once outside the animation builder so the panel's subtree (TextField, toolbar, emoji
+    // keyboard) is never rebuilt on every frame of the slide/morph.
+    final panel = route.surface(context, radius: route.radius, child: route.builder(context));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = Size(
+          constraints.maxWidth,
+          (constraints.maxHeight - media.viewInsets.bottom).clamp(0.0, constraints.maxHeight),
+        );
+        final width = panelWidthFor(room);
+        return AnimatedBuilder(
+          animation: animation,
+          child: panel,
+          builder: (context, child) {
+            final reversing = animation.status == AnimationStatus.reverse;
+            final eased = (reversing ? InfMotion.exit : Curves.easeOutCubic)
+                .transform(animation.value.clamp(0.0, 1.0));
+            final origin = _anchorRect(route.anchor, context);
+            final currentRadius = origin == null
+                ? route.radius
+                : BorderRadius.lerp(BorderRadius.circular(route.originRadius), route.radius, eased)!;
+            // Fade the inner typing controls softly during the final fold into a thin pill so text
+            // does not look abruptly cropped inside the 40–46dp comment bar. Keeping Opacity mounted
+            // preserves CommentSheet's State/FocusNode across the 0.28 threshold (opacity 1.0 is a
+            // no-op in RenderOpacity).
+            final content = Opacity(
+              opacity: origin != null && eased < 0.28 ? (eased / 0.28).clamp(0.0, 1.0) : 1.0,
+              child: child,
+            );
+            // Measured and positioned synchronously in one layout pass so switching between the
+            // soft keyboard and the emoji panel never suffers a 1-frame height lag.
+            return _SurfaceCardStage(
+              child: _SurfaceCardWindow(
+                key: const ValueKey('surface-card-window'),
+                progress: eased,
+                width: width,
+                room: room,
+                safe: media.padding,
+                origin: origin,
+                radius: currentRadius,
+                child: content,
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -172,60 +191,53 @@ class _RenderSurfaceCardStage extends RenderShiftedBox {
 class _SurfaceCardWindow extends SingleChildRenderObjectWidget {
   const _SurfaceCardWindow({
     super.key,
-    required this.origin,
     required this.progress,
     required this.width,
     required this.room,
     required this.safe,
+    required this.origin,
     required this.radius,
     required super.child,
   });
 
-  final Rect origin;
   final double progress;
   final double width;
   final Size room;
   final EdgeInsets safe;
+  final Rect? origin;
   final BorderRadius radius;
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderSurfaceCardWindow(
-        origin: origin,
         progress: progress,
         width: width,
         room: room,
         safe: safe,
+        origin: origin,
         radius: radius,
       );
 
   @override
   void updateRenderObject(BuildContext context, _RenderSurfaceCardWindow renderObject) {
     renderObject
-      ..origin = origin
       ..progress = progress
       ..width = width
       ..room = room
       ..safe = safe
+      ..origin = origin
       ..radius = radius;
   }
 }
 
 class _RenderSurfaceCardWindow extends RenderShiftedBox {
   _RenderSurfaceCardWindow({
-    required this._origin,
     required this._progress,
     required this._width,
     required this._room,
     required this._safe,
+    required this._origin,
     required this._radius,
   }) : super(null);
-
-  Rect _origin;
-  set origin(Rect value) {
-    if (_origin == value) return;
-    _origin = value;
-    markNeedsLayout();
-  }
 
   double _progress;
   set progress(double value) {
@@ -255,6 +267,13 @@ class _RenderSurfaceCardWindow extends RenderShiftedBox {
     markNeedsLayout();
   }
 
+  Rect? _origin;
+  set origin(Rect? value) {
+    if (_origin == value) return;
+    _origin = value;
+    markNeedsLayout();
+  }
+
   BorderRadius _radius;
   set radius(BorderRadius value) {
     if (_radius == value) return;
@@ -265,8 +284,6 @@ class _RenderSurfaceCardWindow extends RenderShiftedBox {
   Offset windowTopLeft = Offset.zero;
   final LayerHandle<ClipRRectLayer> _clipHandle = LayerHandle<ClipRRectLayer>();
 
-  static double _ease(double t) => Curves.easeInOutCubicEmphasized.transform(t.clamp(0.0, 1.0));
-
   Rect _rest(double height) {
     final left = (_room.width - _width) / 2;
     final available = (_room.height - _safe.top - 8).clamp(0.0, _room.height);
@@ -274,11 +291,11 @@ class _RenderSurfaceCardWindow extends RenderShiftedBox {
     return Rect.fromLTWH(left, _room.height - fitted, _width, fitted);
   }
 
-  Rect _start(Rect target) => Rect.fromCenter(
-        center: _origin.center,
-        width: math.min(_origin.width, target.width),
-        height: math.min(_origin.height, target.height),
-      );
+  Rect _clampedOrigin(Rect raw, Rect target) {
+    final w = math.min(raw.width, target.width);
+    final h = math.min(raw.height, target.height);
+    return Rect.fromCenter(center: raw.center, width: w, height: h);
+  }
 
   @override
   void performLayout() {
@@ -293,12 +310,23 @@ class _RenderSurfaceCardWindow extends RenderShiftedBox {
       parentUsesSize: true,
     );
     final target = _rest(child.size.height);
-    final at = Rect.lerp(_start(target), target, _ease(_progress))!;
-    size = Size(at.width.clamp(0.0, constraints.maxWidth), at.height.clamp(0.0, constraints.maxHeight));
-    windowTopLeft = at.topLeft;
-    // Bottom-anchored inside the clip window so the field, toolbar, and emoji board stay visible
-    // whenever the clip is shorter than the child's full height.
-    (child.parentData! as BoxParentData).offset = Offset(0, size.height - child.size.height);
+    final origin = _origin;
+    if (origin != null && !origin.isEmpty) {
+      final start = _clampedOrigin(origin, target);
+      final current = Rect.lerp(start, target, _progress)!;
+      size = Size(
+        current.width.clamp(0.0, constraints.maxWidth),
+        current.height.clamp(0.0, constraints.maxHeight),
+      );
+      windowTopLeft = current.topLeft;
+      // Keep the panel's inner content horizontally centred as the window narrows into the pill.
+      (child.parentData! as BoxParentData).offset = Offset((size.width - child.size.width) / 2, 0);
+      return;
+    }
+    final visibleHeight = (target.height * _progress).clamp(0.0, constraints.maxHeight);
+    size = Size(target.width.clamp(0.0, constraints.maxWidth), visibleHeight);
+    windowTopLeft = Offset(target.left, _room.height - visibleHeight);
+    (child.parentData! as BoxParentData).offset = Offset.zero;
   }
 
   @override

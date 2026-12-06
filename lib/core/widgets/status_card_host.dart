@@ -40,6 +40,7 @@ Widget buildStatusCard(
     return StatusCard(
       status: status,
       detail: detail,
+      interactive: false,
       saveAllButton: saveAllButton,
       enableImageHeroes: enableImageHeroes,
       heroScope: heroScope,

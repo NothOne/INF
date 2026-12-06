@@ -242,14 +242,18 @@ void main() {
       expect(find.byType(GlassSurface), findsNothing);
     });
 
-    testWidgets('frosts on ultra', (tester) async {
+    testWidgets('uses a soft top veil without a second BackdropFilter on ultra', (tester) async {
       await tester.pumpWidget(
         withBackground(const InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)),
       );
-      expect(find.byType(GlassSurface), findsOneWidget);
+      // No full-width GlassSurface/BackdropFilter stacked behind the liquid glass buttons,
+      // and animated via TweenAnimationBuilder rather than a solid ColoredBox fill.
+      expect(find.byType(GlassSurface), findsNothing);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(TweenAnimationBuilder<double>), findsOneWidget);
     });
 
-    testWidgets('rests clear and frosts in once content scrolls under it', (tester) async {
+    testWidgets('rests clear and fades in a gradient veil once content scrolls under it', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(
@@ -278,13 +282,15 @@ void main() {
           ),
         ),
       );
-      double strength() => tester.widget<GlassSurface>(find.byType(GlassSurface)).strength;
 
-      // At the top of the list there is nothing under the bar, so it draws nothing.
-      expect(strength(), 0);
+      // At the top of the list there is nothing under the bar, so no gradient veil is painted.
+      expect(find.byType(DecoratedBox), findsNothing);
       await tester.drag(find.byType(ListView), const Offset(0, -200));
       await tester.pumpAndSettle();
-      expect(strength(), 1);
+      final box = tester.widget<DecoratedBox>(find.byType(DecoratedBox));
+      final decoration = box.decoration as BoxDecoration;
+      expect(decoration.gradient, isA<LinearGradient>());
+      expect(find.byType(BackdropFilter), findsNothing);
     });
   });
 }

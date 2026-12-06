@@ -229,5 +229,108 @@ void main() {
           );
       expect(drawn, hasLength(1));
     });
+
+    testWidgets('shows 博主 badge when comment author matches postAuthorId without server blogger badge', (tester) async {
+      final comment = Comment(
+        id: 'c-author',
+        statusId: 's1',
+        author: const User(id: 'author-1', screenName: '原作者'),
+        text: '补充说明一下',
+        createdAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommentTile(
+              comment: comment,
+              postAuthorId: 'author-1',
+              onOpenUser: (_) {},
+              onOpenTopic: (_) {},
+              onOpenUrl: (_) {},
+              onOpenFloor: () {},
+              onReply: (_) {},
+              onOpenImage: (_, _, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('博主'), findsOneWidget);
+    });
+
+    testWidgets('does not duplicate 博主 text pill when Weibo already sent a blogger badge', (tester) async {
+      final comment = Comment(
+        id: 'c-author-2',
+        statusId: 's1',
+        author: const User(id: 'author-1', screenName: '原作者'),
+        text: '已经带官方标了',
+        createdAt: DateTime(2026),
+        badges: const [
+          CommentBadge(url: 'https://example.com/blogger.png', aspect: 1.33, name: 'blogger'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommentTile(
+              comment: comment,
+              postAuthorId: 'author-1',
+              onOpenUser: (_) {},
+              onOpenTopic: (_) {},
+              onOpenUrl: (_) {},
+              onOpenFloor: () {},
+              onReply: (_) {},
+              onOpenImage: (_, _, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('博主'), findsNothing);
+    });
+
+    testWidgets('shows 博主 badge in inline reply preview when reply is by post author', (tester) async {
+      final comment = Comment(
+        id: 'c-root',
+        statusId: 's1',
+        author: const User(id: 'reader-1', screenName: '路人甲'),
+        text: '问个问题',
+        createdAt: DateTime(2026),
+        replies: [
+          Comment(
+            id: 'r-author',
+            statusId: 's1',
+            author: const User(id: 'author-1', screenName: '原作者'),
+            text: '我来回答',
+            createdAt: DateTime(2026),
+          ),
+        ],
+        repliesCount: 1,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommentTile(
+              comment: comment,
+              postAuthorId: 'author-1',
+              onOpenUser: (_) {},
+              onOpenTopic: (_) {},
+              onOpenUrl: (_) {},
+              onOpenFloor: () {},
+              onReply: (_) {},
+              onOpenImage: (_, _, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('博主'), findsOneWidget);
+    });
   });
 }

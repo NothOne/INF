@@ -2,14 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassTab, GlassTabBar, GlassVerticalBar, GlassVerticalBarData, GlassVerticalBarEdge, GlassVerticalBarMetrics;
+    show
+        GlassBackdropGroup,
+        GlassQuality,
+        GlassTab,
+        GlassTabBar,
+        GlassVerticalBar,
+        GlassVerticalBarData,
+        GlassVerticalBarEdge,
+        GlassVerticalBarMetrics;
 
 import '../../core/container_route.dart';
 import '../../core/haptics.dart';
 import '../../core/image_cache.dart';
 import '../../core/layout.dart';
 import '../../core/links.dart';
-import '../../core/liquid_glass.dart' show GlassDuring;
+import '../../core/liquid_glass.dart' show GlassDuring, glassQualityOf;
 import '../../core/look.dart';
 import '../../core/motion.dart';
 import '../../core/native.dart';
@@ -173,6 +181,7 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     // under a title flicker for as long as the fade runs. Standard paints inside the page and fades
     // as one piece. Held only for the length of the switch.
     _tabSwitching.value = true;
+    _tabFade.duration = InfMotion.scale(const Duration(milliseconds: 300));
     _tabFade.forward(from: 0);
     if (index == 1 || index == 2) UnreadMonitor.instance.refresh(immediately: true);
   }
@@ -215,7 +224,13 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
                 // but the fades and moves above are driven by the shell controller.
                 child: TickerMode(
                   enabled: current,
-                  child: RepaintBoundary(child: _tabBody(index)),
+                  // Only the active tab joins the shell's GlassBackdropGroup; offstage and leaving
+                  // tabs stay out so their glass never adds members to the active backdrop read.
+                  child: GlassBackdropGroup(
+                    enabled: current,
+                    joinEnclosing: true,
+                    child: RepaintBoundary(child: _tabBody(index)),
+                  ),
                 ),
               ),
             ),
@@ -308,39 +323,42 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     openCompose(context);
   }
 
-  Widget _tabsArea({required double width}) {
-    return KeyedSubtree(
-      key: _tabsKey,
-      // The glass inside stands down to standard for the length of a tab switch; see `_select`.
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _tabSwitching,
-        builder: (context, switching, child) => GlassDuring(active: switching, child: child!),
-        child: ShellLayout(
-          bottomBar: !_rail,
-          child: ContentArea(
-            width: width,
-            // Read below the Scaffold, which has already taken the keyboard out of the insets: the
-            // shell's own MediaQuery still has it, and the tab's Scaffold would shrink for it again.
-            child: Builder(
-              builder: (context) => MediaQuery.removePadding(
-                context: context,
-                removeLeft: _rail,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScroll,
-                  child: Stack(
-                    children: [
-                      // The entering tab is painted last, over the one leaving.
-                      for (var i = 0; i < _tabs.length; i++)
-                        if (_visited.contains(i) && i != _index) _tabSlot(i),
-                      _tabSlot(_index),
-                    ],
-                  ),
-                ),
+  Widget _tabsArea({required double width, bool wrapGlassDuring = true}) {
+    final content = ShellLayout(
+      bottomBar: !_rail,
+      child: ContentArea(
+        width: width,
+        // Read below the Scaffold, which has already taken the keyboard out of the insets: the
+        // shell's own MediaQuery still has it, and the tab's Scaffold would shrink for it again.
+        child: Builder(
+          builder: (context) => MediaQuery.removePadding(
+            context: context,
+            removeLeft: _rail,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScroll,
+              child: Stack(
+                children: [
+                  // The entering tab is painted last, over the one leaving.
+                  for (var i = 0; i < _tabs.length; i++)
+                    if (_visited.contains(i) && i != _index) _tabSlot(i),
+                  _tabSlot(_index),
+                ],
               ),
             ),
           ),
         ),
       ),
+    );
+    return KeyedSubtree(
+      key: _tabsKey,
+      // The glass inside stands down to standard for the length of a tab switch; see `_select`.
+      child: wrapGlassDuring
+          ? ValueListenableBuilder<bool>(
+              valueListenable: _tabSwitching,
+              builder: (context, switching, child) => GlassDuring(active: switching, child: child!),
+              child: content,
+            )
+          : content,
     );
   }
 
@@ -380,38 +398,39 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
   Widget _railLayout(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final padding = MediaQuery.paddingOf(context);
-    final railWidth = _SideRail.width + padding.left;
+    final railWidth = _NavSpec.railWidth + padding.left;
     final width = size.width - railWidth;
-    // Over the list, not the pane, when there is one: the pane has its own controls down there.
-    final listWidth = _split ? DetailPane.listWidth(width - padding.right) : width - padding.right;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: railWidth,
-          child: AnimatedBuilder(
-            animation: UnreadMonitor.instance,
-            builder: (context, _) => _SideRail(
-              index: _index,
-              tabs: _tabs,
-              badges: _badges,
-              onSelect: _select,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(child: _tabsArea(width: width)),
-              Positioned(
-                left: listWidth - 56 - 20,
-                bottom: 20 + padding.bottom,
-                child: _ComposeButton(visible: _index == 0, onPressed: _compose),
+    // Wrap both the side rail and tab pages in one GlassDuring scope so switching tabs steps the
+    // rail's ultra glass down together with the page content, and one GlassBackdropGroup so the
+    // active tab's top chrome, side rail and compose button share a single Impeller backdrop read.
+    return GlassBackdropGroup(
+      enabled: InfLook.of(context).liquid,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _tabSwitching,
+        builder: (context, switching, child) => GlassDuring(active: switching, child: child!),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: railWidth,
+              child: AnimatedBuilder(
+                animation: UnreadMonitor.instance,
+                builder: (context, _) => _SideRail(
+                  index: _index,
+                  tabs: _tabs,
+                  badges: _badges,
+                  onSelect: _select,
+                  composeVisible: _index == 0,
+                  onCompose: _compose,
+                ),
               ),
-            ],
-          ),
+            ),
+            Expanded(
+              child: _tabsArea(width: width, wrapGlassDuring: false),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -422,49 +441,54 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     // weight there — and not harmless: an opacity is a render pass of its own, which keeps the bar's
     // glass out of a GlassBackdropGroup above it and costs a full-screen composite every frame.
     final fades = InfChrome.of(context).panelsCanFade;
-    return Stack(
-      children: [
-        Positioned.fill(child: _tabsArea(width: MediaQuery.sizeOf(context).width)),
-        // Only this part of the shell listens: the tabs are not rebuilt as the bar moves.
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: shellBarsVisible,
-            builder: (context, visible, child) => AnimatedSlide(
-              offset: visible ? Offset.zero : const Offset(0, 1.25),
-              duration: InfMotion.bar,
-              curve: InfMotion.barCurve,
-              child: fades
-                  ? AnimatedOpacity(
-                      opacity: visible ? 1 : 0,
-                      duration: InfMotion.barFade,
-                      child: child,
-                    )
-                  : child!,
-            ),
-            child: AnimatedBuilder(
-              animation: UnreadMonitor.instance,
-              builder: (context, _) => _BottomBar(
-                index: _index,
-                tabs: _tabs,
-                badges: _badges,
-                onSelect: _select,
+    return GlassBackdropGroup(
+      enabled: InfLook.of(context).liquid,
+      child: Stack(
+        children: [
+          Positioned.fill(child: _tabsArea(width: MediaQuery.sizeOf(context).width)),
+          // Only this part of the shell listens: the tabs are not rebuilt as the bar moves.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: shellBarsVisible,
+              builder: (context, visible, child) => AnimatedSlide(
+                offset: visible ? Offset.zero : const Offset(0, 1.25),
+                duration: InfMotion.bar,
+                curve: InfMotion.barCurve,
+                child: fades
+                    ? AnimatedOpacity(
+                        opacity: visible ? 1 : 0,
+                        duration: InfMotion.barFade,
+                        child: child,
+                      )
+                    : child!,
+              ),
+              child: AnimatedBuilder(
+                animation: UnreadMonitor.instance,
+                builder: (context, _) => _BottomBar(
+                  index: _index,
+                  tabs: _tabs,
+                  badges: _badges,
+                  onSelect: _select,
+                ),
               ),
             ),
           ),
-        ),
-        if (_index == 0)
           Positioned(
             right: 18,
             bottom: 78 + bottomInset,
             child: ValueListenableBuilder<bool>(
               valueListenable: shellBarsVisible,
-              builder: (context, visible, _) => _ComposeButton(visible: visible, onPressed: _compose),
+              builder: (context, visible, _) => _ComposeButton(
+                visible: _index == 0 && visible,
+                onPressed: _compose,
+              ),
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -493,7 +517,7 @@ class _ComposeButton extends StatelessWidget {
         ignoring: !visible,
         child: AnimatedScale(
           scale: visible ? 1 : 0,
-          duration: const Duration(milliseconds: 220),
+          duration: InfMotion.scale(const Duration(milliseconds: 220)),
           curve: visible ? Curves.easeOutBack : Curves.easeInCubic,
           child: button,
         ),
@@ -503,11 +527,11 @@ class _ComposeButton extends StatelessWidget {
       ignoring: !visible,
       child: AnimatedScale(
         scale: visible ? 1 : 0.75,
-        duration: const Duration(milliseconds: 220),
+        duration: InfMotion.scale(const Duration(milliseconds: 220)),
         curve: Curves.easeOutBack,
         child: AnimatedOpacity(
           opacity: visible ? 1 : 0,
-          duration: const Duration(milliseconds: 160),
+          duration: InfMotion.feedback,
           child: button,
         ),
       ),
@@ -515,36 +539,63 @@ class _ComposeButton extends StatelessWidget {
   }
 }
 
-/// The tabs down the left edge, for wide windows: a floating panel marked like the bottom bar, so
-/// the two layouts read as one design.
+/// Shared dimensions and visual tokens for the phone bottom bar and the tablet side rail so both
+/// layouts read as one unified navigation system across classic, frosted and liquid styles.
+abstract final class _NavSpec {
+  static const railWidth = 88.0;
+  static const panelWidth = 64.0;
+  static const itemHeight = 62.0;
+  static const barHeight = 58.0;
+  static const panelRadius = 26.0;
+  static const iconSize = 22.0;
+  static const indicatorLong = 18.0;
+  static const indicatorThick = 3.0;
+}
+
+Widget _navBadge(BuildContext context, int count, IconData icon, {Color? color, double? size}) {
+  final scheme = Theme.of(context).colorScheme;
+  return Badge.count(
+    count: count,
+    isLabelVisible: count > 0,
+    offset: const Offset(8, -3),
+    backgroundColor: scheme.error,
+    textColor: scheme.onError,
+    child: Icon(icon, size: size, color: color),
+  );
+}
+
+/// The tabs down the left edge, for wide windows: a floating panel aligned in proportions, icons,
+/// labels, badges and indicator language with [_BottomBar] across all three styles.
 class _SideRail extends StatelessWidget {
   const _SideRail({
     required this.index,
     required this.tabs,
     required this.badges,
     required this.onSelect,
+    required this.composeVisible,
+    required this.onCompose,
   });
-
-  static const width = 88.0;
-  static const _itemHeight = 62.0;
-  static const _panelWidth = 64.0;
 
   final int index;
   final List<({String label, IconData icon, IconData outline})> tabs;
   final List<int> badges;
   final ValueChanged<int> onSelect;
+  final bool composeVisible;
+  final ValueChanged<BuildContext> onCompose;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final padding = MediaQuery.paddingOf(context);
+    final panelHeight = _NavSpec.itemHeight * tabs.length + 12;
     final tabColumn = Column(
       children: [
         for (var i = 0; i < tabs.length; i++)
           SizedBox(
-            width: _panelWidth,
-            height: _itemHeight,
+            width: _NavSpec.panelWidth,
+            height: _NavSpec.itemHeight,
             child: _BarItem(
+              axis: Axis.vertical,
               tab: tabs[i],
               selected: i == index,
               badge: badges[i],
@@ -554,23 +605,23 @@ class _SideRail extends StatelessWidget {
       ],
     );
     final panel = InfLook.of(context).liquid
-        ? _liquidRail(context)
+        ? _liquidRail(context, panelHeight)
         : InfChrome.of(context).floatingPanel(
             context,
-            radius: BorderRadius.circular(26),
+            radius: BorderRadius.circular(_NavSpec.panelRadius),
             body: 0.16,
             child: SizedBox(
-              width: _panelWidth,
-              height: _itemHeight * tabs.length + 12,
+              width: _NavSpec.panelWidth,
+              height: panelHeight,
               child: Stack(
                 children: [
                   AnimatedPositioned(
-                    duration: const Duration(milliseconds: 240),
+                    duration: InfMotion.bar,
                     curve: Curves.easeOutCubic,
-                    left: (_panelWidth - 18) / 2,
-                    top: 6 + index * _itemHeight + _itemHeight - 9,
-                    width: 18,
-                    height: 3,
+                    right: 5,
+                    top: 6 + index * _NavSpec.itemHeight + (_NavSpec.itemHeight - _NavSpec.indicatorLong) / 2,
+                    width: _NavSpec.indicatorThick,
+                    height: _NavSpec.indicatorLong,
                     child: DecoratedBox(
                       decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(2)),
                     ),
@@ -583,51 +634,72 @@ class _SideRail extends StatelessWidget {
               ),
             ),
           );
-    final column = Column(
-      children: [
-        const Spacer(),
-        panel,
-        const Spacer(),
-      ],
-    );
+    final compose = _ComposeButton(visible: composeVisible, onPressed: onCompose);
     return Padding(
       padding: EdgeInsets.fromLTRB(padding.left, padding.top + 14, 0, padding.bottom + 14),
-      // A landscape phone can be too short for the tabs; then the rail scrolls.
       child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: IntrinsicHeight(child: column),
-          ),
-        ),
+        builder: (context, constraints) {
+          // Only scroll on very short landscape windows where the panel and compose button cannot
+          // both fit; avoiding a permanent ScrollView prevents vertical drag conflict with the
+          // liquid rail's lens gesture and skips IntrinsicHeight double-layout passes.
+          final minRequired = panelHeight + 16 + 56;
+          if (constraints.maxHeight >= minRequired) {
+            return Column(
+              children: [
+                const Spacer(),
+                panel,
+                const Spacer(),
+                compose,
+              ],
+            );
+          }
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                panel,
+                const SizedBox(height: 14),
+                compose,
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
-  /// The bottom bar's own glass, standing up: [GlassTabBar] lays itself out as the vertical capsule
-  /// it uses in a side strip. The capsule shows icons; a finger on it lifts a lens that follows
-  /// along, brings the labels out, and picks the tab under it on release.
-  Widget _liquidRail(BuildContext context) {
+  /// The bottom bar's own glass, standing up at the exact same 64 × 62 slot geometry, 22dp icons,
+  /// persistent labels and unread badges as the classic/frosted rail and the phone bottom bar.
+  Widget _liquidRail(BuildContext context, double panelHeight) {
     final scheme = Theme.of(context).colorScheme;
-    // The strip's control is 48 wide, 12 in from the strip's inner edge: a strip this wide
-    // centres it in the rail.
-    const strip = (width + GlassVerticalBarMetrics.controlExtent) / 2 + GlassVerticalBarMetrics.inset;
+    const strip = (_NavSpec.railWidth + _NavSpec.panelWidth) / 2 + GlassVerticalBarMetrics.inset;
     return SizedBox(
-      width: width,
-      height: 12 + tabs.length * GlassVerticalBarMetrics.itemExtent,
+      width: _NavSpec.railWidth,
+      height: panelHeight,
       child: GlassVerticalBar(
-        data: const GlassVerticalBarData(edge: GlassVerticalBarEdge.leading, width: strip, top: 0, bottom: 0),
+        data: const GlassVerticalBarData(
+          edge: GlassVerticalBarEdge.leading,
+          width: strip,
+          top: 0,
+          bottom: 0,
+          alwaysShowLabels: true,
+          capsuleWidth: _NavSpec.panelWidth,
+          itemExtent: _NavSpec.itemHeight,
+        ),
         child: GlassTabBar.bottom(
+          quality: glassQualityOf(InfLook.of(context)),
+          // Static track runs lightweight standard while the interactive drag lens stays premium.
+          backgroundQuality: GlassQuality.standard,
           selectedIndex: index,
           onTabSelected: onSelect,
           selectedIconColor: scheme.primary,
           unselectedIconColor: scheme.onSurfaceVariant,
-          iconSize: 24,
+          iconSize: _NavSpec.iconSize,
           tabs: [
             for (var i = 0; i < tabs.length; i++)
               GlassTab(
-                icon: _badged(i, tabs[i].outline),
-                activeIcon: _badged(i, tabs[i].icon),
+                icon: _navBadge(context, badges[i], tabs[i].outline),
+                activeIcon: _navBadge(context, badges[i], tabs[i].icon),
                 label: tabs[i].label,
               ),
           ],
@@ -635,13 +707,6 @@ class _SideRail extends StatelessWidget {
       ),
     );
   }
-
-  Widget _badged(int i, IconData icon) => Badge.count(
-        count: badges[i],
-        isLabelVisible: badges[i] > 0,
-        offset: const Offset(8, -3),
-        child: Icon(icon),
-      );
 }
 
 class _BottomBar extends StatelessWidget {
@@ -668,7 +733,7 @@ class _BottomBar extends StatelessWidget {
         child: _LiquidBottomBar(index: index, tabs: tabs, badges: badges, onSelect: onSelect),
       );
     }
-    final radius = BorderRadius.circular(26);
+    final radius = BorderRadius.circular(_NavSpec.panelRadius);
     // A short mark under the label, never a wash behind the icon and the word.
     // A tinted capsule sat on the glyphs and, once translucent, let the feed
     // show through them — worse under glass, where the blur stacked on top.
@@ -677,6 +742,7 @@ class _BottomBar extends StatelessWidget {
         for (var i = 0; i < tabs.length; i++)
           Expanded(
             child: _BarItem(
+              axis: Axis.horizontal,
               tab: tabs[i],
               selected: i == index,
               badge: badges[i],
@@ -686,19 +752,19 @@ class _BottomBar extends StatelessWidget {
       ],
     );
     final items = SizedBox(
-      height: 58,
+      height: _NavSpec.barHeight,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final itemWidth = constraints.maxWidth / tabs.length;
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 240),
+                duration: InfMotion.bar,
                 curve: Curves.easeOutCubic,
-                left: index * itemWidth + (itemWidth - 18) / 2,
+                left: index * itemWidth + (itemWidth - _NavSpec.indicatorLong) / 2,
                 bottom: 6,
-                width: 18,
-                height: 3,
+                width: _NavSpec.indicatorLong,
+                height: _NavSpec.indicatorThick,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: scheme.primary,
@@ -781,42 +847,40 @@ class _LiquidBottomBarState extends State<_LiquidBottomBar> {
         _pending = null;
       }),
       child: GlassTabBar.bottom(
-        barHeight: 58,
+        barHeight: _NavSpec.barHeight,
         horizontalPadding: 0,
         verticalPadding: 0,
+        quality: glassQualityOf(InfLook.of(context)),
+        // Static track runs lightweight standard while the interactive drag lens stays premium.
+        backgroundQuality: GlassQuality.standard,
         selectedIndex: _pending ?? widget.index,
         onTabSelected: _picked,
         selectedIconColor: scheme.primary,
         selectedLabelColor: scheme.primary,
-        iconSize: 22,
+        iconSize: _NavSpec.iconSize,
         tabs: [
           for (var i = 0; i < widget.tabs.length; i++)
             GlassTab(
-              icon: _badged(i, widget.tabs[i].outline),
-              activeIcon: _badged(i, widget.tabs[i].icon),
+              icon: _navBadge(context, widget.badges[i], widget.tabs[i].outline),
+              activeIcon: _navBadge(context, widget.badges[i], widget.tabs[i].icon),
               label: widget.tabs[i].label,
             ),
         ],
       ),
     );
   }
-
-  Widget _badged(int i, IconData icon) => Badge.count(
-        count: widget.badges[i],
-        isLabelVisible: widget.badges[i] > 0,
-        offset: const Offset(8, -3),
-        child: Icon(icon),
-      );
 }
 
 class _BarItem extends StatelessWidget {
   const _BarItem({
+    required this.axis,
     required this.tab,
     required this.selected,
     required this.badge,
     required this.onTap,
   });
 
+  final Axis axis;
   final ({String label, IconData icon, IconData outline}) tab;
   final bool selected;
   final int badge;
@@ -826,29 +890,30 @@ class _BarItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = selected ? scheme.primary : scheme.onSurfaceVariant;
-    // No ink: the mark moving under the tab is the answer to a tap, and the ink's square, drawn on
-    // the page's Material rather than the bar, stood out past the capsule's round ends while held.
+    // No ink: the mark moving under/beside the tab is the answer to a tap, and the ink's square,
+    // drawn on the page's Material rather than the bar, stood out past the capsule's round ends.
     return InkWell(
       onTap: onTap,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
       child: Padding(
-        // Clears the mark that sits on the bottom edge of the bar.
-        padding: const EdgeInsets.only(bottom: 8),
+        // Clears the active indicator mark (along the bottom on a bar, along the inner edge on a rail).
+        padding: axis == Axis.horizontal
+            ? const EdgeInsets.only(bottom: 8)
+            : const EdgeInsets.only(right: 4),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Badge.count(
-              count: badge,
-              isLabelVisible: badge > 0,
-              offset: const Offset(8, -3),
-              backgroundColor: scheme.error,
-              textColor: scheme.onError,
-              child: Icon(selected ? tab.icon : tab.outline, size: 22, color: color),
+            _navBadge(
+              context,
+              badge,
+              selected ? tab.icon : tab.outline,
+              size: _NavSpec.iconSize,
+              color: color,
             ),
             const SizedBox(height: 2),
             AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 180),
+              duration: InfMotion.scale(const Duration(milliseconds: 180)),
               style: TextStyle(
                 fontSize: 11,
                 height: 1.05,

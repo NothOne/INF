@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../chrome.dart';
+import '../motion.dart';
 import '../haptics.dart';
 import '../models.dart';
 import 'status_actions.dart';
@@ -151,10 +152,10 @@ class StatusMenuRoute<T> extends PopupRoute<T> {
   String? get barrierLabel => '关闭菜单';
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => InfMotion.scale(const Duration(milliseconds: 420));
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+  Duration get reverseTransitionDuration => InfMotion.scale(const Duration(milliseconds: 300));
 
   /// The height the panel is expected to take, used only to place it near the middle of the screen.
   /// The panel then takes its own height; this never constrains it.

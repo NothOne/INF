@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassContainer;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassButton, GlassContainer, GlassSegmentedControl;
 
-import 'package:inf_flutter/core/chrome.dart';
 import 'package:inf_flutter/core/container_route.dart';
 import 'package:inf_flutter/core/liquid_glass.dart';
+import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/prefs.dart';
+import 'package:inf_flutter/core/theme.dart';
+import 'package:inf_flutter/core/widgets/detail_bottom_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Whether a page's glass steps out of the way while a container transform draws it.
@@ -69,6 +72,43 @@ void main() {
     );
     expect(GlassQuiet.of(tester.element(find.byType(_GlassProbe))), isFalse);
     expect(find.byType(GlassContainer), findsOneWidget);
+  });
+
+  testWidgets('detail bottom bar and segmented controls respect GlassQuiet', (tester) async {
+    final theme = infTheme(Brightness.light, AccentTheme.brand, const InfLook(VisualStyle.liquid));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: GlassQuiet(
+          quiet: true,
+          child: Scaffold(
+            body: Column(
+              children: [
+                DiscussionSwitch(
+                  reposts: 2,
+                  comments: 5,
+                  showingReposts: false,
+                  onShowReposts: () {},
+                  onShowComments: () {},
+                ),
+                CommentSortBar(byTime: false, onSort: (_) {}),
+              ],
+            ),
+            bottomNavigationBar: DetailBottomBar(
+              liked: false,
+              enabled: true,
+              onComment: (_) {},
+              onRepost: () {},
+              onLike: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(GlassSegmentedControl), findsNothing);
+    expect(find.byType(GlassButton), findsNothing);
+    expect(find.byType(GlassMerge), findsNothing);
+    expect(find.text('写评论…'), findsOneWidget);
   });
 }
 

@@ -135,4 +135,39 @@ void main() {
       expect(await File(second).exists(), isTrue);
     });
   });
+
+  group('CoverFiles', () {
+    Future<File> picked(String name) async {
+      final file = File('${root.path}/$name');
+      await file.writeAsBytes([9, 8, 7]);
+      return file;
+    }
+
+    test('saves under documents/covers, replaces previous file, and survives DraftFiles.sweep', () async {
+      final first = await CoverFiles.save('u1', await picked('c1.jpg'));
+      expect(first, startsWith('${root.path}/documents/covers/'));
+      expect(await File(first).exists(), isTrue);
+
+      await Prefs.instance.setCustomCover('u1', first);
+      expect(Prefs.instance.customCoverFor('u1'), first);
+
+      await DraftFiles.sweep();
+      expect(await File(first).exists(), isTrue);
+
+      final second = await CoverFiles.save('u1', await picked('c2.jpg'), replacing: first);
+      await Prefs.instance.setCustomCover('u1', second);
+      expect(await File(first).exists(), isFalse);
+      expect(await File(second).exists(), isTrue);
+    });
+
+    test('sweep removes unreferenced cover files and keeps active per-uid covers', () async {
+      final kept = await CoverFiles.save('u1', await picked('kept.jpg'));
+      final orphan = await CoverFiles.save('u2', await picked('orphan.jpg'));
+      await Prefs.instance.setCustomCover('u1', kept);
+
+      await CoverFiles.sweep();
+      expect(await File(kept).exists(), isTrue);
+      expect(await File(orphan).exists(), isFalse);
+    });
+  });
 }

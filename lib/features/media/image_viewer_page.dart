@@ -33,6 +33,7 @@ class ImageViewerPage extends StatefulWidget {
     this.initialIndex = 0,
     required this.heroTags,
     this.moreImages,
+    this.barLock,
   });
 
   final List<Media> images;
@@ -44,6 +45,9 @@ class ImageViewerPage extends StatefulWidget {
   /// Optional background lookup for multi-picture 「查看图片」 links when the feed only knew the
   /// first picture's URL; when it returns more pictures, the viewer extends in place.
   final Future<List<Media>>? moreImages;
+
+  /// Token returned by [SystemBars.lockFor] so a delayed release never unlocks a newer viewer.
+  final int? barLock;
 
   @override
   State<ImageViewerPage> createState() => _ImageViewerPageState();
@@ -128,7 +132,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     _restoreSystemBars();
     // The platform reports the bars back a frame or two after the request; releasing the lock
     // before then would let the pages underneath drop once more on the way out.
-    WidgetsBinding.instance.addPostFrameCallback((_) => SystemBars.instance.release());
+    final barLock = widget.barLock;
+    WidgetsBinding.instance.addPostFrameCallback((_) => SystemBars.instance.release(barLock));
     _route?.removeStatusListener(_onRouteStatus);
     _pages.dispose();
     _backdrop.dispose();

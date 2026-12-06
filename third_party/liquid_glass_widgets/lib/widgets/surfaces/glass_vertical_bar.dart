@@ -142,6 +142,9 @@ class GlassVerticalBarData {
     this.rowTop = GlassVerticalBarMetrics.edgeMargin,
     this.titleInset = GlassVerticalBarMetrics.titleInset,
     this.systemInset = true,
+    this.alwaysShowLabels = false,
+    this.capsuleWidth = GlassVerticalBarMetrics.controlExtent,
+    this.itemExtent = GlassVerticalBarMetrics.itemExtent,
   });
 
   /// The side of the screen the strip is on.
@@ -193,6 +196,16 @@ class GlassVerticalBarData {
   /// the content itself.
   final bool systemInset;
 
+  /// INF: keep tab labels visible at rest in the vertical capsule (matching the
+  /// horizontal bottom bar) instead of revealing them only on hold/drag.
+  final bool alwaysShowLabels;
+
+  /// INF: capsule width in logical pixels (defaults to 48pt).
+  final double capsuleWidth;
+
+  /// INF: height per tab slot in logical pixels (defaults to 50pt).
+  final double itemExtent;
+
   @override
   bool operator ==(Object other) =>
       other is GlassVerticalBarData &&
@@ -203,11 +216,24 @@ class GlassVerticalBarData {
       other.bottom == bottom &&
       other.collapsesTabBar == collapsesTabBar &&
       other.rowTop == rowTop &&
-      other.titleInset == titleInset;
+      other.titleInset == titleInset &&
+      other.alwaysShowLabels == alwaysShowLabels &&
+      other.capsuleWidth == capsuleWidth &&
+      other.itemExtent == itemExtent;
 
   @override
-  int get hashCode => Object.hash(edge, width, top, bottom, collapsesTabBar,
-      rowTop, titleInset, systemInset);
+  int get hashCode => Object.hash(
+      edge,
+      width,
+      top,
+      bottom,
+      collapsesTabBar,
+      rowTop,
+      titleInset,
+      systemInset,
+      alwaysShowLabels,
+      capsuleWidth,
+      itemExtent);
 
   @override
   String toString() => 'GlassVerticalBarData(${edge.name}, width: $width, '

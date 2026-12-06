@@ -15,8 +15,8 @@ class PageCache {
   PageCache._();
   static final PageCache instance = PageCache._();
 
-  /// Maximum number of dynamic (`comments-*`) pages kept in memory or on disk.
-  static const int maxDynamicEntries = 40;
+  /// Maximum number of dynamic (`comments-*` and `longtext-*`) entries kept in memory or on disk.
+  static const int maxDynamicEntries = 80;
 
   Directory? _dir;
   final Map<String, String> _pinned = {};
@@ -24,9 +24,11 @@ class PageCache {
   Future<void> _writes = Future<void>.value();
   int _dynamicDiskWrites = 0;
 
-  static bool _isDynamicFile(String name) => name.contains('_comments-');
+  static bool _isDynamicFile(String name) =>
+      name.contains('_comments-') || name.contains('_longtext-');
 
-  static bool _isDynamicKey(String key) => key.startsWith('comments-');
+  static bool _isDynamicKey(String key) =>
+      key.startsWith('comments-') || key.startsWith('longtext-');
 
   Future<void> init() async {
     _pinned.clear();
@@ -148,6 +150,24 @@ class PageCache {
         } catch (_) {}
       }
     } catch (_) {}
+  }
+
+  void remove(String? scope, String key) {
+    if (scope == null || scope.isEmpty) return;
+    final name = _file(scope, key);
+    if (_isDynamicKey(key)) {
+      _dynamic.remove(name);
+    } else {
+      _pinned.remove(name);
+    }
+    final dir = _dir;
+    if (dir == null) return;
+    _writes = _writes.then((_) async {
+      try {
+        final file = File('${dir.path}/$name.json');
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    });
   }
 
   Future<void> flush() => _writes;

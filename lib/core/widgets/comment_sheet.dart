@@ -7,16 +7,16 @@ import '../../core/comment_store.dart';
 import '../../core/haptics.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
-import '../../core/motion.dart';
 import '../../core/temp_files.dart';
 import 'common.dart';
 import 'mention_picker.dart';
 import 'surface_card_route.dart';
 import 'topic_picker.dart';
 
-/// A comment is a panel of the page it answers, not a destination. It grows out of the control that
-/// opened it and goes back into it, the way a post's menu does — see [showSurfaceCard] — so the page
-/// behind stays visible around it and the reader can see where it came from.
+/// A comment is a panel of the page it answers, not a destination. Every comment or reply sheet
+/// slides up from the bottom edge of the screen/keyboard and retracts straight back to the bottom
+/// on close (see [showSurfaceCard]), keeping the page behind visible and keyboard ↔ emoji handoff
+/// synchronous.
 ///
 /// [rootId] is the comment whose thread this reply belongs to; [commentId] is the comment being
 /// answered. For a reply to a top-level comment the two are the same, and only [commentId] is
@@ -24,12 +24,11 @@ import 'topic_picker.dart';
 ///
 /// [countOnPost] is passed through to [CommentStore.send]: off where the caller only knows the
 /// post's id, so a count is not invented from a zero.
-///
-/// Without [anchor] there is nothing for the panel to grow out of, so it rises from the bottom edge
-/// instead — still square at the foot, still solid.
 Future<bool?> showCommentSheet(
   BuildContext context, {
   BuildContext? anchor,
+  bool foldToAnchor = false,
+  double originRadius = 20,
   required Status status,
   String? commentId,
   String? rootId,
@@ -46,20 +45,13 @@ Future<bool?> showCommentSheet(
         countOnPost: countOnPost,
         onSent: () => Navigator.of(sheetContext).pop(true),
       );
-  final origin = anchor;
-  if (origin == null) {
-    // A modal sheet draws no surface of its own, so the style draws the panel's material here.
-    // Under `showSurfaceCard` the route does it, around the panel it grows out of.
-    return showInfSheet<bool>(
-      context: context,
-      builder: (sheetContext) => InfChrome.of(sheetContext).typingSheet(
-        sheetContext,
-        radius: const BorderRadius.vertical(top: Radius.circular(20)),
-        child: sheet(sheetContext),
-      ),
-    );
-  }
-  return showSurfaceCard<bool>(context, anchor: origin, builder: sheet);
+  return showSurfaceCard<bool>(
+    context,
+    anchor: anchor,
+    foldToAnchor: foldToAnchor,
+    originRadius: originRadius,
+    builder: sheet,
+  );
 }
 
 class CommentSheet extends StatefulWidget {

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'liquid_glass.dart' show GlassQuiet;
+import 'motion.dart' show InfMotion;
+
 import 'layout.dart';
 
 /// A tab in a wide window: its list on the left, and on the right whatever was opened from it, in
@@ -205,12 +208,16 @@ class _PaneObserver extends NavigatorObserver {
 class _PaneRoute<T> extends PageRouteBuilder<T> {
   _PaneRoute({required Widget page})
       : super(
-          transitionDuration: const Duration(milliseconds: 220),
-          reverseTransitionDuration: const Duration(milliseconds: 180),
+          transitionDuration: InfMotion.scale(const Duration(milliseconds: 220)),
+          reverseTransitionDuration: InfMotion.scale(const Duration(milliseconds: 180)),
           pageBuilder: (context, animation, secondaryAnimation) => page,
           transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
             opacity: CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-            child: child,
+            child: AnimatedBuilder(
+              animation: animation,
+              child: child,
+              builder: (context, inner) => GlassQuiet(quiet: animation.status.isAnimating, child: inner!),
+            ),
           ),
         );
 }

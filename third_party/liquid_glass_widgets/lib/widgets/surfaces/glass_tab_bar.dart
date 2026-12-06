@@ -1448,6 +1448,7 @@ class _GlassTabBarState extends State<GlassTabBar> {
       onTabSelected: widget.onTabSelected,
       settings: widget.settings,
       quality: widget.quality,
+      backgroundQuality: widget.backgroundQuality,
       indicatorColor: widget.indicatorColor,
       indicatorSettings: widget.indicatorSettings,
       selectedIconColor: widget.selectedIconColor,

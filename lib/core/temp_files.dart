@@ -118,6 +118,46 @@ class DraftFiles {
   }
 }
 
+/// Local-only custom profile covers: copied into the app's documents so they survive cache
+/// clearing, and kept in their own folder away from [DraftFiles.sweep].
+class CoverFiles {
+  CoverFiles._();
+
+  static const _folder = 'covers';
+
+  static Future<Directory> _dir() async {
+    final base = await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}/$_folder');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Copies a picked picture in, deletes [replacing] if supplied, and returns the new path.
+  static Future<String> save(String uid, File picked, {String? replacing}) async {
+    final dir = await _dir();
+    final target = '${dir.path}/$uid-${DateTime.now().microsecondsSinceEpoch}-${picked.uri.pathSegments.last}';
+    await picked.copy(target);
+    if (replacing != null && replacing.isNotEmpty && replacing != target) {
+      await _delete(File(replacing));
+    }
+    return target;
+  }
+
+  static Future<void> delete(String? path) async {
+    if (path == null || path.isEmpty) return;
+    await _delete(File(path));
+  }
+
+  /// Everything in the folder no account's custom cover mentions any more.
+  static Future<void> sweep() async {
+    final kept = Prefs.instance.customCovers.values.toSet();
+    final dir = await _dir();
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File && !kept.contains(entity.path)) await _delete(entity);
+    }
+  }
+}
+
 Future<void> _delete(FileSystemEntity entity) async {
   try {
     await entity.delete();

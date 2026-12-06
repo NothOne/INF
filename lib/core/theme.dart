@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'look.dart';
+import 'motion.dart';
 import 'prefs.dart';
 
 Color accentColor(AccentTheme accent, Brightness brightness) {
@@ -15,6 +16,58 @@ Color accentColor(AccentTheme accent, Brightness brightness) {
   };
 }
 
+typedef _DarkPalette = ({
+  Color surface,
+  Color lowest,
+  Color low,
+  Color container,
+  Color high,
+  Color highest,
+  Color onSurface,
+  Color onSurfaceVariant,
+  Color outlineVariant,
+  Color snackBar,
+});
+
+_DarkPalette _darkPaletteFor(DarkTone tone) => switch (tone) {
+      DarkTone.oled => (
+          surface: const Color(0xFF000000),
+          lowest: const Color(0xFF000000),
+          low: const Color(0xFF0D0E12),
+          container: const Color(0xFF14151B),
+          high: const Color(0xFF1C1D25),
+          highest: const Color(0xFF252731),
+          onSurface: const Color(0xFFF5F4FA),
+          onSurfaceVariant: const Color(0xFFAEACBF),
+          outlineVariant: const Color(0xFF2C2E3A),
+          snackBar: const Color(0xFF1F2029),
+        ),
+      DarkTone.deep => (
+          surface: const Color(0xFF111218),
+          lowest: const Color(0xFF0C0D11),
+          low: const Color(0xFF16171D),
+          container: const Color(0xFF1B1C23),
+          high: const Color(0xFF22232C),
+          highest: const Color(0xFF2A2B36),
+          onSurface: const Color(0xFFF3F1FA),
+          onSurfaceVariant: const Color(0xFFB8B6C8),
+          outlineVariant: const Color(0xFF353644),
+          snackBar: const Color(0xFF2D2E3A),
+        ),
+      DarkTone.slate => (
+          surface: const Color(0xFF1F2026),
+          lowest: const Color(0xFF18191E),
+          low: const Color(0xFF25262E),
+          container: const Color(0xFF2B2C35),
+          high: const Color(0xFF32343F),
+          highest: const Color(0xFF3B3D4A),
+          onSurface: const Color(0xFFF0EFF7),
+          onSurfaceVariant: const Color(0xFFBEBCCE),
+          outlineVariant: const Color(0xFF464857),
+          snackBar: const Color(0xFF3A3C49),
+        ),
+    };
+
 ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = InfLook.classic]) {
   final dark = brightness == Brightness.dark;
   final glass = look.glass;
@@ -24,18 +77,19 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
     brightness: brightness,
     dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
   );
+  final darkPalette = _darkPaletteFor(look.darkTone);
   final scheme = base.copyWith(
     primary: seed,
     secondary: Color(dark ? 0xFFFFB866 : 0xFFFF8C00),
-    surface: Color(dark ? 0xFF111218 : 0xFFFBFAFF),
-    surfaceContainerLowest: Color(dark ? 0xFF0C0D11 : 0xFFFFFFFF),
-    surfaceContainerLow: Color(dark ? 0xFF16171D : 0xFFF7F5FF),
-    surfaceContainer: Color(dark ? 0xFF1B1C23 : 0xFFF3F1FC),
-    surfaceContainerHigh: Color(dark ? 0xFF22232C : 0xFFEFEDF9),
-    surfaceContainerHighest: Color(dark ? 0xFF2A2B36 : 0xFFE9E6F5),
-    onSurface: Color(dark ? 0xFFF3F1FA : 0xFF1B1B21),
-    onSurfaceVariant: Color(dark ? 0xFFB8B6C8 : 0xFF666477),
-    outlineVariant: Color(dark ? 0xFF353644 : 0xFFE2DFF0),
+    surface: dark ? darkPalette.surface : const Color(0xFFFBFAFF),
+    surfaceContainerLowest: dark ? darkPalette.lowest : const Color(0xFFFFFFFF),
+    surfaceContainerLow: dark ? darkPalette.low : const Color(0xFFF7F5FF),
+    surfaceContainer: dark ? darkPalette.container : const Color(0xFFF3F1FC),
+    surfaceContainerHigh: dark ? darkPalette.high : const Color(0xFFEFEDF9),
+    surfaceContainerHighest: dark ? darkPalette.highest : const Color(0xFFE9E6F5),
+    onSurface: dark ? darkPalette.onSurface : const Color(0xFF1B1B21),
+    onSurfaceVariant: dark ? darkPalette.onSurfaceVariant : const Color(0xFF666477),
+    outlineVariant: dark ? darkPalette.outlineVariant : const Color(0xFFE2DFF0),
     surfaceTint: Colors.transparent,
   );
 
@@ -50,16 +104,15 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
     extensions: [look],
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {
-        // Fade-forwards, and its reverse for every way back. Not predictive back: the page below
-        // reads the navigator-wide gesture flag too, swapped its transition for the gesture's
-        // own, clipped to the screen's corners, and jumped back once the flag cleared — well after
-        // the page on top had faded, so leaving a post looked unlike leaving the post it reposts.
-        TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+        // Opaque horizontal slide + subtle parallax: neither the leaving page nor the page
+        // underneath ever enters a translucent Opacity layer, so liquid-glass bars stay live and
+        // uncorrupted throughout the entire push and return.
+        TargetPlatform.android: const _InfSlidePageTransitionsBuilder(),
         TargetPlatform.iOS: const CupertinoPageTransitionsBuilder(),
         TargetPlatform.macOS: const CupertinoPageTransitionsBuilder(),
         // Found by name: only the OpenHarmony fork of Flutter has this platform.
         for (final platform in TargetPlatform.values)
-          if (platform.name == 'ohos') platform: const FadeForwardsPageTransitionsBuilder(),
+          if (platform.name == 'ohos') platform: const _InfSlidePageTransitionsBuilder(),
       },
     ),
     colorScheme: scheme,
@@ -105,7 +158,7 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? const Color(0xFF2D2E3A) : const Color(0xFF2B2B33),
+      backgroundColor: dark ? darkPalette.snackBar : const Color(0xFF2B2B33),
       contentTextStyle: const TextStyle(color: Colors.white, fontSize: 14),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
@@ -118,7 +171,7 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
       shape: glass
           ? RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: GlassSurface.rimOf(scheme), width: 0.8),
+              side: BorderSide(color: GlassSurface.rimOf(scheme, look.darkTone), width: 0.8),
             )
           : null,
     ),
@@ -128,7 +181,7 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(28),
-              side: BorderSide(color: GlassSurface.rimOf(scheme), width: 0.8),
+              side: BorderSide(color: GlassSurface.rimOf(scheme, look.darkTone), width: 0.8),
             ),
           )
         : null,
@@ -151,4 +204,62 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
       hintStyle: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.8)),
     ),
   );
+}
+
+/// Opaque horizontal slide with gentle parallax and a soft scrim over the covered page.
+///
+/// Unlike [FadeForwardsPageTransitionsBuilder], neither page is wrapped in a [FadeTransition]
+/// (`Opacity`), so liquid-glass and frosted-glass bars keep their real backdrop refraction on every
+/// frame of both push and return without darkening, snapping or flashing.
+class _InfSlidePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _InfSlidePageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => InfMotion.scale(const Duration(milliseconds: 340));
+
+  @override
+  Duration get reverseTransitionDuration => InfMotion.scale(const Duration(milliseconds: 300));
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    // Fixed widget tree shape (FractionalTranslation -> Stack) at every progress value so the
+    // page's State is never remounted when an animation starts or settles.
+    return AnimatedBuilder(
+      animation: Listenable.merge([animation, secondaryAnimation]),
+      child: child,
+      builder: (context, foreground) {
+        final pRaw = animation.value.clamp(0.0, 1.0);
+        final pCurve = animation.status == AnimationStatus.reverse ? Curves.easeInCubic : Curves.easeOutCubic;
+        final p = pCurve.transform(pRaw);
+
+        final sRaw = secondaryAnimation.value.clamp(0.0, 1.0);
+        final sCurve = secondaryAnimation.status == AnimationStatus.reverse ? Curves.easeInCubic : Curves.easeOutCubic;
+        final s = sCurve.transform(sRaw);
+
+        final dx = (1.0 - p) - 0.22 * s;
+        return FractionalTranslation(
+          translation: Offset(dx, 0.0),
+          transformHitTests: dx == 0.0,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              foreground!,
+              if (s > 0.001)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(color: Colors.black.withValues(alpha: s * 0.14)),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

@@ -20,6 +20,7 @@ class InfLook extends ThemeExtension<InfLook> {
     this.liquidClarity = defaultLiquidClarity,
     this.liquidShine = defaultLiquidShine,
     this.liquidTier = LiquidTier.standard,
+    this.darkTone = DarkTone.deep,
   });
 
   final VisualStyle style;
@@ -41,6 +42,9 @@ class InfLook extends ThemeExtension<InfLook> {
 
   /// How much of the liquid glass to draw; only [VisualStyle.liquid] reads it.
   final LiquidTier liquidTier;
+
+  /// Dark appearance surface luminance tier; adjusts glass base floor, rims and liquid tint.
+  final DarkTone darkTone;
 
   static const defaultBlur = 0.6;
   static const defaultClarity = 0.4;
@@ -94,6 +98,7 @@ class InfLook extends ThemeExtension<InfLook> {
     double? liquidClarity,
     double? liquidShine,
     LiquidTier? liquidTier,
+    DarkTone? darkTone,
   }) =>
       InfLook(
         style ?? this.style,
@@ -103,6 +108,7 @@ class InfLook extends ThemeExtension<InfLook> {
         liquidClarity: liquidClarity ?? this.liquidClarity,
         liquidShine: liquidShine ?? this.liquidShine,
         liquidTier: liquidTier ?? this.liquidTier,
+        darkTone: darkTone ?? this.darkTone,
       );
 
   @override
@@ -116,8 +122,19 @@ class InfLook extends ThemeExtension<InfLook> {
       liquidClarity: lerpDouble(liquidClarity, other.liquidClarity, t)!,
       liquidShine: lerpDouble(liquidShine, other.liquidShine, t)!,
       liquidTier: t < 0.5 ? liquidTier : other.liquidTier,
+      darkTone: t < 0.5 ? darkTone : other.darkTone,
     );
   }
+}
+
+/// Base tint colour for frosted/quiet glass surfaces. Pure black OLED backgrounds cannot tint
+/// glass with `#000000` (floating panes vanish into the page), so [DarkTone.oled] lifts the glass
+/// tint floor to a subtle dark charcoal.
+Color glassTintBase(ColorScheme scheme, DarkTone tone) {
+  if (scheme.brightness == Brightness.dark && tone == DarkTone.oled) {
+    return const Color(0xFF14151C);
+  }
+  return scheme.surface;
 }
 
 /// Blur plus a saturation lift, like iOS materials: plain blur over a colourful feed turns grey.
@@ -171,8 +188,8 @@ class GlassSurface extends StatelessWidget {
   /// A soft shadow under the pane, for glass that floats over the page rather than edging it.
   final bool lifted;
 
-  static Color rimOf(ColorScheme scheme) => scheme.brightness == Brightness.dark
-      ? Colors.white.withValues(alpha: 0.10)
+  static Color rimOf(ColorScheme scheme, [DarkTone tone = DarkTone.deep]) => scheme.brightness == Brightness.dark
+      ? Colors.white.withValues(alpha: tone == DarkTone.oled ? 0.15 : 0.10)
       : Colors.white.withValues(alpha: 0.75);
 
   @override
@@ -181,8 +198,8 @@ class GlassSurface extends StatelessWidget {
     final dark = scheme.brightness == Brightness.dark;
     final look = InfLook.of(context);
     final k = strength.clamp(0.0, 1.0);
-    final rimColor = rimOf(scheme);
-    final tintColor = tint ?? scheme.surface.withValues(alpha: look.tintAlpha(scheme.brightness));
+    final rimColor = rimOf(scheme, look.darkTone);
+    final tintColor = tint ?? glassTintBase(scheme, look.darkTone).withValues(alpha: look.tintAlpha(scheme.brightness));
     final frosted = DecoratedBox(
       decoration: BoxDecoration(
         color: tintColor.withValues(alpha: tintColor.a * k),

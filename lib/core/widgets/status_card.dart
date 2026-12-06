@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/chrome.dart';
 import '../../core/container_route.dart';
+import '../../core/error_text.dart';
 import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/models.dart';
+import '../../core/motion.dart';
 import '../../core/parse.dart';
 import '../../core/navigation.dart';
 import '../../core/status_store.dart';
@@ -25,6 +27,7 @@ class StatusCard extends StatefulWidget {
     super.key,
     required this.status,
     this.detail = false,
+    this.interactive = true,
     this.heroScope,
     this.enableImageHeroes = true,
     this.onOpenStatus,
@@ -41,6 +44,7 @@ class StatusCard extends StatefulWidget {
 
   final Status status;
   final bool detail;
+  final bool interactive;
 
   /// 保存全部 under the pictures, on the post's own page.
   final bool saveAllButton;
@@ -61,10 +65,26 @@ class StatusCard extends StatefulWidget {
 }
 
 class _StatusCardState extends State<StatusCard> {
+  bool _expanded = false;
+  bool _loadingLong = false;
+  ({String text, Map<String, WeiboLink> links})? _long;
+  int _longEdit = 0;
+
   @override
   void initState() {
     super.initState();
     StatusStore.instance.seedIfAbsent(widget.status);
+  }
+
+  @override
+  void didUpdateWidget(covariant StatusCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status.id != widget.status.id) {
+      _expanded = false;
+      _loadingLong = false;
+      _long = null;
+      _longEdit = 0;
+    }
   }
 
   /// Opens this post's own page, which grows out of the card. On a phone the page's copy of the
@@ -92,15 +112,60 @@ class _StatusCardState extends State<StatusCard> {
     StatusStore.instance.longText(status.id).ignore();
   }
 
+  Future<void> _toggleExpanded(Status status) async {
+    if (_expanded) {
+      Haptic.selection.play();
+      setState(() => _expanded = false);
+      return;
+    }
+    if (_loadingLong) return;
+    final cached = (_long != null && _longEdit == status.editCount)
+        ? _long
+        : StatusStore.instance.longTextNow(status.id);
+    if (cached != null) {
+      Haptic.selection.play();
+      setState(() {
+        _long = cached;
+        _longEdit = status.editCount;
+        _expanded = true;
+      });
+      return;
+    }
+    Haptic.selection.play();
+    setState(() => _loadingLong = true);
+    try {
+      final fetched = await StatusStore.instance.longText(status.id);
+      if (!mounted || widget.status.id != status.id) return;
+      if (fetched != null) {
+        final mergedLinks = StatusStore.mergeLongTextLinks(status.links, fetched.links);
+        StatusStore.instance.remember(
+          status.copyWith(text: fetched.text, links: mergedLinks),
+          notify: false,
+        );
+      }
+      setState(() {
+        _long = fetched;
+        _longEdit = status.editCount;
+        _expanded = true;
+        _loadingLong = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadingLong = false);
+      showMessage(context, friendlyError(error));
+    }
+  }
+
   /// A 「…的微博视频」 link in the text is the video the post already carries: it plays here
   /// instead of opening the video's web page.
-  ValueChanged<String>? _urlHandler(Status status) {
+  ValueChanged<String>? _urlHandler(Status status, [Map<String, WeiboLink>? links]) {
     final open = widget.onOpenUrl;
     final openMedia = widget.onOpenMedia;
     if (open == null) return null;
+    final activeLinks = links ?? status.links;
     return (url) {
       final index = status.media.indexWhere((media) => media.kind == MediaKind.video);
-      final kind = status.links[url]?.kind;
+      final kind = activeLinks[url]?.kind;
       if (openMedia != null && index >= 0 && kind == LinkKind.video) {
         openMedia(status.media, index, null);
       } else if (kind == LinkKind.place && status.place != null) {
@@ -151,6 +216,14 @@ class _StatusCardState extends State<StatusCard> {
 
   Widget _build(BuildContext context) {
     final status = StatusStore.instance.apply(widget.status);
+    final long = (_long != null && _longEdit == status.editCount)
+        ? _long
+        : StatusStore.instance.longTextNow(status.id);
+    final expanded = widget.detail || _expanded;
+    final displayText = (expanded && long != null) ? long.text : status.text;
+    final displayLinks = (expanded && long != null)
+        ? StatusStore.mergeLongTextLinks(status.links, long.links)
+        : status.links;
     final scheme = Theme.of(context).colorScheme;
     final card = Material(
       color: scheme.surface,
@@ -173,37 +246,38 @@ class _StatusCardState extends State<StatusCard> {
               _Header(status: status, detail: widget.detail, onOpenUser: widget.onOpenUser),
               const SizedBox(height: 9),
               // A birthday or medal post is only its card; an empty line would leave a gap.
-              if (status.text.trim().isNotEmpty || status.isLongText)
+              if (displayText.trim().isNotEmpty || status.isLongText)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: widget.detail ? null : (_) => _prefetch(status),
                 onTap: widget.detail ? null : () => _openSelf(status.id),
                 onLongPress: () => _openMenu(status),
-                child: RichStatusText(
-                  text: status.text,
-                  links: status.links,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                  maxLines: widget.detail ? 1000 : (status.isLongText ? 6 : 1000),
-                  onMention: widget.onOpenUser,
-                  onTopic: widget.onOpenTopic,
-                  onUrl: _urlHandler(status),
-                  inlineImages: status.repostOf == null,
-                  onOpenImages: widget.onOpenMedia == null
-                      ? null
-                      : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
-                ),
-              ),
-              if (status.isLongText && !widget.detail) ...[
-                const SizedBox(height: 3),
-                GestureDetector(
-                  onTapDown: (_) => _prefetch(status),
-                  onTap: () => _openSelf(status.id),
-                  child: Text(
-                    '全文',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.primary),
+                child: AnimatedSize(
+                  duration: InfMotion.feedback,
+                  curve: InfMotion.emphasized,
+                  alignment: Alignment.topLeft,
+                  child: RichStatusText(
+                    text: displayText,
+                    links: displayLinks,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                    maxLines: expanded ? 1000 : (status.isLongText ? 6 : 1000),
+                    onMention: widget.onOpenUser,
+                    onTopic: widget.onOpenTopic,
+                    onUrl: _urlHandler(status, displayLinks),
+                    inlineImages: status.repostOf == null,
+                    onOpenImages: widget.onOpenMedia == null
+                        ? null
+                        : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
                   ),
                 ),
-              ],
+              ),
+              if (status.isLongText && !widget.detail && widget.interactive)
+                StatusExpandToggle(
+                  expanded: _expanded,
+                  loading: _loadingLong,
+                  onTapDown: _expanded || _loadingLong ? null : () => _prefetch(status),
+                  onTap: () => _toggleExpanded(status),
+                ),
               if (status.audio != null) ...[
                 const SizedBox(height: 9),
                 AudioCard(audio: status.audio!, statusId: status.id),
@@ -233,6 +307,7 @@ class _StatusCardState extends State<StatusCard> {
                   original: status.repostOf!,
                   heroScope: widget.heroScope,
                   detail: widget.detail,
+                  interactive: widget.interactive,
                   onOpen: () => widget.onOpenStatus?.call(status.repostOf!.id),
                   onOpenUser: widget.onOpenUser,
                   onOpenTopic: widget.onOpenTopic,

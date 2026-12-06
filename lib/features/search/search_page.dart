@@ -599,23 +599,26 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     final users = _users;
     if (users == null) return const LoadingFooter();
     if (users.isEmpty) return const EmptyHint(text: '没有找到相关用户', icon: Icons.person_search_rounded);
-    return ListView.builder(
-      padding: EdgeInsets.only(
-        bottom: 22 + MediaQuery.paddingOf(context).bottom,
-        left: contentGutter(context),
-        right: contentGutter(context),
+    return AnimatedBuilder(
+      animation: RelationStore.instance,
+      builder: (context, _) => ListView.builder(
+        padding: EdgeInsets.only(
+          bottom: 22 + MediaQuery.paddingOf(context).bottom,
+          left: contentGutter(context),
+          right: contentGutter(context),
+        ),
+        itemCount: users.length,
+        itemBuilder: (context, index) {
+          final user = users[index];
+          return UserListRow(
+            user: user,
+            following: RelationStore.instance.following(user),
+            busy: _followBusy.contains(user.id),
+            onToggleFollow: () => _toggleFollow(user),
+            onTap: () => openUser(context, user.id),
+          );
+        },
       ),
-      itemCount: users.length,
-      itemBuilder: (context, index) {
-        final user = users[index];
-        return UserListRow(
-          user: user,
-          following: RelationStore.instance.following(user),
-          busy: _followBusy.contains(user.id),
-          onToggleFollow: () => _toggleFollow(user),
-          onTap: () => openUser(context, user.id),
-        );
-      },
     );
   }
 }

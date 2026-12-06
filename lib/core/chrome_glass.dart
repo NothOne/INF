@@ -30,10 +30,11 @@ class GlassChrome extends InfChrome {
   @override
   Widget edgePanel(BuildContext context, {required Widget child}) {
     final scheme = Theme.of(context).colorScheme;
+    final look = InfLook.of(context);
     return GlassSurface(
       rimSides: Border(top: BorderSide(color: scheme.onSurface.withValues(alpha: 0.08), width: 0.6)),
-      tint: scheme.surface.withValues(
-        alpha: (InfLook.of(context).tintAlpha(scheme.brightness) + 0.12).clamp(0.0, 0.94),
+      tint: glassTintBase(scheme, look.darkTone).withValues(
+        alpha: (look.tintAlpha(scheme.brightness) + 0.12).clamp(0.0, 0.94),
       ),
       child: child,
     );
@@ -42,13 +43,14 @@ class GlassChrome extends InfChrome {
   @override
   Widget floatingPanel(BuildContext context, {required BorderRadius radius, required Widget child, double body = 0}) {
     final scheme = Theme.of(context).colorScheme;
+    final look = InfLook.of(context);
     return GlassSurface(
       borderRadius: radius,
       lifted: true,
       tint: body == 0
           ? null
-          : scheme.surface.withValues(
-              alpha: (InfLook.of(context).tintAlpha(scheme.brightness) + body).clamp(0.0, 0.92),
+          : glassTintBase(scheme, look.darkTone).withValues(
+              alpha: (look.tintAlpha(scheme.brightness) + body).clamp(0.0, 0.92),
             ),
       child: child,
     );
@@ -75,11 +77,12 @@ class GlassChrome extends InfChrome {
   @override
   Widget statusMenuSurface(BuildContext context, Widget child, BorderRadius radius) {
     final scheme = Theme.of(context).colorScheme;
+    final look = InfLook.of(context);
     return GlassSurface(
       borderRadius: radius,
       lifted: true,
-      tint: scheme.surface.withValues(
-        alpha: (InfLook.of(context).tintAlpha(scheme.brightness) + 0.12).clamp(0.0, 0.94),
+      tint: glassTintBase(scheme, look.darkTone).withValues(
+        alpha: (look.tintAlpha(scheme.brightness) + 0.12).clamp(0.0, 0.94),
       ),
       child: child,
     );

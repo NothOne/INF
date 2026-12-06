@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/comment_store.dart';
 import '../../core/error_text.dart';
 import '../../core/layout.dart';
+import '../../core/look.dart';
 import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/navigation.dart';
@@ -32,6 +33,7 @@ class DiscussionLists extends StatefulWidget {
     required this.onShowReposts,
     required this.onShowComments,
     required this.onComment,
+    this.commentBarKey,
   });
 
   final Status status;
@@ -43,6 +45,7 @@ class DiscussionLists extends StatefulWidget {
   final VoidCallback onShowReposts;
   final VoidCallback onShowComments;
   final void Function(BuildContext anchor) onComment;
+  final GlobalKey? commentBarKey;
 
   @override
   State<DiscussionLists> createState() => _DiscussionListsState();
@@ -171,9 +174,12 @@ class _DiscussionListsState extends State<DiscussionLists> {
         onHorizontalDragUpdate: _trackSwipe,
         onHorizontalDragEnd: _endSwipe,
         onHorizontalDragCancel: () => _swipeDistance = 0,
-        child: _DiscussionCrossfade(
-          showingReposts: widget.showingReposts,
-          page: _page,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([comments, reposts, CommentStore.instance]),
+          builder: (context, _) => _DiscussionCrossfade(
+            showingReposts: widget.showingReposts,
+            page: _page,
+          ),
         ),
       ),
     );
@@ -298,6 +304,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
             children: [
               CommentTile(
                 comment: item,
+                postAuthorId: status.author.id,
                 awaitable: awaitable,
                 onOpenUser: (uid) => openUser(context, uid),
                 onOpenTopic: (name) => openTopic(context, name),
@@ -332,6 +339,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
             children: [
               CommentTile(
                 comment: comment,
+                postAuthorId: status.author.id,
                 onOpenUser: (uid) => openUser(context, uid),
                 onOpenTopic: (name) => openTopic(context, name),
                 onOpenUrl: (url) => openLink(context, url),
@@ -363,9 +371,12 @@ class _DiscussionListsState extends State<DiscussionLists> {
     // A reply to what the list shows: the thread it belongs to is the comment itself, and the
     // comment being answered is the same one — they only differ when a reply is being answered,
     // which is on the thread page. [CommentStore] adds the reply inline, so no full refresh is needed.
+    final bar = widget.commentBarKey?.currentContext;
     await showCommentSheet(
       context,
-      anchor: anchor,
+      anchor: bar ?? anchor,
+      foldToAnchor: bar != null,
+      originRadius: InfLook.of(context).liquid ? 23 : 20,
       status: widget.status,
       commentId: comment.id,
       replyToName: comment.author.screenName,

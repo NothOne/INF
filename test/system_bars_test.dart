@@ -20,4 +20,14 @@ void main() {
   test('without a lock the live padding is left alone', () {
     expect(SystemBars.padded(live, null), same(live));
   });
+
+  test('a stale release token does not unlock a newer lock', () {
+    final bars = SystemBars.instance;
+    final first = bars.lock(const EdgeInsets.only(top: 24));
+    final second = bars.lock(const EdgeInsets.only(top: 32));
+    bars.release(first);
+    expect(bars.lockedPadding.value, const EdgeInsets.only(top: 32));
+    bars.release(second);
+    expect(bars.lockedPadding.value, isNull);
+  });
 }
