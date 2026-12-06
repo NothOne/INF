@@ -16,6 +16,21 @@ final voiceStub = RegExp(r'^\s*\[语音([^\]]{0,16})\]\s*请用最新版[^<]{0,1
 
 String weiboHtmlToText(String html) => weiboHtmlToRichText(html).text;
 
+/// Whether [html] carries Weibo's own truncation marker (`<span class="expand">展开</span>` or
+/// `<a ...>全文</a>`), even when a container omits `isLongText` (as some repost snapshots do).
+bool hasWeiboExpandMarker(String html) {
+  if (_expandSpan.hasMatch(html)) return true;
+  for (final match in _anchorRegex.allMatches(html)) {
+    final body = match.group(2) ?? '';
+    final labelMatch = _surlTextRegex.firstMatch(body);
+    final label = labelMatch == null ? null : _htmlFragmentToText(labelMatch.group(1) ?? '').trim();
+    final visible = _htmlFragmentToText(body).trim();
+    final preferred = (label != null && label.isNotEmpty) ? label : visible;
+    if (preferred == '全文') return true;
+  }
+  return false;
+}
+
 /// The post's text, with each link's address standing in its place, and what m.weibo.cn drew for
 /// those links: their own words (a place's name, a super topic, 抽奖详情) and kind.
 ({String text, Map<String, WeiboLink> links}) weiboHtmlToRichText(String html) {

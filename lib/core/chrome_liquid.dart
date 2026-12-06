@@ -23,13 +23,13 @@ Widget _glass(
   EdgeInsetsGeometry? padding,
 }) {
   if (GlassQuiet.of(context)) {
-    final scheme = Theme.of(context).colorScheme;
     return Container(
       height: height,
       padding: padding,
-      decoration: BoxDecoration(
-        color: fill ?? scheme.surfaceContainerHigh,
-        borderRadius: radius,
+      decoration: quietGlassDecoration(
+        context,
+        borderRadius: radius ?? BorderRadius.circular(16),
+        fill: fill,
       ),
       child: child,
     );
@@ -274,14 +274,13 @@ class LiquidChrome extends GlassChrome {
 /// Height of the glass controls in a top bar.
 const _barControl = 40.0;
 
-/// The top bar's frost on ultra: nothing at the top of a page, then a thin pane that grows as
-/// content scrolls up under the bar.
+/// The top bar's scrolled-under veil on ultra: nothing at the top of a page, then a soft surface
+/// fade down from the status bar edge as content scrolls up beneath the floating glass controls.
 ///
-/// It goes through [GlassSurface] rather than the package's `ProgressiveBlur` for one reason: that
-/// widget falls back to a bare [BackdropFilter] when the engine has no shader filters, and a
-/// backdrop filter inside the shell's fade turns grey — the exact defect `FadeSafeBackdrop` exists
-/// to avoid (DEVLOG 2026-11-01). [GlassSurface] carries that guard, so the bar keeps its colour
-/// through every tab and page fade on every backend.
+/// Intentionally a gradient veil rather than a full-width [BackdropFilter] (`GlassSurface`): the
+/// bar's back button, action capsule and tab capsule already draw live liquid glass on top of this
+/// area, so stacking a second full-width blur behind them doubled GPU backdrop copies, blurred
+/// behind glass, and rebuilt a new `ImageFilter.blur` on every frame of the 260 ms scroll fade.
 class _LiquidBarFrost extends StatefulWidget {
   const _LiquidBarFrost();
 
@@ -317,26 +316,31 @@ class _LiquidBarFrostState extends State<_LiquidBarFrost> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final look = InfLook.of(context);
-    // Glass reads as glass by agreeing with what is behind it: a milky pane over a pale page, a
-    // smoked one in dark mode, both as thin as the 通透度 slider says.
-    final engaged = scheme.surface.withValues(alpha: look.tintAlpha(scheme.brightness));
+    final dark = scheme.brightness == Brightness.dark;
+    final surface = scheme.surface;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: _scrolledUnder ? 1.0 : 0.0),
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
       builder: (context, t, _) {
-        // A route is animating: a flat pane, for the same reason the other glass steps aside — a
-        // blur layer inside the transition's translucent layer reads an empty backdrop.
-        if (GlassQuiet.of(context)) {
-          return ColoredBox(color: engaged.withValues(alpha: engaged.a * t), child: const SizedBox.expand());
-        }
-        return GlassSurface(
-          // Nothing under the bar, nothing to frost: the page shows through untouched.
-          strength: t,
-          tint: engaged,
-          rimSides: Border(
-            bottom: BorderSide(color: scheme.onSurface.withValues(alpha: 0.06 * t), width: 0.6),
+        if (t <= 0.001) return const SizedBox.expand();
+        final topAlpha = (dark ? 0.90 : 0.92) * t;
+        final midAlpha = (dark ? 0.72 : 0.76) * t;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                surface.withValues(alpha: topAlpha),
+                surface.withValues(alpha: midAlpha),
+                surface.withValues(alpha: 0),
+              ],
+              stops: const [0, 0.72, 1],
+            ),
+            border: Border(
+              bottom: BorderSide(color: scheme.onSurface.withValues(alpha: 0.05 * t), width: 0.6),
+            ),
           ),
           child: const SizedBox.expand(),
         );
@@ -357,14 +361,16 @@ class _BarRoundButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (GlassQuiet.of(context)) {
-      return IconButton(
-        onPressed: () => Navigator.maybePop(context),
-        tooltip: tooltip,
-        icon: Icon(icon, size: 21, color: scheme.onSurface),
-        style: IconButton.styleFrom(
-          backgroundColor: scheme.surfaceContainerHigh,
-          shape: const CircleBorder(),
-          minimumSize: const Size.square(_barControl),
+      return DecoratedBox(
+        decoration: quietGlassDecoration(context, shape: BoxShape.circle),
+        child: IconButton(
+          onPressed: () => Navigator.maybePop(context),
+          tooltip: tooltip,
+          icon: Icon(icon, size: 21, color: scheme.onSurface),
+          style: IconButton.styleFrom(
+            shape: const CircleBorder(),
+            minimumSize: const Size.square(_barControl),
+          ),
         ),
       );
     }

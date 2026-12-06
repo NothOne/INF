@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../core/container_route.dart';
 import '../core/links.dart';
 import '../core/models.dart';
+import '../core/motion.dart';
 import '../core/pane.dart';
 import '../core/prefs.dart';
+import '../core/status_store.dart';
 import '../core/system_bars.dart';
 import '../core/widgets/covered_snapshot.dart';
 import '../core/widgets/viewer_hero.dart';
@@ -58,7 +60,13 @@ Future<Map<String, String>?> solveCaptcha(String captchaId) {
 
 Future<Map<String, String>?>? _captcha;
 
-Future<T?> pushInf<T>(BuildContext context, Widget page, {bool overlay = false, String? pane}) {
+Future<T?> pushInf<T>(
+  BuildContext context,
+  Widget page, {
+  bool overlay = false,
+  String? pane,
+  ContainerOrigin? origin,
+}) {
   if (pane != null) {
     final detail = DetailPane.maybeOf(context);
     if (detail != null) {
@@ -73,8 +81,8 @@ Future<T?> pushInf<T>(BuildContext context, Widget page, {bool overlay = false, 
         opaque: false,
         barrierColor: Colors.transparent,
         barrierDismissible: true,
-        transitionDuration: const Duration(milliseconds: 240),
-        reverseTransitionDuration: const Duration(milliseconds: 200),
+        transitionDuration: InfMotion.scale(const Duration(milliseconds: 240)),
+        reverseTransitionDuration: InfMotion.scale(const Duration(milliseconds: 200)),
         pageBuilder: (context, animation, secondaryAnimation) => page,
         transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
           opacity: CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
@@ -83,13 +91,13 @@ Future<T?> pushInf<T>(BuildContext context, Widget page, {bool overlay = false, 
       ),
     );
   }
-  final origin = ContainerOrigin.take();
+  final resolvedOrigin = origin ?? ContainerOrigin.take();
   final full = CoveredSnapshot(child: page);
   if (Prefs.instance.pageMotion == PageMotion.slide) {
     return navigator.push<T>(MaterialPageRoute<T>(builder: (context) => full));
   }
   return navigator.push<T>(ContainerTransformRoute<T>(
-    origin: origin ?? ContainerOrigin.atTouch(MediaQuery.sizeOf(context)),
+    origin: resolvedOrigin ?? ContainerOrigin.atTouch(MediaQuery.sizeOf(context)),
     builder: (context) => full,
   ));
 }
@@ -99,13 +107,26 @@ Future<void> openStatus(
   required String statusId,
   Status? seed,
   bool jumpToComments = false,
-}) {
+}) async {
   // Lists pass the post they show, also when the tap was on the original it reposts.
   final matching = seed?.id == statusId ? seed : (seed?.repostOf?.id == statusId ? seed?.repostOf : null);
+  final origin = ContainerOrigin.take();
+  if (matching != null &&
+      matching.isLongText &&
+      StatusStore.instance.longTextNow(matching.id, editCount: matching.editCount) == null) {
+    // Reuse any onTapDown prefetch (or start one for non-StatusCard callers) and give fast
+    // networks a tiny bounded head-start so the detail page opens directly on full text.
+    final req = StatusStore.instance
+        .longText(matching.id, editCount: matching.editCount)
+        .then<void>((_) {}, onError: (_, _) {});
+    await Future.any<void>([req, Future<void>.delayed(const Duration(milliseconds: 100))]);
+    if (!context.mounted) return;
+  }
   return pushInf(
     context,
     StatusDetailPage(statusId: statusId, seed: matching, jumpToComments: jumpToComments),
     pane: 'status:$statusId',
+    origin: origin,
   );
 }
 
@@ -308,20 +329,21 @@ Future<void> openImage(
   ViewerHero.showing.value = heroTags[initial];
   // The viewer hides the system bars; keep the pages behind on the padding they already have, or
   // their app bars climb into the notch while it is open and drop back when it closes.
-  SystemBars.instance.lockFor(context);
+  final barLock = SystemBars.instance.lockFor(context);
   // The image viewer is a Hero-first route: fading the whole route while the
   // Hero shrinks makes the full-screen image flash for one frame on pop.
   // No barrier colour: the viewer paints its own backdrop so a drag can thin it.
   return Navigator.of(context, rootNavigator: true).push<void>(
     PageRouteBuilder<void>(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 300),
-      reverseTransitionDuration: const Duration(milliseconds: 300),
+      transitionDuration: InfMotion.hero,
+      reverseTransitionDuration: InfMotion.hero,
       pageBuilder: (context, animation, secondaryAnimation) => ImageViewerPage(
         images: images,
         initialIndex: initial,
         heroTags: heroTags,
         moreImages: moreImages,
+        barLock: barLock,
       ),
       transitionsBuilder: (context, animation, secondaryAnimation, child) => child,
     ),

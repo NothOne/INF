@@ -76,9 +76,32 @@ class Session extends ChangeNotifier {
   /// Weibo's auto-login ticket. It outlives the SUB: on 2026-11-28 Weibo deleted only `.weibo.cn`'s
   /// SUB/SUBP and left ALF (and SSOLoginState) behind, which is what passport needs to mint a new
   /// one without a password.
-  bool get hasAutoLoginCookie {
-    final alf = cookies['ALF'];
-    return alf != null && alf.isNotEmpty;
+  bool get hasAutoLoginCookie => isLiveAutoLoginCookie(cookies['ALF']);
+
+  /// Whether an `ALF` cookie value is present and has not passed its expiry timestamp.
+  /// Weibo stores ALF as a Unix epoch in seconds (typically 30 days ahead).
+  static bool isLiveAutoLoginCookie(String? alf, {DateTime? now}) {
+    if (alf == null || alf.isEmpty) return false;
+    final expiresAt = int.tryParse(alf);
+    if (expiresAt == null) return true;
+    final current = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    return expiresAt > current;
+  }
+
+  /// Holds the UI in [SessionState.checking] (keeping cached pages visible) while silent re-login
+  /// is trying to mint a fresh `.weibo.cn` SUB.
+  void markChecking() {
+    if (state == SessionState.checking) return;
+    state = SessionState.checking;
+    notifyListeners();
+  }
+
+  /// Drops back to [SessionState.loggedOut] when silent re-login could not recover the session.
+  void markLoggedOut() {
+    if (state == SessionState.loggedOut) return;
+    uid = null;
+    state = SessionState.loggedOut;
+    notifyListeners();
   }
 
   Future<void> init() async {

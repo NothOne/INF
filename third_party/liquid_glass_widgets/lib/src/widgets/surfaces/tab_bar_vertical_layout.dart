@@ -56,6 +56,7 @@ class TabBarVerticalLayout extends StatefulWidget {
     required this.onTabSelected,
     this.settings,
     this.quality,
+    this.backgroundQuality,
     this.indicatorColor,
     this.indicatorSettings,
     this.selectedIconColor,
@@ -83,6 +84,9 @@ class TabBarVerticalLayout extends StatefulWidget {
 
   /// Rendering quality for the capsule.
   final GlassQuality? quality;
+
+  /// Rendering quality for the static capsule track behind the indicator lens.
+  final GlassQuality? backgroundQuality;
 
   /// Colour of the selected tab's indicator.
   final Color? indicatorColor;
@@ -161,8 +165,9 @@ class TabBarVerticalLayout extends StatefulWidget {
   static const double _lensOffset = 7.7;
 
   /// The capsule's height for [count] tabs.
-  static double heightFor(int count) =>
-      2 * _padding + count * GlassVerticalBarMetrics.itemExtent;
+  static double heightFor(int count,
+          {double itemExtent = GlassVerticalBarMetrics.itemExtent}) =>
+      2 * _padding + count * itemExtent;
 
   /// Height of the open search field and of the ✕ beside it, in a compact
   /// width.
@@ -330,14 +335,21 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
     required List<(GlassTab, Color)> slots,
     required Color selectedColor,
   }) {
-    const restWidth = GlassVerticalBarMetrics.controlExtent;
-    const restExtent = GlassVerticalBarMetrics.itemExtent;
-    const firstIcon = TabBarVerticalLayout._padding + restExtent / 2;
-    const pill = TabBarVerticalLayout._indicatorSize;
-    const lens = TabBarVerticalLayout._lensSize;
+    final alwaysLabels = widget.bar.alwaysShowLabels;
+    final restWidth = widget.bar.capsuleWidth;
+    final restExtent = widget.bar.itemExtent;
+    final firstIcon = TabBarVerticalLayout._padding + restExtent / 2;
+    final pill = alwaysLabels
+        ? Size(restWidth - 10, restExtent - 6)
+        : TabBarVerticalLayout._indicatorSize;
+    final lens = alwaysLabels
+        ? Size(restWidth + 4, restExtent + 16)
+        : TabBarVerticalLayout._lensSize;
     final count = slots.length;
+    final restHeight =
+        TabBarVerticalLayout.heightFor(count, itemExtent: restExtent);
     final touched = tabIsDown || tabIsDragging;
-    final labelled = touched && _labelled;
+    final labelled = !alwaysLabels && touched && _labelled;
     final quality = GlassThemeHelpers.resolveQuality(
       context,
       widgetQuality: widget.quality,
@@ -384,7 +396,7 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
 
     return SizedBox(
       width: restWidth,
-      height: TabBarVerticalLayout.heightFor(count),
+      height: restHeight,
       // The capsule swells under the finger at once, then opens into the
       // labelled form once the finger rests there.
       child: SpringBuilder(
@@ -396,7 +408,7 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
           // The labels fade quickly either way, ahead of the capsule.
           spring:
               GlassSpring.smooth(duration: const Duration(milliseconds: 100)),
-          value: labelled ? 1.0 : 0.0,
+          value: alwaysLabels || labelled ? 1.0 : 0.0,
           builder: (context, labelsIn, _) => SpringBuilder(
             // Opening overshoots by about a sixth before it settles, as
             // natively; closing barely does.
@@ -434,19 +446,28 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
                   // capsule sits exactly where it did before any touch.
                   final press = pressValue.abs() < 1e-3 ? 0.0 : pressValue;
                   final open = openValue.abs() < 1e-3 ? 0.0 : openValue;
-                  final width = lerpDouble(
-                      restWidth, TabBarVerticalLayout._pressedWidth, open)!;
-                  final pitch = lerpDouble(restExtent,
-                      TabBarVerticalLayout._pressedItemExtent, open)!;
-                  final height = firstIcon +
-                      (count - 1) * pitch +
-                      lerpDouble(firstIcon,
-                          TabBarVerticalLayout._pressedEndInset, open)!;
-                  final labels = labelsIn.clamp(0.0, 1.0);
+                  final width = alwaysLabels
+                      ? restWidth
+                      : lerpDouble(restWidth,
+                          TabBarVerticalLayout._pressedWidth, open)!;
+                  final pitch = alwaysLabels
+                      ? restExtent
+                      : lerpDouble(restExtent,
+                          TabBarVerticalLayout._pressedItemExtent, open)!;
+                  final height = alwaysLabels
+                      ? restHeight
+                      : firstIcon +
+                          (count - 1) * pitch +
+                          lerpDouble(firstIcon,
+                              TabBarVerticalLayout._pressedEndInset, open)!;
+                  final labels =
+                      alwaysLabels ? 1.0 : labelsIn.clamp(0.0, 1.0);
                   final capsule = Rect.fromLTWH(
                     (restWidth - width) / 2,
-                    TabBarVerticalLayout.heightFor(count) +
-                        TabBarVerticalLayout._pressedDrop * open -
+                    restHeight +
+                        (alwaysLabels
+                            ? 0.0
+                            : TabBarVerticalLayout._pressedDrop * open) -
                         height,
                     width,
                     height,
@@ -457,7 +478,9 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
                   final slot = (align + 1) / 2 * (count - 1);
                   final centre = (firstIcon +
                           slot * pitch +
-                          TabBarVerticalLayout._lensOffset * open)
+                          (alwaysLabels
+                              ? 0.0
+                              : TabBarVerticalLayout._lensOffset * open))
                       .clamp(lensHeight / 2,
                           math.max(lensHeight / 2, height - lensHeight / 2))
                       .toDouble();
@@ -482,13 +505,9 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
                           // Only the tabs the indicator reaches: the icon, and
                           // the label beneath it while it shows.
                           if (within == null ||
-                              (firstIcon + i * pitch - widget.iconSize / 2 <
+                              (firstIcon + i * pitch - restExtent / 2 <
                                       within.bottom &&
-                                  firstIcon +
-                                          i * pitch +
-                                          widget.iconSize / 2 +
-                                          TabBarVerticalLayout._labelOffset *
-                                              labels >
+                                  firstIcon + i * pitch + restExtent / 2 >
                                       within.top))
                             ..._slot(
                               slots[i].$1,
@@ -497,6 +516,9 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
                               color: colorOf(i),
                               labels: labels,
                               semantics: semantics,
+                              alwaysLabels: alwaysLabels,
+                              slotWidth: restWidth,
+                              slotExtent: restExtent,
                             ),
                       ];
 
@@ -514,7 +536,7 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
                             shape:
                                 LiquidRoundedRectangle(borderRadius: width / 2),
                             settings: widget.settings,
-                            quality: widget.quality,
+                            quality: widget.backgroundQuality ?? widget.quality,
                             platformViewBackdrop: widget.platformViewBackdrop,
                             canRequestFocus: false,
                             excludeFromSemantics: true,
@@ -613,11 +635,60 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
     required Color color,
     required double labels,
     required bool semantics,
+    bool alwaysLabels = false,
+    double slotWidth = GlassVerticalBarMetrics.controlExtent,
+    double slotExtent = GlassVerticalBarMetrics.itemExtent,
   }) {
-    const extent = GlassVerticalBarMetrics.itemExtent;
-    const width = GlassVerticalBarMetrics.controlExtent;
+    final extent = slotExtent;
+    final width = slotWidth;
     final selected = slot == tabIndex;
     final icon = selected ? (tab.activeIcon ?? tab.icon) : tab.icon;
+    final label = tab.label;
+    if (alwaysLabels && icon != null && label != null) {
+      Widget content = SizedBox(
+        width: width,
+        height: extent,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconTheme.merge(
+              data: IconThemeData(color: color, size: widget.iconSize),
+              child: icon,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+      content = semantics
+          ? Semantics(
+              button: true,
+              selected: selected,
+              label: tab.semanticLabel ?? label,
+              onTap: () => notifyTabChanged(slot),
+              child: content,
+            )
+          : ExcludeSemantics(child: content);
+      return [
+        Positioned(
+          left: centre.dx - width / 2,
+          top: centre.dy - extent / 2,
+          width: width,
+          height: extent,
+          child: content,
+        ),
+      ];
+    }
     Widget content = SizedBox(
       width: width,
       height: extent,
@@ -644,7 +715,6 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
             child: content,
           )
         : ExcludeSemantics(child: content);
-    final label = tab.label;
     return [
       Positioned(
         left: centre.dx - width / 2,
@@ -682,8 +752,8 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
 
   @override
   Widget build(BuildContext context) {
-    const width = GlassVerticalBarMetrics.controlExtent;
     final bar = widget.bar;
+    final width = bar.capsuleWidth;
     final tabs = widget.tabs;
     final search = widget.searchConfig;
     final searching = search != null && widget.isSearchActive;
@@ -720,7 +790,7 @@ class _TabBarVerticalLayoutState extends State<TabBarVerticalLayout>
     final Widget capsule = collapsed
         ? GlassButton.custom(
             onTap: () => setState(() => _expanded = true),
-            shape: const LiquidRoundedRectangle(borderRadius: width / 2),
+            shape: LiquidRoundedRectangle(borderRadius: width / 2),
             settings: widget.settings,
             quality: widget.quality,
             useOwnLayer: true,

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
+import '../../core/prefs.dart';
 import '../../core/status_store.dart';
 import '../../core/parse.dart';
 import '../../core/relation_store.dart';
@@ -153,6 +155,8 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
 
   Future<void> _loadTabs(String uid) async {
     final extras = await WeiboApi.instance.profileExtras(uid);
+    final settle = RouteTransitionGate.waitUntilIdle();
+    if (settle != null) await settle;
     if (!mounted) return;
     setState(() => _extras = extras);
     final tabs = extras.tabs;
@@ -181,7 +185,9 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       return _profile != null;
     }
     WeiboApi.instance.userProfile(profile.user.id).then((fresh) {
-      if (fresh != null && mounted) setState(() => _profile = fresh);
+      if (fresh != null && mounted) {
+        setState(() => _profile = fresh.withFollowing(RelationStore.instance.following(fresh.user)));
+      }
     }).catchError((_) {});
     final tab = _tabs[_tabController.index];
     if (tab == ProfileTab.photos) return await _photos?.refresh() ?? true;
@@ -203,13 +209,21 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       final profile = await WeiboApi.instance.userProfile(uid);
       if (profile == null) throw ApiException('找不到用户 ${widget.uid}');
       if (!mounted) return;
+      // Start fetching secondary profile tabs immediately, while deferring the heavy profile
+      // header layout commit until any push transition finishes.
+      final tabsReq = _loadTabs(profile.user.id);
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) await settle;
+      if (!mounted) return;
       setState(() {
-        _profile = profile;
+        _profile = profile.withFollowing(RelationStore.instance.following(profile.user));
         _loading = false;
       });
       _start(_tabs[_tabController.index]);
-      _loadTabs(profile.user.id);
+      tabsReq.ignore();
     } catch (error) {
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) await settle;
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -221,7 +235,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   Future<void> _toggleFollow() async {
     final profile = _profile;
     if (profile == null || _followBusy || profile.user.id == Session.instance.uid) return;
-    if (profile.following) {
+    if (RelationStore.instance.following(profile.user)) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -381,6 +395,8 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
     final top = MediaQuery.paddingOf(context).top;
+    final savedCover = isSelf ? Prefs.instance.customCoverFor(profile.user.id) : null;
+    final localCover = savedCover != null && File(savedCover).existsSync() ? savedCover : null;
     final header = SizeReporter(
       onHeight: (height) {
         if (height != _headerHeight) setState(() => _headerHeight = height);
@@ -388,6 +404,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       child: _ProfileHeader(
         profile: profile,
         extras: _extras,
+        localCoverPath: localCover,
         isSelf: isSelf,
         coverHeight: top + kToolbarHeight + 92,
         followBusy: _followBusy,
@@ -397,7 +414,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       ),
     );
     final openHeight = math.max((_headerHeight ?? top + kToolbarHeight + 320) - top, kToolbarHeight) + _stripHeight;
-    final hasCover = (_extras?.coverUrl ?? profile.coverUrl) != null;
+    final hasCover = localCover != null || (_extras?.coverUrl ?? profile.coverUrl) != null;
     final tabs = DecoratedBox(
       decoration: BoxDecoration(
         color: scheme.surface,
@@ -879,6 +896,7 @@ class _ProfileHeader extends StatelessWidget {
   const _ProfileHeader({
     required this.profile,
     required this.extras,
+    required this.localCoverPath,
     required this.isSelf,
     required this.coverHeight,
     required this.followBusy,
@@ -889,6 +907,7 @@ class _ProfileHeader extends StatelessWidget {
 
   final UserProfile profile;
   final ProfileExtras? extras;
+  final String? localCoverPath;
   final bool isSelf;
 
   /// From the very top of the screen: the cover runs up under the status bar and the top bar.
@@ -908,6 +927,8 @@ class _ProfileHeader extends StatelessWidget {
     final interactions = extras?.interactions;
     final facts = extras?.facts ?? const <String>[];
     final cover = extras?.coverUrl ?? profile.coverUrl;
+    final hasCover = localCoverPath != null || cover != null;
+    final remoteCover = cover == null ? ColoredBox(color: scheme.surfaceContainerHigh) : SmartImage(url: cover, fit: BoxFit.cover);
     final avatarTag = 'avatar-${user.id}';
     return ColoredBox(
       color: scheme.surface,
@@ -920,17 +941,17 @@ class _ProfileHeader extends StatelessWidget {
               clipBehavior: Clip.none,
               fit: StackFit.expand,
               children: [
-                if (cover == null)
-                  ColoredBox(color: scheme.surfaceContainerHigh)
+                if (localCoverPath != null)
+                  Image.file(File(localCoverPath!), fit: BoxFit.cover, errorBuilder: (_, _, _) => remoteCover)
                 else
-                  SmartImage(url: cover, fit: BoxFit.cover),
+                  remoteCover,
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        cover == null ? Colors.transparent : Colors.black38,
+                        hasCover ? Colors.black38 : Colors.transparent,
                         Colors.transparent,
                         Colors.transparent,
                         scheme.surface.withValues(alpha: 0.85),

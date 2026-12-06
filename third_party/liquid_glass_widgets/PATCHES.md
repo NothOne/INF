@@ -20,11 +20,32 @@ diff -rq /tmp/lgw/lib lib   # only the files listed here may differ
 
 ## Current: 1.17.3 (2026-11-14)
 
-### `lib/src/widgets/surfaces/tab_bar_vertical_layout.dart` — upright lens
+### `lib/liquid_glass_widgets.dart` — export `GlassFrostBudget`
+
+Re-exports `src/renderer/glass_frost_budget.dart` (`GlassFrostBudget`) alongside
+`GlassBackdropGroup` so INF's `CoveredSnapshot` can pause the expensive two-pass frost blur during
+route transitions without changing `GlassQuality` or tearing down `RenderLiquidGlassLayer`s.
+
+### `lib/widgets/shared/glass_adaptive_scope.dart` — non-remounting quality cap
+
+Adds `GlassQualityCap`, a fixed-tree-shape wrapper around `_InheritedAdaptiveQuality` that caps the
+inherited `GlassQuality` downward while `maxQuality != null` and forwards the ancestor scope
+unchanged when `maxQuality == null`. Used by INF's `GlassDuring` so toggling a temporary quality
+cap during route transitions or tab switches never changes the widget tree shape or unmounts
+stateful pages below it.
+
+### `lib/widgets/surfaces/glass_vertical_bar.dart`, `lib/widgets/surfaces/glass_tab_bar.dart` & `lib/src/widgets/surfaces/tab_bar_vertical_layout.dart` — unified vertical rail
 
 `_lensSize` is `Size(64, 104)` rather than upstream's `Size(89.3, 86.7)`. Upstream's lens is the
 iPad side rail's, which rounds to a circle; INF's side rail is dragged up and down, so the lens is an
-upright capsule with its long side along the drag. Nothing else in the file is touched.
+upright capsule with its long side along the drag.
+
+`GlassVerticalBarData` also adds optional `alwaysShowLabels`, `capsuleWidth`, and `itemExtent`
+(defaulting to upstream's `false` / `48` / `50`). When `alwaysShowLabels` is true, INF's tablet side
+rail keeps labels visible at rest at the same `64 × 62` slot geometry as the classic/frosted rail
+and the phone bottom bar, with an upright glass lens gliding over icon + label on touch/drag.
+`TabBarVerticalLayout` also honours `backgroundQuality` from `GlassTabBar`, matching the horizontal
+bottom layout so the static rail track can run at `standard` while the draggable lens stays `premium`.
 
 ### `lib/src/engine/rendering/liquid_glass_render_object.dart` — a black edge while animating
 

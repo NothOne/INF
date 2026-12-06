@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/api.dart';
 import '../../core/error_text.dart';
@@ -14,9 +16,12 @@ import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
+import '../../core/prefs.dart';
 import '../../core/session.dart';
 import '../../core/shell_tabs.dart';
 import '../../core/status_store.dart';
+import '../../core/temp_files.dart';
+import '../../core/touches.dart';
 import '../../core/unread_monitor.dart';
 import '../../core/version.dart';
 import '../../core/widgets/avatar.dart';
@@ -24,7 +29,9 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
+import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_card_host.dart';
+import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/transitions.dart';
 import '../../core/widgets/user_marks.dart';
 import '../../core/widgets/viewer_hero.dart';
@@ -55,6 +62,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   int _generation = 0;
 
   final ScrollController _scroll = ScrollController();
+  final ImagePicker _picker = ImagePicker();
 
   /// 0 with the header open, 1 once only the bar is left.
   final ValueNotifier<double> _folded = ValueNotifier<double>(0);
@@ -235,6 +243,73 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     );
   }
 
+  String? _localCoverOf(String uid) {
+    final path = Prefs.instance.customCoverFor(uid);
+    if (path == null) return null;
+    return File(path).existsSync() ? path : null;
+  }
+
+  Future<void> _pickCustomCover(String uid) async {
+    try {
+      final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 92);
+      if (picked == null) return;
+      final previous = Prefs.instance.customCoverFor(uid);
+      final saved = await CoverFiles.save(uid, File(picked.path), replacing: previous);
+      await Prefs.instance.setCustomCover(uid, saved);
+      Haptic.success.play();
+      if (mounted) showMessage(context, '已更换封面（仅自己可见）');
+    } catch (_) {
+      Haptic.error.play();
+      if (mounted) showMessage(context, '封面图片读取失败');
+    }
+  }
+
+  Future<void> _resetCustomCover(String uid) async {
+    final previous = Prefs.instance.customCoverFor(uid);
+    await Prefs.instance.setCustomCover(uid, null);
+    await CoverFiles.delete(previous);
+    Haptic.toggleOff.play();
+    if (mounted) showMessage(context, '已恢复默认封面');
+  }
+
+  void _showCoverMenu(String uid, {BuildContext? anchor}) {
+    final hasCustom = _localCoverOf(uid) != null;
+    final actions = [
+      StatusAction(
+        icon: Icons.photo_library_outlined,
+        label: '更换封面',
+        detail: '仅自己可见',
+        run: () => _pickCustomCover(uid),
+      ),
+      if (hasCustom)
+        StatusAction(
+          icon: Icons.restore_rounded,
+          label: '恢复默认封面',
+          destructive: true,
+          run: () => _resetCustomCover(uid),
+        ),
+    ];
+    if (anchor != null) {
+      showGlassActions(
+        context,
+        anchor: anchor,
+        originRadius: 20,
+        placement: StatusMenuPlacement.anchored,
+        actions: actions,
+      );
+      return;
+    }
+    final point = Touches.lastDown;
+    showGlassActions(
+      context,
+      anchor: context,
+      origin: point == null ? null : menuOriginAt(point),
+      originRadius: 12,
+      placement: point == null ? StatusMenuPlacement.centred : StatusMenuPlacement.atPointer,
+      actions: actions,
+    );
+  }
+
   void _scrollMoved() {
     if (!_scroll.hasClients) return;
     final next = (_scroll.position.pixels / _collapseExtent).clamp(0.0, 1.0);
@@ -325,7 +400,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Session.instance,
+      animation: Listenable.merge([Session.instance, Prefs.instance.coverNotifier]),
       builder: (context, _) {
         return Scaffold(
           backgroundColor: Colors.transparent,
@@ -364,8 +439,10 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
       content = _ProfileHeader(
         profile: profile,
         extras: _extras,
+        localCoverPath: _localCoverOf(profile.user.id),
         topInset: top,
         onAvatar: () => _openAvatar(profile.user),
+        onCover: () => _showCoverMenu(profile.user.id),
         onRelations: (kind) => openRelations(context, uid: profile.user.id, kind: kind),
       );
     } else if (Session.instance.state == SessionState.loggedOut) {
@@ -392,6 +469,10 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
       builder: (context, folded, header) {
         final overCover = folded < 0.6;
         final foreground = overCover ? Colors.white : scheme.onSurface;
+        final icons = IconThemeData(
+          color: foreground,
+          shadows: overCover ? const [Shadow(color: Colors.black45, blurRadius: 6)] : null,
+        );
         final systemOverlayStyle = overCover
             ? SystemUiOverlayStyle.light.copyWith(
                 statusBarColor: Colors.transparent,
@@ -412,6 +493,8 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
           elevation: 0,
           scrolledUnderElevation: 0,
           foregroundColor: foreground,
+          iconTheme: icons,
+          actionsIconTheme: icons,
           systemOverlayStyle: systemOverlayStyle,
           title: Opacity(
             opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
@@ -421,6 +504,17 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          actions: profile == null
+              ? null
+              : chrome.barActions(context, [
+                  Builder(
+                    builder: (buttonContext) => IconButton(
+                      onPressed: () => _showCoverMenu(profile.user.id, anchor: buttonContext),
+                      tooltip: '自定义封面',
+                      icon: const Icon(Icons.wallpaper_rounded),
+                    ),
+                  ),
+                ]),
           flexibleSpace: _HeaderSpace(
             header: header!,
             folded: folded,
@@ -747,15 +841,19 @@ class _ProfileHeader extends StatelessWidget {
   const _ProfileHeader({
     required this.profile,
     required this.extras,
+    required this.localCoverPath,
     required this.topInset,
     required this.onAvatar,
+    required this.onCover,
     required this.onRelations,
   });
 
   final UserProfile profile;
   final ProfileExtras? extras;
+  final String? localCoverPath;
   final double topInset;
   final VoidCallback onAvatar;
+  final VoidCallback onCover;
   final ValueChanged<RelationKind> onRelations;
 
   @override
@@ -770,6 +868,61 @@ class _ProfileHeader extends StatelessWidget {
     final verifiedReason = profile.verifiedReason;
     final gender = extras?.gender;
     final badge = extras?.verified;
+    final bio = user.description.trim();
+    final remoteCover = cover == null ? const _CoverFallback() : SmartImage(url: cover, fit: BoxFit.cover);
+    final nameRow = Row(
+      children: [
+        Flexible(
+          child: Text(
+            user.screenName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.titleLarge?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              shadows: const [
+                Shadow(
+                  color: Colors.black54,
+                  blurRadius: 8,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (gender != null) ...[
+          const SizedBox(width: 5),
+          GenderMark(female: gender == 'f'),
+        ],
+        if (badge != null) ...[
+          const SizedBox(width: 4),
+          VerifiedMark(badge: badge),
+        ],
+        if (vip != null) ...[
+          const SizedBox(width: 4),
+          VipMark(vip: vip),
+        ],
+      ],
+    );
+    final bioWidget = bio.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              bio,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: Colors.white.withValues(alpha: 0.88),
+                height: 1.4,
+                shadows: const [
+                  Shadow(
+                    color: Colors.black45,
+                    blurRadius: 6,
+                  ),
+                ],
+              ),
+            ),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -778,9 +931,25 @@ class _ProfileHeader extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (cover == null) const _CoverFallback() else SmartImage(url: cover, fit: BoxFit.cover),
-              const DecoratedBox(
-                decoration: BoxDecoration(gradient: _coverScrim),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onCover,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (localCoverPath != null)
+                      Image.file(
+                        File(localCoverPath!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => remoteCover,
+                      )
+                    else
+                      remoteCover,
+                    const DecoratedBox(
+                      decoration: BoxDecoration(gradient: _coverScrim),
+                    ),
+                  ],
+                ),
               ),
               Positioned(
                 left: 0,
@@ -790,7 +959,7 @@ class _ProfileHeader extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         _CoverAvatar(user: user, onTap: onAvatar),
                         const SizedBox(width: 14),
@@ -799,57 +968,16 @@ class _ProfileHeader extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      user.screenName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textTheme.titleLarge?.copyWith(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                        shadows: const [
-                                          Shadow(
-                                            color: Colors.black54,
-                                            blurRadius: 8,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  if (gender != null) ...[
-                                    const SizedBox(width: 5),
-                                    GenderMark(female: gender == 'f'),
-                                  ],
-                                  if (badge != null) ...[
-                                    const SizedBox(width: 4),
-                                    VerifiedMark(badge: badge),
-                                  ],
-                                  if (vip != null) ...[
-                                    const SizedBox(width: 4),
-                                    VipMark(vip: vip),
-                                  ],
-                                ],
-                              ),
-                              if (user.description.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  user.description,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: Colors.white.withValues(alpha: 0.88),
-                                    height: 1.4,
-                                    shadows: const [
-                                      Shadow(
-                                        color: Colors.black45,
-                                        blurRadius: 6,
-                                      ),
-                                    ],
+                              // Mirror the bio's height above the nickname so the nickname's vertical
+                              // centerline always aligns with the avatar's center regardless of bio length.
+                              if (bioWidget != null)
+                                IgnorePointer(
+                                  child: ExcludeSemantics(
+                                    child: Visibility.maintain(visible: false, child: bioWidget),
                                   ),
                                 ),
-                              ],
+                              nameRow,
+                              ?bioWidget,
                             ],
                           ),
                         ),
@@ -1018,7 +1146,7 @@ class _HeaderSkeleton extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           const SkeletonBox(width: 78, height: 78, radius: 39),
                           const SizedBox(width: 14),
@@ -1027,9 +1155,8 @@ class _HeaderSkeleton extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: const [
+                                SizedBox(height: 18),
                                 SkeletonBox(width: 150, height: 22),
-                                SizedBox(height: 8),
-                                SkeletonBox(height: 12),
                                 SizedBox(height: 6),
                                 SkeletonBox(width: 190, height: 12),
                               ],

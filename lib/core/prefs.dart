@@ -100,6 +100,30 @@ enum PageMotion {
   const PageMotion(this.label, this.description);
 }
 
+/// Global multiplier for page transitions, sheets, menus and interactive motion.
+enum MotionSpeed {
+  slow('舒缓', '更柔和舒展的过渡节奏', 1.45),
+  normal('标准', '从容自然的默认过渡节奏', 1.2),
+  fast('稍快', '切换更利落跟手', 1.0),
+  instant('极速', '最短过渡，几乎即点即达', 0.65);
+
+  final String label;
+  final String description;
+  final double factor;
+  const MotionSpeed(this.label, this.description, this.factor);
+}
+
+/// Surface luminance tier used in dark appearance.
+enum DarkTone {
+  oled('纯黑', '纯黑背景与强化细边，适合 OLED 屏幕'),
+  deep('深邃', '默认的深蓝灰背景，层级柔和'),
+  slate('柔灰', '偏浅的炭灰背景，夜间阅读对比更温和');
+
+  final String label;
+  final String description;
+  const DarkTone(this.label, this.description);
+}
+
 /// One store for the few settings the app has. It is a ChangeNotifier so the shell can rebuild the
 /// theme when the user changes it, instead of restarting the activity like the Compose version did.
 ///
@@ -123,6 +147,7 @@ class Prefs extends ChangeNotifier {
   final ValueNotifier<int> cityNotifier = ValueNotifier(0);
   final ValueNotifier<int> draftsNotifier = ValueNotifier(0);
   final ValueNotifier<int> viewedNotifier = ValueNotifier(0);
+  final ValueNotifier<int> coverNotifier = ValueNotifier(0);
 
   SharedPreferences get _prefs {
     assert(_ready, 'Prefs used before Prefs.instance.init(). main() awaits it; a test must '
@@ -147,6 +172,17 @@ class Prefs extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     await _prefs.setString('theme_mode', mode.name);
+    notifyListeners();
+  }
+
+  /// Dark appearance surface luminance tier; see [DarkTone].
+  DarkTone get darkTone {
+    final value = _prefs.getString('dark_tone');
+    return DarkTone.values.where((t) => t.name == value).firstOrNull ?? DarkTone.deep;
+  }
+
+  Future<void> setDarkTone(DarkTone tone) async {
+    await _prefs.setString('dark_tone', tone.name);
     notifyListeners();
   }
 
@@ -250,6 +286,16 @@ class Prefs extends ChangeNotifier {
 
   Future<void> setPageMotion(PageMotion motion) async {
     await _prefs.setString('page_motion', motion.name);
+    notifyListeners();
+  }
+
+  MotionSpeed get motionSpeed {
+    final value = _prefs.getString('motion_speed');
+    return MotionSpeed.values.where((s) => s.name == value).firstOrNull ?? MotionSpeed.normal;
+  }
+
+  Future<void> setMotionSpeed(MotionSpeed speed) async {
+    await _prefs.setString('motion_speed', speed.name);
     notifyListeners();
   }
 
@@ -657,5 +703,40 @@ class Prefs extends ChangeNotifier {
 
   Future<void> markWelcomeShown() async {
     await _prefs.setBool('welcome', true);
+  }
+
+  /// Local-only custom profile cover paths keyed by uid, so switching accounts keeps each
+  /// account's own cover.
+  Map<String, String> get customCovers {
+    final raw = _prefs.getString('custom_covers');
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw) as Map;
+      return decoded.map((key, value) => MapEntry(key.toString(), value.toString()));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  String? customCoverFor(String? uid) {
+    if (uid == null || uid.isEmpty) return null;
+    final path = customCovers[uid];
+    return (path == null || path.isEmpty) ? null : path;
+  }
+
+  Future<void> setCustomCover(String uid, String? path) async {
+    final map = Map<String, String>.from(customCovers);
+    if (path == null || path.isEmpty) {
+      if (map.remove(uid) == null) return;
+    } else {
+      if (map[uid] == path) return;
+      map[uid] = path;
+    }
+    if (map.isEmpty) {
+      await _prefs.remove('custom_covers');
+    } else {
+      await _prefs.setString('custom_covers', jsonEncode(map));
+    }
+    coverNotifier.value++;
   }
 }

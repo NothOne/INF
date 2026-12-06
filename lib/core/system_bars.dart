@@ -14,16 +14,22 @@ class SystemBars {
   /// The padding to keep while a full-screen page is up, or null for the platform's own.
   final ValueNotifier<EdgeInsets?> lockedPadding = ValueNotifier<EdgeInsets?>(null);
 
-  void lock(EdgeInsets padding) => lockedPadding.value = padding;
+  int _token = 0;
+
+  int lock(EdgeInsets padding) {
+    final token = ++_token;
+    lockedPadding.value = padding;
+    return token;
+  }
 
   /// Locks the insets the current window reports. Reads [FlutterView.padding] instead of
   /// [MediaQuery.paddingOf]: a page inside a [Scaffold] with `extendBodyBehindAppBar` sees the app
   /// bar's height added to its top padding, and that is not the system bar inset to freeze.
-  void lockFor(BuildContext context) {
+  int lockFor(BuildContext context) {
     final view = View.of(context);
     final ratio = view.devicePixelRatio;
     final padding = view.padding;
-    lock(EdgeInsets.fromLTRB(
+    return lock(EdgeInsets.fromLTRB(
       padding.left / ratio,
       padding.top / ratio,
       padding.right / ratio,
@@ -31,7 +37,11 @@ class SystemBars {
     ));
   }
 
-  void release() => lockedPadding.value = null;
+  /// Releases the lock unless a newer [lock] has superseded [token].
+  void release([int? token]) {
+    if (token != null && token != _token) return;
+    lockedPadding.value = null;
+  }
 
   /// [media] with [locked] in place of its live insets. Both `padding` and `viewPadding` move
   /// together when the bars disappear, so both are replaced; everything else is kept.

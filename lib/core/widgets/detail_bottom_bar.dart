@@ -3,7 +3,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassButton, GlassQuality, GlassSegment, GlassSegmentedControl, LiquidOval, LiquidRoundedSuperellipse;
 
 import '../../core/layout.dart';
-import '../../core/liquid_glass.dart' show GlassMerge, glassIsPremium, glassQualityOf;
+import '../../core/liquid_glass.dart'
+    show GlassMerge, GlassQuiet, glassIsPremium, glassQualityOf, quietGlassDecoration;
 import '../../core/look.dart';
 import '../../core/motion.dart';
 import '../../core/parse.dart';
@@ -33,6 +34,18 @@ class DiscussionSwitch extends StatelessWidget {
     if (InfLook.of(context).liquid) {
       final scheme = Theme.of(context).colorScheme;
       final label = Theme.of(context).textTheme.titleSmall ?? const TextStyle();
+      if (GlassQuiet.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: _QuietSegmented(
+            height: 38,
+            labels: [_caption('转发', reposts), _caption('评论', comments)],
+            selectedIndex: showingReposts ? 0 : 1,
+            selectedStyle: label.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+            unselectedStyle: label.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: GlassSegmentedControl(
@@ -141,6 +154,15 @@ class CommentSortBar extends StatelessWidget {
   Widget _segmented(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final label = Theme.of(context).textTheme.labelSmall ?? const TextStyle();
+    if (GlassQuiet.of(context)) {
+      return _QuietSegmented(
+        height: 30,
+        labels: const ['按热度', '按时间'],
+        selectedIndex: _index,
+        selectedStyle: label.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+        unselectedStyle: label.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+      );
+    }
     return GlassSegmentedControl(
       useOwnLayer: true,
       quality: glassQualityOf(InfLook.of(context)),
@@ -193,6 +215,8 @@ class DetailBottomBar extends StatelessWidget {
     required this.onComment,
     required this.onRepost,
     required this.onLike,
+    this.hint = '写评论…',
+    this.fieldKey,
   });
 
   final bool liked;
@@ -200,6 +224,11 @@ class DetailBottomBar extends StatelessWidget {
   final void Function(BuildContext anchor) onComment;
   final VoidCallback onRepost;
   final VoidCallback onLike;
+  final String hint;
+
+  /// Optional key attached to the comment input pill so comment sheets opened from anywhere on the
+  /// page can fold smoothly back into this box.
+  final GlobalKey? fieldKey;
 
   @override
   Widget build(BuildContext context) {
@@ -214,8 +243,7 @@ class DetailBottomBar extends StatelessWidget {
           children: [
             Expanded(
               child: Builder(
-                // The field's own context, so the reply panel grows out of the bar rather than the
-                // whole page.
+                key: fieldKey,
                 builder: (fieldContext) => InkWell(
                   borderRadius: BorderRadius.circular(20),
                   onTap: enabled ? () => onComment(fieldContext) : null,
@@ -228,7 +256,9 @@ class DetailBottomBar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      '写评论…',
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ),
@@ -253,39 +283,54 @@ class DetailBottomBar extends StatelessWidget {
   /// grows a neck toward it — and on standard they are three separate panes.
   Widget _liquid(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final merged = glassIsPremium(context);
+    final quiet = GlassQuiet.of(context);
+    final merged = !quiet && glassIsPremium(context);
     final quality = merged ? GlassQuality.premium : GlassQuality.standard;
+    final fieldContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(
+        children: [
+          Icon(Icons.edit_outlined, size: 18, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
     final row = Row(
       children: [
         Expanded(
           child: Builder(
-            builder: (fieldContext) => GlassButton.custom(
-              useOwnLayer: !merged,
-              quality: quality,
-              height: 46,
-              shape: const LiquidRoundedSuperellipse(borderRadius: 23),
-              enabled: enabled,
-              onTap: () => onComment(fieldContext),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Row(
-                  children: [
-                    Icon(Icons.edit_outlined, size: 18, color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 8),
-                    Text(
-                      '写评论…',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            key: fieldKey,
+            builder: (fieldContext) => quiet
+                ? Container(
+                    height: 46,
+                    decoration: quietGlassDecoration(context, borderRadius: BorderRadius.circular(23)),
+                    child: fieldContent,
+                  )
+                : GlassButton.custom(
+                    useOwnLayer: !merged,
+                    quality: quality,
+                    height: 46,
+                    shape: const LiquidRoundedSuperellipse(borderRadius: 23),
+                    enabled: enabled,
+                    onTap: () => onComment(fieldContext),
+                    child: fieldContent,
+                  ),
           ),
         ),
         const SizedBox(width: 10),
         Tooltip(
           message: '转发',
           child: _glassRound(
+            context: context,
+            quiet: quiet,
             enabled: enabled,
             onTap: onRepost,
             child: Icon(Icons.repeat_rounded, color: scheme.onSurfaceVariant),
@@ -294,7 +339,7 @@ class DetailBottomBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        _PopLikeButton(liked: liked, enabled: enabled, onLike: onLike, merged: merged),
+        _PopLikeButton(liked: liked, enabled: enabled, onLike: onLike, merged: merged, quiet: quiet),
       ],
     );
     final bar = SafeArea(
@@ -310,22 +355,80 @@ class DetailBottomBar extends StatelessWidget {
 }
 
 Widget _glassRound({
+  required BuildContext context,
+  required bool quiet,
   required bool enabled,
   required VoidCallback onTap,
   required Widget child,
   required GlassQuality quality,
   required bool ownLayer,
 }) =>
-    GlassButton.custom(
-      useOwnLayer: ownLayer,
-      quality: quality,
-      width: 46,
-      height: 46,
-      shape: const LiquidOval(),
-      enabled: enabled,
-      onTap: onTap,
-      child: child,
+    quiet
+        ? Container(
+            width: 46,
+            height: 46,
+            decoration: quietGlassDecoration(context, shape: BoxShape.circle),
+            alignment: Alignment.center,
+            child: child,
+          )
+        : GlassButton.custom(
+            useOwnLayer: ownLayer,
+            quality: quality,
+            width: 46,
+            height: 46,
+            shape: const LiquidOval(),
+            enabled: enabled,
+            onTap: onTap,
+            child: child,
+          );
+
+class _QuietSegmented extends StatelessWidget {
+  const _QuietSegmented({
+    required this.height,
+    required this.labels,
+    required this.selectedIndex,
+    required this.selectedStyle,
+    required this.unselectedStyle,
+  });
+
+  final double height;
+  final List<String> labels;
+  final int selectedIndex;
+  final TextStyle selectedStyle;
+  final TextStyle unselectedStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(3),
+      decoration: quietGlassDecoration(context, borderRadius: BorderRadius.circular(height / 2)),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: Container(
+                alignment: Alignment.center,
+                decoration: i == selectedIndex
+                    ? BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular((height - 6) / 2),
+                      )
+                    : null,
+                child: Text(
+                  labels[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: i == selectedIndex ? selectedStyle : unselectedStyle,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
+  }
+}
 
 /// The same short pop the card's like button uses, so the two controls feel like one.
 class _PopLikeButton extends StatefulWidget {
@@ -334,6 +437,7 @@ class _PopLikeButton extends StatefulWidget {
     required this.enabled,
     required this.onLike,
     this.merged = false,
+    this.quiet = false,
   });
 
   final bool liked;
@@ -343,6 +447,7 @@ class _PopLikeButton extends StatefulWidget {
   /// Whether this button's glass is a member of the surrounding [GlassMerge], which owns the layer
   /// it draws into.
   final bool merged;
+  final bool quiet;
 
   @override
   State<_PopLikeButton> createState() => _PopLikeButtonState();
@@ -353,7 +458,7 @@ class _PopLikeButtonState extends State<_PopLikeButton> {
 
   void _tap() {
     setState(() => _popped = true);
-    Future<void>.delayed(const Duration(milliseconds: 150), () {
+    Future<void>.delayed(InfMotion.scale(const Duration(milliseconds: 150)), () {
       if (mounted) setState(() => _popped = false);
     });
     widget.onLike();
@@ -365,11 +470,11 @@ class _PopLikeButtonState extends State<_PopLikeButton> {
     final color = widget.liked ? scheme.primary : scheme.onSurfaceVariant;
     final icon = AnimatedScale(
       scale: _popped ? 1.28 : 1,
-      duration: const Duration(milliseconds: 140),
+      duration: InfMotion.scale(const Duration(milliseconds: 140)),
       curve: Curves.easeOutBack,
       child: TweenAnimationBuilder<Color?>(
         tween: ColorTween(end: color),
-        duration: const Duration(milliseconds: 160),
+        duration: InfMotion.feedback,
         builder: (context, value, _) => Icon(
           widget.liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
           color: value,
@@ -380,6 +485,8 @@ class _PopLikeButtonState extends State<_PopLikeButton> {
       return Tooltip(
         message: '赞',
         child: _glassRound(
+          context: context,
+          quiet: widget.quiet,
           enabled: widget.enabled,
           onTap: _tap,
           child: icon,

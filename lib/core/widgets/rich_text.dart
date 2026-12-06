@@ -67,6 +67,25 @@ class RichStatusText extends StatefulWidget {
 
 class _RichStatusTextState extends State<RichStatusText> {
   final List<TapGestureRecognizer> _recognizers = [];
+  late List<_Token> _tokens;
+  late bool _hasEmoji;
+
+  @override
+  void initState() {
+    super.initState();
+    _reparse();
+  }
+
+  @override
+  void didUpdateWidget(covariant RichStatusText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) _reparse();
+  }
+
+  void _reparse() {
+    _tokens = _tokenize(widget.text);
+    _hasEmoji = _tokens.any((token) => token.kind == _TokenKind.emoji);
+  }
 
   @override
   void dispose() {
@@ -85,20 +104,12 @@ class _RichStatusTextState extends State<RichStatusText> {
     _recognizers.clear();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final base = widget.style ?? Theme.of(context).textTheme.bodyLarge!;
-    final style = widget.color == null ? base : base.copyWith(color: widget.color);
-    final scheme = Theme.of(context).colorScheme;
-    final linkColor = widget.linkColor ?? scheme.primary;
+  Widget _buildRich(BuildContext context, TextStyle style, Color linkColor) {
     _clearRecognizers();
-    return ListenableBuilder(
-      listenable: EmojiStore.instance,
-      builder: (context, _) {
-        final spans = <InlineSpan>[
-          if (widget.prefix != null) widget.prefix!,
-        ];
-        final tokens = _tokenize(widget.text);
+    final spans = <InlineSpan>[
+      if (widget.prefix != null) widget.prefix!,
+    ];
+    final tokens = _tokens;
         for (final (index, token) in tokens.indexed) {
           switch (token.kind) {
             case _TokenKind.plain:
@@ -233,7 +244,18 @@ class _RichStatusTextState extends State<RichStatusText> {
           maxLines: widget.maxLines,
           overflow: TextOverflow.ellipsis,
         );
-      },
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = widget.style ?? Theme.of(context).textTheme.bodyLarge!;
+    final style = widget.color == null ? base : base.copyWith(color: widget.color);
+    final scheme = Theme.of(context).colorScheme;
+    final linkColor = widget.linkColor ?? scheme.primary;
+    if (!_hasEmoji) return _buildRich(context, style, linkColor);
+    return ListenableBuilder(
+      listenable: EmojiStore.instance,
+      builder: (context, _) => _buildRich(context, style, linkColor),
     );
   }
 

@@ -835,6 +835,60 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
   GlassQualityAdapter get adapter => _adapter;
 }
 
+/// Caps the effective [GlassQuality] inherited from any ancestor
+/// [GlassAdaptiveScope] without altering the widget tree shape or attaching a
+/// nested frame-timing adapter.
+///
+/// When [maxQuality] is `null`, the nearest ancestor's [GlassAdaptiveScopeData]
+/// is forwarded unchanged. Toggling [maxQuality] between non-null and `null`
+/// notifies only glass descendants and never unmounts or remounts [child].
+class GlassQualityCap extends StatelessWidget {
+  /// Creates a [GlassQualityCap].
+  const GlassQualityCap({
+    super.key,
+    required this.maxQuality,
+    required this.child,
+  });
+
+  /// Quality ceiling to enforce while non-null, or `null` to pass through.
+  final GlassQuality? maxQuality;
+
+  /// The widget subtree below this cap.
+  final Widget child;
+
+  static int _ordinal(GlassQuality quality) => switch (quality) {
+        GlassQuality.minimal => 0,
+        GlassQuality.standard => 1,
+        GlassQuality.premium => 2,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final parent = GlassAdaptiveScopeData.maybeOf(context);
+    final GlassAdaptiveScopeData? data;
+    final cap = maxQuality;
+    if (cap == null) {
+      data = parent;
+    } else if (parent == null) {
+      data = GlassAdaptiveScopeData(
+        effectiveQuality: cap,
+        phase: AdaptivePhase.runtime,
+      );
+    } else {
+      final effective =
+          _ordinal(parent.effectiveQuality) > _ordinal(cap)
+              ? cap
+              : parent.effectiveQuality;
+      data = GlassAdaptiveScopeData(
+        effectiveQuality: effective,
+        phase: parent.phase,
+        frostEnabled: parent.frostEnabled,
+      );
+    }
+    return _InheritedAdaptiveQuality(data: data, child: child);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // _InheritedAdaptiveQuality — internal InheritedWidget
 // ---------------------------------------------------------------------------
@@ -847,7 +901,7 @@ class _InheritedAdaptiveQuality extends InheritedWidget {
     required super.child,
   });
 
-  final GlassAdaptiveScopeData data;
+  final GlassAdaptiveScopeData? data;
 
   @override
   bool updateShouldNotify(_InheritedAdaptiveQuality oldWidget) =>

@@ -3,11 +3,15 @@ import 'package:flutter/material.dart';
 import '../../core/api.dart';
 import '../../core/chrome.dart';
 import '../../core/container_route.dart';
+import '../../core/error_text.dart';
+import '../../core/haptics.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
+import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/status_store.dart';
 import 'audio_card.dart';
+import 'common.dart';
 import 'image_grid.dart';
 import 'rich_text.dart';
 import 'smart_image.dart';
@@ -28,39 +32,42 @@ class ArticleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.65),
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
+    return SizedBox(
+      width: double.infinity,
+      child: Material(
+        color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.65),
         borderRadius: BorderRadius.circular(12),
-        onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (article.title.isNotEmpty)
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onOpen,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (article.title.isNotEmpty)
+                  Text(
+                    article.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                if (article.summary != null && article.summary!.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    article.summary!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+                const SizedBox(height: 4),
                 Text(
-                  article.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              if (article.summary != null && article.summary!.isNotEmpty) ...[
-                const SizedBox(height: 3),
-                Text(
-                  article.summary!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  '文章',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
-              const SizedBox(height: 4),
-              Text(
-                '文章',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -191,12 +198,57 @@ class LinkCardView extends StatelessWidget {
   }
 }
 
-class StatusRepostBlock extends StatelessWidget {
+/// Inline 全文 / 收起 toggle used by both [StatusCard] and [StatusRepostBlock].
+class StatusExpandToggle extends StatelessWidget {
+  const StatusExpandToggle({
+    super.key,
+    required this.expanded,
+    required this.loading,
+    this.onTapDown,
+    required this.onTap,
+  });
+
+  final bool expanded;
+  final bool loading;
+  final VoidCallback? onTapDown;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.primary);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: onTapDown == null ? null : (_) => onTapDown!(),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 3, right: 16, bottom: 4),
+        child: loading
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.6, color: scheme.primary),
+                  ),
+                  const SizedBox(width: 5),
+                  Text('加载中…', style: style),
+                ],
+              )
+            : Text(expanded ? '收起' : '全文', style: style),
+      ),
+    );
+  }
+}
+
+class StatusRepostBlock extends StatefulWidget {
   const StatusRepostBlock({
     super.key,
     required this.original,
     this.heroScope,
     required this.detail,
+    this.interactive = true,
     required this.onOpen,
     this.onOpenUser,
     this.onOpenTopic,
@@ -208,6 +260,7 @@ class StatusRepostBlock extends StatelessWidget {
   final Status original;
   final String? heroScope;
   final bool detail;
+  final bool interactive;
   final VoidCallback onOpen;
   final ValueChanged<String>? onOpenUser;
   final ValueChanged<String>? onOpenTopic;
@@ -216,83 +269,188 @@ class StatusRepostBlock extends StatelessWidget {
   final bool heroEnabled;
 
   @override
+  State<StatusRepostBlock> createState() => _StatusRepostBlockState();
+}
+
+class _StatusRepostBlockState extends State<StatusRepostBlock> {
+  bool _expanded = false;
+  bool _loadingLong = false;
+  ({String text, Map<String, WeiboLink> links})? _long;
+  int _longEdit = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCached();
+  }
+
+  @override
+  void didUpdateWidget(covariant StatusRepostBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.original.id != widget.original.id) {
+      _expanded = false;
+      _loadingLong = false;
+      _long = null;
+      _longEdit = 0;
+      _syncCached();
+    }
+  }
+
+  void _syncCached() {
+    final cached = StatusStore.instance.longTextNow(widget.original.id);
+    if (cached != null) {
+      _long = cached;
+      _longEdit = widget.original.editCount;
+      if (widget.detail) _expanded = true;
+    }
+  }
+
+  void _prefetch(Status original) {
+    if (!original.isLongText) return;
+    StatusStore.instance.longText(original.id).ignore();
+  }
+
+  Future<void> _toggleExpanded(Status original) async {
+    if (_expanded) {
+      Haptic.selection.play();
+      setState(() => _expanded = false);
+      return;
+    }
+    if (_loadingLong) return;
+    final cached = (_long != null && _longEdit == original.editCount)
+        ? _long
+        : StatusStore.instance.longTextNow(original.id);
+    if (cached != null) {
+      Haptic.selection.play();
+      setState(() {
+        _long = cached;
+        _longEdit = original.editCount;
+        _expanded = true;
+      });
+      return;
+    }
+    Haptic.selection.play();
+    setState(() => _loadingLong = true);
+    try {
+      final fetched = await StatusStore.instance.longText(original.id);
+      if (!mounted || widget.original.id != original.id) return;
+      if (fetched != null) {
+        final mergedLinks = StatusStore.mergeLongTextLinks(original.links, fetched.links);
+        StatusStore.instance.remember(
+          original.copyWith(text: fetched.text, links: mergedLinks),
+          notify: false,
+        );
+      }
+      setState(() {
+        _long = fetched;
+        _longEdit = original.editCount;
+        _expanded = true;
+        _loadingLong = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadingLong = false);
+      showMessage(context, friendlyError(error));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final original = StatusStore.instance.apply(widget.original);
+    final long = (_long != null && _longEdit == original.editCount)
+        ? _long
+        : StatusStore.instance.longTextNow(original.id);
+    final showExpanded = _expanded || (!widget.interactive && widget.detail);
+    final displayText = (showExpanded && long != null) ? long.text : original.text;
+    final displayLinks = (showExpanded && long != null)
+        ? StatusStore.mergeLongTextLinks(original.links, long.links)
+        : original.links;
+    final canToggle = widget.interactive && original.isLongText;
     final scheme = Theme.of(context).colorScheme;
     final prefix = original.author.screenName.isEmpty ? '' : '@${original.author.screenName}：';
     void open() {
       ContainerOrigin.capture(context, radius: 12, color: scheme.surfaceContainerHigh);
-      onOpen();
+      widget.onOpen();
     }
 
-    // Tapping anywhere here opens the original's own page, which shows it whole; see
-    // [_StatusCardState._prefetch]. This block opens it from a detail page too.
-    void prefetch() {
-      if (original.isLongText) StatusStore.instance.longText(original.id).ignore();
-    }
-
-    return Material(
-      color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.62),
-      borderRadius: BorderRadius.circular(12),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTapDown: detail ? null : (_) => prefetch(),
-              onTap: open,
-              child: const SizedBox.expand(),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(11),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: detail ? null : (_) => prefetch(),
+    return SizedBox(
+      width: double.infinity,
+      child: Material(
+        color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.62),
+        borderRadius: BorderRadius.circular(12),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTapDown: widget.detail ? null : (_) => _prefetch(original),
                 onTap: open,
-                child: RichStatusText(
-                  text: '$prefix${original.text}',
-                  links: original.links,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  maxLines: detail ? 1000 : (original.isLongText ? 6 : 1000),
-                  onMention: onOpenUser,
-                  onTopic: onOpenTopic,
-                  onUrl: onOpenUrl,
-                  inlineImages: true,
-                  onOpenImages: onOpenMedia == null
-                      ? null
-                      : (images, index, tag) => onOpenMedia!(images, index, tag),
-                ),
+                child: const SizedBox.expand(),
               ),
-              if (original.audio != null) ...[
-                const SizedBox(height: 8),
-                AudioCard(audio: original.audio!, statusId: original.id),
-              ],
-              if (original.article != null) ...[
-                const SizedBox(height: 8),
-                ArticleCard(article: original.article!, onOpen: () => onOpenUrl?.call(original.article!.url)),
-              ],
-              if (original.card != null) ...[
-                const SizedBox(height: 8),
-                LinkCardView(card: original.card!, onOpen: () => openStatusCard(context, original, onOpenUrl)),
-              ],
-              if (original.media.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                StatusImageGrid(
-                  media: original.media,
-                  statusId: '${heroScope ?? original.id}-repost',
-                  onOpen: onOpenMedia ?? (a, b, c) {},
-                  enabled: onOpenMedia != null,
-                  heroEnabled: heroEnabled,
-                  maxItems: detail ? null : 9,
-                ),
-              ],
-            ],
-          ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(11),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: widget.detail ? null : (_) => _prefetch(original),
+                    onTap: open,
+                    child: AnimatedSize(
+                      duration: InfMotion.feedback,
+                      curve: InfMotion.emphasized,
+                      alignment: Alignment.topLeft,
+                      child: RichStatusText(
+                        text: '$prefix$displayText',
+                        links: displayLinks,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        maxLines: showExpanded ? 1000 : (original.isLongText ? 6 : 1000),
+                        onMention: widget.onOpenUser,
+                        onTopic: widget.onOpenTopic,
+                        onUrl: widget.onOpenUrl,
+                        inlineImages: true,
+                        onOpenImages: widget.onOpenMedia == null
+                            ? null
+                            : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
+                      ),
+                    ),
+                  ),
+                  if (canToggle)
+                    StatusExpandToggle(
+                      expanded: _expanded,
+                      loading: _loadingLong,
+                      onTapDown: _expanded || _loadingLong ? null : () => _prefetch(original),
+                      onTap: () => _toggleExpanded(original),
+                    ),
+                  if (original.audio != null) ...[
+                    const SizedBox(height: 8),
+                    AudioCard(audio: original.audio!, statusId: original.id),
+                  ],
+                  if (original.article != null) ...[
+                    const SizedBox(height: 8),
+                    ArticleCard(article: original.article!, onOpen: () => widget.onOpenUrl?.call(original.article!.url)),
+                  ],
+                  if (original.card != null) ...[
+                    const SizedBox(height: 8),
+                    LinkCardView(card: original.card!, onOpen: () => openStatusCard(context, original, widget.onOpenUrl)),
+                  ],
+                  if (original.media.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    StatusImageGrid(
+                      media: original.media,
+                      statusId: '${widget.heroScope ?? original.id}-repost',
+                      onOpen: widget.onOpenMedia ?? (a, b, c) {},
+                      enabled: widget.onOpenMedia != null,
+                      heroEnabled: widget.heroEnabled,
+                      maxItems: widget.detail ? null : 9,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
-        ],
       ),
     );
   }

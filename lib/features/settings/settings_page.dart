@@ -256,6 +256,29 @@ class _SettingsPageState extends State<SettingsPage> {
                   selected: prefs.themeMode,
                   onSelect: prefs.setThemeMode,
                 ),
+                if (prefs.themeMode != ThemeMode.light) ...[
+                  _ChoiceRow<DarkTone>(
+                    title: '深色质感',
+                    options: [for (final value in DarkTone.values) (value, value.label)],
+                    selected: prefs.darkTone,
+                    onSelect: prefs.setDarkTone,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topLeft,
+                        children: [...previous, ?current],
+                      ),
+                      child: Text(
+                        prefs.darkTone.description,
+                        key: ValueKey(prefs.darkTone),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ),
+                ],
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                   child: Column(
@@ -339,6 +362,19 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
                   child: Text(
                     prefs.pageMotion.description,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                _ChoiceRow<MotionSpeed>(
+                  title: '动效速度',
+                  options: [for (final value in MotionSpeed.values) (value, value.label)],
+                  selected: prefs.motionSpeed,
+                  onSelect: prefs.setMotionSpeed,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
+                  child: Text(
+                    prefs.motionSpeed.description,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),

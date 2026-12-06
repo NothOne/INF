@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show LiquidGlass
 import 'app.dart';
 import 'core/emoji.dart';
 import 'core/image_cache.dart';
+import 'core/motion.dart';
 import 'core/native.dart';
 import 'core/page_cache.dart';
 import 'core/perf_log.dart';
@@ -33,6 +34,7 @@ Future<void> main() async {
 
   // 2. Reads preferences, so it comes after them; not awaited, because the first frame is fine with
   //    emoji still drawn as text codes for a moment.
+  InfMotion.speedFactor = Prefs.instance.motionSpeed.factor;
   EmojiStore.instance.init();
 
   // 3. Background disk hygiene: depends on Prefs and EmojiStore (emoji URLs are exempt from picture
@@ -40,6 +42,7 @@ Future<void> main() async {
   InfImageCache.instance.sweep().ignore();
   TempFiles.sweep().ignore();
   DraftFiles.sweep().ignore();
+  CoverFiles.sweep().ignore();
 
   // 4. Glass follows the app's own light/dark setting, not the system's.
   runApp(LiquidGlassWidgets.wrap(brightnessResolver: Theme.maybeBrightnessOf, child: const InfApp()));

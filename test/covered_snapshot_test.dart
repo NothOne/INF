@@ -1,6 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
+import 'package:inf_flutter/core/liquid_glass.dart';
+import 'package:inf_flutter/core/look.dart';
+import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/widgets/covered_snapshot.dart';
+
+class _LifecycleSpy extends StatefulWidget {
+  const _LifecycleSpy({required this.label, required this.onInit, required this.onDispose});
+
+  final String label;
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+
+  @override
+  State<_LifecycleSpy> createState() => _LifecycleSpyState();
+}
+
+class _LifecycleSpyState extends State<_LifecycleSpy> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(widget.label);
+}
 
 void main() {
   bool snapshotted(WidgetTester tester, String text) => tester
@@ -31,9 +64,186 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(snapshotted(tester, 'home'), isTrue);
+    expect(snapshotted(tester, 'next'), isFalse, reason: 'the leaving page stays live instead of snapshotting');
 
     await tester.pumpAndSettle();
     expect(snapshotted(tester, 'home'), isFalse);
+  });
+
+  testWidgets('liquid glass pages stay live during transitions instead of snapshotting', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid)]),
+      home: const CoveredSnapshot(child: Text('home')),
+    ));
+    expect(snapshotted(tester, 'home'), isFalse);
+
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CoveredSnapshot(child: Text('next'))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(snapshotted(tester, 'home'), isFalse);
+    expect(snapshotted(tester, 'next'), isFalse);
+
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(snapshotted(tester, 'home'), isFalse);
+    expect(snapshotted(tester, 'next'), isFalse);
+
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('liquid glass transitions preserve underlying page state without remounting', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    var homeInits = 0;
+    var homeDisposes = 0;
+    var detailInits = 0;
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: CoveredSnapshot(
+        child: _LifecycleSpy(
+          label: 'home',
+          onInit: () => homeInits++,
+          onDispose: () => homeDisposes++,
+        ),
+      ),
+    ));
+    expect(homeInits, 1);
+    expect(homeDisposes, 0);
+
+    navigator.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => CoveredSnapshot(
+        child: _LifecycleSpy(
+          label: 'detail',
+          onInit: () => detailInits++,
+          onDispose: () {},
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(homeInits, 1);
+    expect(homeDisposes, 0);
+    expect(detailInits, 1);
+
+    await tester.pumpAndSettle();
+    expect(homeInits, 1);
+    expect(homeDisposes, 0);
+    expect(detailInits, 1);
+
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(homeInits, 1);
+    expect(homeDisposes, 0);
+
+    await tester.pumpAndSettle();
+    expect(homeInits, 1);
+    expect(homeDisposes, 0);
+  });
+
+  testWidgets('GlassDuring caps quality without remounting its child', (tester) async {
+    var inits = 0;
+    GlassQuality? seenQuality;
+
+    Widget buildTree(bool active) => GlassQualityCap(
+          maxQuality: GlassQuality.premium,
+          child: GlassDuring(
+            active: active,
+            child: _LifecycleSpy(
+              label: 'child',
+              onInit: () => inits++,
+              onDispose: () {},
+            ),
+          ),
+        );
+
+    Widget buildReader(bool active) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: GlassQualityCap(
+            maxQuality: GlassQuality.premium,
+            child: GlassDuring(
+              active: active,
+              child: Builder(
+                builder: (context) {
+                  seenQuality = GlassAdaptiveScopeData.maybeOf(context)?.effectiveQuality;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: buildTree(false)));
+    expect(inits, 1);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: buildTree(true)));
+    expect(inits, 1);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: buildTree(false)));
+    expect(inits, 1);
+
+    await tester.pumpWidget(buildReader(false));
+    expect(seenQuality, GlassQuality.premium);
+    await tester.pumpWidget(buildReader(true));
+    expect(seenQuality, GlassQuality.standard);
+    await tester.pumpWidget(buildReader(false));
+    expect(seenQuality, GlassQuality.premium);
+  });
+
+  testWidgets('liquid glass transitions pause frost and group backdrops without tearing down quality', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    bool? homeFrost;
+    bool? detailFrost;
+    BackdropKey? homeGroup;
+    BackdropKey? detailGroup;
+
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: CoveredSnapshot(
+        groupBackdrop: false,
+        child: Builder(
+          builder: (context) {
+            homeFrost = GlassFrostBudget.frostEnabledOf(context);
+            homeGroup = GlassBackdropGroup.keyOf(context);
+            return const Text('home');
+          },
+        ),
+      ),
+    ));
+    expect(homeFrost, isTrue);
+    expect(homeGroup, isNull, reason: 'groupBackdrop: false leaves grouping to RootShell');
+
+    navigator.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => CoveredSnapshot(
+        child: Builder(
+          builder: (context) {
+            detailFrost = GlassFrostBudget.frostEnabledOf(context);
+            detailGroup = GlassBackdropGroup.keyOf(context);
+            return const Text('detail');
+          },
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(homeFrost, isFalse, reason: 'covered liquid page pauses frost during transition');
+    expect(detailFrost, isFalse, reason: 'moving liquid page pauses frost during transition');
+    expect(detailGroup, isNotNull, reason: 'pushed liquid page shares one GlassBackdropGroup');
+
+    await tester.pumpAndSettle();
+    expect(detailFrost, isTrue, reason: 'frost resumes once settled');
+
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(homeFrost, isFalse);
+    expect(detailFrost, isFalse);
+
+    await tester.pumpAndSettle();
+    expect(homeFrost, isTrue);
   });
 
   testWidgets('a sheet over the page does not freeze it', (tester) async {

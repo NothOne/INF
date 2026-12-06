@@ -118,6 +118,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       _initialize(resume: true);
     }
     Playback.instance.register(this, _pauseForOthers);
+    // `takeForPage` released `VideoSession`'s ownership; claim it here when the adopted clip is
+    // already playing, because `_wasPlaying` is already true and `_onTick` will not re-claim.
+    if (adopted != null && _wasPlaying) Playback.instance.claim(this);
   }
 
   void _pauseForOthers() => _controller.pause();

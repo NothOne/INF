@@ -6,6 +6,7 @@ import 'core/api.dart';
 import 'core/layout.dart';
 import 'core/liquid_glass.dart';
 import 'core/look.dart';
+import 'core/motion.dart';
 import 'core/native.dart';
 import 'core/navigation.dart';
 import 'core/prefs.dart';
@@ -35,6 +36,7 @@ typedef _Appearance = ({
   double? liquidShine,
   AccentTheme accent,
   ThemeMode mode,
+  DarkTone darkTone,
   double textScale,
   DeviceLayout layout,
 });
@@ -49,6 +51,7 @@ _Appearance _appearanceOf(Prefs prefs) => (
       liquidShine: prefs.liquidShine,
       accent: prefs.accent,
       mode: prefs.themeMode,
+      darkTone: prefs.darkTone,
       textScale: prefs.textScale,
       layout: prefs.deviceLayout,
     );
@@ -66,6 +69,7 @@ class _InfAppState extends State<InfApp> {
   @override
   void initState() {
     super.initState();
+    InfMotion.speedFactor = Prefs.instance.motionSpeed.factor;
     Prefs.instance.addListener(_onPrefs);
     Session.instance.addListener(_onSession);
     WeiboApi.captchaSolver = solveCaptcha;
@@ -86,13 +90,19 @@ class _InfAppState extends State<InfApp> {
   }
 
   /// A session can also die while the app is open. `recover` itself decides whether a ticket is left
-  /// and refuses to run twice, so this only has to stay out of the build phase.
+  /// and refuses to run twice for the same drop, so this only has to stay out of the build phase.
   void _onSession() {
-    if (Session.instance.state != SessionState.loggedOut) return;
+    final state = Session.instance.state;
+    if (state == SessionState.loggedIn) {
+      SilentLogin.instance.reset();
+      return;
+    }
+    if (state != SessionState.loggedOut) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => SilentLogin.instance.recover());
   }
 
   void _onPrefs() {
+    InfMotion.speedFactor = Prefs.instance.motionSpeed.factor;
     final next = _appearanceOf(Prefs.instance);
     if (next != _appearance) setState(() => _appearance = next);
   }
@@ -108,6 +118,7 @@ class _InfAppState extends State<InfApp> {
       liquidClarity: appearance.liquidClarity ?? InfLook.defaultLiquidClarity,
       liquidShine: appearance.liquidShine ?? InfLook.defaultLiquidShine,
       liquidTier: appearance.liquidTier,
+      darkTone: appearance.darkTone,
     );
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
@@ -182,7 +193,7 @@ class _InfAppState extends State<InfApp> {
           },
         );
       },
-      home: const CoveredSnapshot(child: RootShell()),
+      home: const CoveredSnapshot(groupBackdrop: false, child: RootShell()),
     );
   }
 

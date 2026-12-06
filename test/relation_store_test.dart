@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/models.dart';
+import 'package:inf_flutter/core/parse.dart';
 import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/relation_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -51,5 +52,29 @@ void main() {
     await RelationStore.instance.setBlocked(user(id: 'x'), true);
     expect(RelationStore.instance.isBlocked('x'), isTrue);
     expect(RelationStore.instance.isBlocked('y'), isFalse);
+  });
+
+  test('toUser reads boolean, int, and string following flags from search/profile JSON', () {
+    expect(toUser({'id': '1', 'screen_name': 'a', 'following': true})?.following, isTrue);
+    expect(toUser({'id': '2', 'screen_name': 'b', 'following': false})?.following, isFalse);
+    expect(toUser({'id': '3', 'screen_name': 'c', 'following': 1})?.following, isTrue);
+    expect(toUser({'id': '4', 'screen_name': 'd', 'following': '1'})?.following, isTrue);
+    expect(toUser({'id': '5', 'screen_name': 'e', 'following': 'true'})?.following, isTrue);
+    expect(toUser({'id': '6', 'screen_name': 'f'})?.following, isFalse);
+  });
+
+  test('parseUserProfile keeps user.following aligned with profile.following for boolean true', () {
+    final profile = parseUserProfile({
+      'userInfo': {
+        'id': 12345,
+        'screen_name': '已关注博主',
+        'following': true,
+        'follow_me': false,
+      },
+    });
+    expect(profile, isNotNull);
+    expect(profile!.following, isTrue);
+    expect(profile.user.following, isTrue);
+    expect(RelationStore.instance.following(profile.user), isTrue);
   });
 }

@@ -103,13 +103,30 @@ class StatusImageGrid extends StatelessWidget {
             children: [
               for (var offset = 0; offset < rowItems.length; offset++) ...[
                 if (offset > 0) const SizedBox(width: gap),
-                _Cell(
-                  media: rowItems[offset],
-                  width: cell,
-                  height: cell,
-                  heroTag: (enabled && heroEnabled) ? _tag(start + offset) : null,
-                  moreCount: overflow > 0 && start + offset == items.length - 1 ? overflow : 0,
-                  onTap: enabled ? () => onOpen(media, start + offset, _tag(start + offset)) : null,
+                Builder(
+                  builder: (_) {
+                    final item = rowItems[offset];
+                    final index = start + offset;
+                    final more = overflow > 0 && index == items.length - 1 ? overflow : 0;
+                    if (item.kind == MediaKind.video && more == 0) {
+                      return _InlineVideoCell(
+                        media: item,
+                        statusId: statusId,
+                        single: false,
+                        width: cell,
+                        height: cell,
+                        onOpen: enabled ? () => onOpen(media, index, _tag(index)) : null,
+                      );
+                    }
+                    return _Cell(
+                      media: item,
+                      width: cell,
+                      height: cell,
+                      heroTag: (enabled && heroEnabled) ? _tag(index) : null,
+                      moreCount: more,
+                      onTap: enabled ? () => onOpen(media, index, _tag(index)) : null,
+                    );
+                  },
                 ),
               ],
             ],
@@ -248,15 +265,13 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// The one video of a post, played where it is once 信息流内联播放 is on.
+/// A video cell played where it is once 信息流内联播放 is on (both single-video posts and video
+/// cells inside mixed photo/video or multi-video grids).
 ///
 /// It is a mount point of [VideoSession] like the floating window is: the player belongs to the
 /// session, so tapping the playing picture opens the full page with the same player instead of
 /// starting over, and only one video plays at a time across the feed. Scrolling the card away stops
 /// it — the state is disposed with the cell.
-///
-/// Multi-video posts keep the grid and open the page: a square is no place to watch, and which of
-/// the clips a tap there means is a question the page answers better.
 class _InlineVideoCell extends StatefulWidget {
   const _InlineVideoCell({
     required this.media,
@@ -264,10 +279,12 @@ class _InlineVideoCell extends StatefulWidget {
     required this.width,
     required this.height,
     required this.onOpen,
+    this.single = true,
   });
 
   final Media media;
   final String statusId;
+  final bool single;
   final double width;
   final double height;
 
@@ -298,12 +315,13 @@ class _InlineVideoCellState extends State<_InlineVideoCell> {
   }
 
   Future<void> _play() async {
-    final started = await VideoSession.instance.playInline(
+    final result = await VideoSession.instance.playInline(
       VideoClip(url: widget.media.url, coverUrl: widget.media.previewUrl, statusId: widget.statusId),
       _cell,
     );
-    // A stream that will not start is not a reason to sit there doing nothing.
-    if (!started && mounted) widget.onOpen?.call();
+    // Only fall back to the full page on an actual playback failure; cancellation means the reader
+    // already moved to another clip or opened the page themselves.
+    if (result == InlineStartResult.failed && mounted) widget.onOpen?.call();
   }
 
   @override
@@ -315,7 +333,7 @@ class _InlineVideoCellState extends State<_InlineVideoCell> {
         if (controller == null || !VideoSession.instance.playingIn(_cell)) {
           return _Cell(
             media: widget.media,
-            single: true,
+            single: widget.single,
             width: widget.width,
             height: widget.height,
             heroTag: null,

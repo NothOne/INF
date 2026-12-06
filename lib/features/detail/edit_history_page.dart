@@ -90,11 +90,13 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
                       itemBuilder: (context, index) {
                         if (index == 0) return const _SharingNotice();
                         final position = index - 1;
-                        // Only a version of the words can be 当前内容 or 原始内容: the list's first
-                        // entry may be a change of audience instead, and calling that the post's
-                        // current text would be wrong.
-                        final isCurrent = position == 0 && !records[position].isVisibilityChange;
-                        final isOriginal = position == records.length - 1 && !records[position].isVisibilityChange;
+                        // Only a version of the words can be 当前内容 or 原始内容: the newest or
+                        // oldest entry may be a change of audience instead, so locate the first
+                        // and last non-visibility records.
+                        final firstText = records.indexWhere((r) => !r.isVisibilityChange);
+                        final lastText = records.lastIndexWhere((r) => !r.isVisibilityChange);
+                        final isCurrent = position == firstText;
+                        final isOriginal = position == lastText && lastText != firstText;
                         return _VersionTile(
                           record: records[position],
                           label: isCurrent

@@ -52,7 +52,7 @@ User? toUser(dynamic element) {
     followersCount: followers != 0 ? followers : countOf(json['followers_count_str']),
     followingCount: countOf(json['follow_count']),
     statusesCount: countOf(json['statuses_count']),
-    following: intOf(json['following']) == 1,
+    following: boolOf(json['following']),
   );
 }
 
@@ -124,7 +124,7 @@ Status? toStatus(dynamic element) {
     card: _linkCard(pageInfo),
     audio: _voiceOf(asMap(json['blog_audio'])) ?? _audioFrom(pageInfo) ?? _voiceFromStub(html),
     links: links,
-    isLongText: boolOf(json['isLongText']),
+    isLongText: boolOf(json['isLongText']) || hasWeiboExpandMarker(html),
     region: textOf(json['region_name']),
     pinned: intOf(json['isTop']) == 1 ||
         (textOf(asMap(json['title'])?['text'])?.contains('置顶') ?? false),
@@ -391,14 +391,28 @@ Status mergeStatusDetails(Status base, Status supplemental) {
     }
   }
 
+  final adoptText = base.isLongText &&
+      !supplemental.isLongText &&
+      supplemental.text.length > base.text.length;
   var links = base.links;
+  if (adoptText && supplemental.links.isNotEmpty) {
+    final mergedLinks = Map<String, WeiboLink>.from(base.links);
+    for (final entry in supplemental.links.entries) {
+      final prev = mergedLinks[entry.key];
+      if (prev == null || entry.value.images.length >= prev.images.length) {
+        mergedLinks[entry.key] = entry.value;
+      }
+    }
+    links = mergedLinks;
+  }
+  final effectiveText = adoptText ? supplemental.text : base.text;
   if (byPid.isNotEmpty) {
     Map<String, WeiboLink>? updated;
-    for (final entry in base.links.entries) {
+    for (final entry in links.entries) {
       final pid = picIdOfUrl(entry.key);
       final richer = pid == null ? null : byPid[pid];
       if (richer != null && richer.images.length > entry.value.images.length) {
-        updated ??= Map<String, WeiboLink>.from(base.links);
+        updated ??= Map<String, WeiboLink>.from(links);
         final label = richer.images.length > 1 && (entry.value.label.isEmpty || entry.value.label == '查看图片')
             ? '查看${richer.images.length}张图片'
             : entry.value.label;
@@ -411,12 +425,12 @@ Status mergeStatusDetails(Status base, Status supplemental) {
       }
     }
     // Also attach directly for any inline image URL present in text that had no WeiboLink entry yet.
-    for (final imageUrl in inlineSinaimgUrls(base.text)) {
-      if ((updated ?? base.links).containsKey(imageUrl)) continue;
+    for (final imageUrl in inlineSinaimgUrls(effectiveText)) {
+      if ((updated ?? links).containsKey(imageUrl)) continue;
       final pid = picIdOfUrl(imageUrl);
       final richer = pid == null ? null : byPid[pid];
       if (richer != null && richer.images.length > 1) {
-        updated ??= Map<String, WeiboLink>.from(base.links);
+        updated ??= Map<String, WeiboLink>.from(links);
         updated[imageUrl] = WeiboLink(
           url: imageUrl,
           label: '查看${richer.images.length}张图片',
@@ -431,10 +445,16 @@ Status mergeStatusDetails(Status base, Status supplemental) {
       ? mergeStatusDetails(base.repostOf!, supplemental.repostOf!)
       : base.repostOf;
 
-  if (identical(media, base.media) && identical(links, base.links) && identical(repost, base.repostOf)) {
+  if (!adoptText && identical(media, base.media) && identical(links, base.links) && identical(repost, base.repostOf)) {
     return base;
   }
-  return base.copyWith(media: media, links: links, repostOf: repost);
+  return base.copyWith(
+    text: adoptText ? supplemental.text : null,
+    isLongText: adoptText ? false : null,
+    media: media,
+    links: links,
+    repostOf: repost,
+  );
 }
 
 /// The same video served at another rendition: the CDN address differs only in `label` and the
@@ -1417,7 +1437,7 @@ UserProfile? parseUserProfile(dynamic data) {
     user: user,
     coverUrl: profileCover(textOf(info['cover_image_phone'])),
     verifiedReason: textOf(info['verified_reason']),
-    following: boolOf(info['following']),
+    following: user.following,
     followsYou: boolOf(info['follow_me']),
   );
 }

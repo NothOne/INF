@@ -368,10 +368,16 @@ class _ComposePageState extends State<ComposePage> {
           visibleType: status.visibleType,
         );
         // The words just written are the post now, even when they are shorter than what was
-        // stored — which is why this replaces rather than merges. The whole text is known, so
-        // there is nothing left for the detail page to fetch either.
+        // stored — which is why this replaces rather than merges. Use Weibo's parsed text/links
+        // when the reply was not truncated as a long post, so newly added links work immediately.
+        final useSavedBody = saved != null && saved.text.isNotEmpty && !saved.isLongText;
         StatusStore.instance.replaceEdited(status.copyWith(
-          text: content,
+          text: useSavedBody ? saved.text : content,
+          links: useSavedBody
+              ? saved.links
+              : saved != null && saved.links.isNotEmpty
+                  ? {...status.links, ...saved.links}
+                  : status.links,
           editCount: (saved?.editCount ?? 0) > status.editCount ? saved!.editCount : status.editCount + 1,
           isLongText: false,
         ));

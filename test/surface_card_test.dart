@@ -1,23 +1,12 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:inf_flutter/core/widgets/surface_card_route.dart';
 
-/// How a typed-in panel travels: out of the control that opened it, and back into it.
-///
-/// The panel used to rise from the foot of the screen, which said nothing about where it came from.
-/// Two things have to hold now, and each of them has been wrong in a previous attempt at this kind
-/// of route:
-///
-///  * The panel is at the tapped control's rectangle on the first frame. A panel that starts
-///    anywhere else appears to jump before it grows, which reads as a flash.
-///  * It rests inside the room it has, never above the top of the screen — a tall comment box on a
-///    short window still has to fit.
+/// How a typed-in panel travels: always rising from the bottom edge of the available room (above
+/// the keyboard or screen foot) and retracting straight back down to the bottom on exit, never
+/// flying back to whichever button or comment row opened it.
 void main() {
-  /// The route's resting place, reproduced from `_TravellingPanelState._rest`, which is private.
-  /// Pinning the arithmetic here is what stops a later tweak from placing it off the screen.
   Rect rest({required Size room, required double width, required double height, required double safeTop}) {
     final left = (room.width - width) / 2;
     final top = (room.height - height).clamp(safeTop + 8, room.height);
@@ -33,7 +22,6 @@ void main() {
   test('the resting panel sits against the bottom, so the keyboard decides its height', () {
     final withoutKeyboard = rest(room: const Size(400, 800), width: 368, height: 300, safeTop: 44);
     expect(withoutKeyboard.bottom, closeTo(800, 0.001));
-    // The board takes 300 of the room; the panel keeps its height and rides up with it.
     final withKeyboard = rest(room: const Size(400, 500), width: 368, height: 300, safeTop: 44);
     expect(withKeyboard.bottom, closeTo(500, 0.001));
   });
@@ -45,53 +33,32 @@ void main() {
   });
 
   test('the panel is the full width of a phone, and keeps a margin only on a wide window', () {
-    // A phone: the panel is the only thing on screen, and it comes from a full-width bar.
     expect(panelWidthFor(const Size(347, 700)), closeTo(347, 0.001));
-    // A tablet: a panel stretched the whole way would be unreadable, so it is capped and centred.
     expect(panelWidthFor(const Size(1024, 700)), closeTo(560, 0.001));
   });
 
-  test('growth never runs backwards, however wide the control that was tapped', () {
-    // A post is near full width; a menu is 268 wide. The start has to be held down to the menu's
-    // own size, or the menu opens by shrinking out of the post.
-    const target = Rect.fromLTWH(50, 300, 268, 400);
-    const origin = Rect.fromLTWH(0, 200, 400, 120);
-    final start = Rect.fromCenter(
-      center: origin.center,
-      width: math.min(origin.width, target.width),
-      height: math.min(origin.height, target.height),
-    );
-    expect(start.width, closeTo(target.width, 0.001));
-    expect(start.height, lessThanOrEqualTo(target.height));
-    // And the centre it starts from is the centre of what was tapped.
-    expect(start.center, origin.center);
-
-    double lerp(double a, double b, double t) => a + (b - a) * t;
-    for (var i = 0; i <= 20; i++) {
-      final t = i / 20;
-      expect(lerp(start.width, target.width, t), lessThanOrEqualTo(target.width + 0.001));
-      expect(lerp(start.height, target.height, t), lessThanOrEqualTo(target.height + 0.001));
-    }
-  });
-
-  testWidgets('a panel opens from the control that was tapped and lands inside the screen', (tester) async {
+  testWidgets('a panel rises from the bottom edge even when opened from a button near the top', (tester) async {
     const key = ValueKey('anchor');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Builder(
-            builder: (outer) => Center(
-              child: SizedBox(
-                key: key,
-                width: 120,
-                height: 36,
-                child: FilledButton(
-                  onPressed: () => showSurfaceCard<void>(
-                    outer,
-                    anchor: tester.element(find.byKey(key)),
-                    builder: (context) => const SizedBox(height: 200, child: Text('panel')),
+            builder: (outer) => Align(
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 60),
+                child: SizedBox(
+                  key: key,
+                  width: 120,
+                  height: 36,
+                  child: FilledButton(
+                    onPressed: () => showSurfaceCard<void>(
+                      outer,
+                      anchor: tester.element(find.byKey(key)),
+                      builder: (context) => const SizedBox(height: 200, child: Text('panel')),
+                    ),
+                    child: const Text('open'),
                   ),
-                  child: const Text('open'),
                 ),
               ),
             ),
@@ -100,26 +67,25 @@ void main() {
       ),
     );
 
+    final screen = tester.getRect(find.byType(Scaffold));
     final anchor = tester.getRect(find.byKey(key));
     await tester.tap(find.text('open'));
     await tester.pump();
-    // The first frame of the growth: the panel is at the control it came from. Measured on the
-    // window, not on the content: the content is laid out at the panel's resting size and only the
-    // window over it travels.
-    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 16));
     final firstFrame = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
-    expect(firstFrame.top, closeTo(anchor.top, 40));
+    // Anchored at the bottom edge of the screen, far below the tapped top button.
+    expect(firstFrame.bottom, closeTo(screen.bottom, 1));
+    expect(firstFrame.top, greaterThan(anchor.bottom + 100));
 
-    // And once it has arrived it is inside the window, not hanging off an edge.
     await tester.pumpAndSettle();
-    final landed = tester.getRect(find.text('panel'));
-    final screen = tester.getRect(find.byType(Scaffold));
+    final landed = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
+    expect(landed.bottom, closeTo(screen.bottom, 1));
+    expect(landed.height, closeTo(200, 1));
     expect(landed.left, greaterThanOrEqualTo(screen.left));
     expect(landed.right, lessThanOrEqualTo(screen.right + 0.001));
-    expect(landed.top, greaterThanOrEqualTo(screen.top));
   });
 
-  testWidgets('the panel itself grows; it does not appear at its final size and slide', (tester) async {
+  testWidgets('opening keeps target width constant and rises smoothly from bottom', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -127,7 +93,7 @@ void main() {
             builder: (outer) => Center(
               child: SizedBox(
                 key: const ValueKey('anchor'),
-                width: 300,
+                width: 120,
                 height: 30,
                 child: FilledButton(
                   onPressed: () => showSurfaceCard<void>(
@@ -147,42 +113,49 @@ void main() {
       ),
     );
 
+    final screen = tester.getRect(find.byType(Scaffold));
     await tester.tap(find.text('open'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     final window = find.byKey(const ValueKey('surface-card-window'));
     final early = tester.getRect(window);
 
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 120));
     final middle = tester.getRect(window);
 
     await tester.pumpAndSettle();
     final settled = tester.getRect(window);
 
-    // Both directions: a panel that only moves would keep its height from the first frame.
-    expect(middle.width, greaterThan(early.width));
+    expect(early.width, closeTo(settled.width, 0.5));
+    expect(middle.width, closeTo(settled.width, 0.5));
+    expect(early.bottom, closeTo(screen.bottom, 1));
+    expect(middle.bottom, closeTo(screen.bottom, 1));
     expect(middle.height, greaterThan(early.height));
-    expect(settled.width, greaterThanOrEqualTo(middle.width));
     expect(settled.height, greaterThanOrEqualTo(middle.height));
   });
 
-  testWidgets('closing puts the panel back where it opened, then removes it', (tester) async {
+  testWidgets('closing retracts straight down to the bottom edge, not to the tapped button', (tester) async {
+    const key = ValueKey('anchor');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Builder(
-            builder: (outer) => Center(
-              child: SizedBox(
-                key: const ValueKey('anchor'),
-                width: 120,
-                height: 36,
-                child: FilledButton(
-                  onPressed: () => showSurfaceCard<void>(
-                    outer,
-                    anchor: tester.element(find.byKey(const ValueKey('anchor'))),
-                    builder: (context) => const SizedBox(height: 200, child: Text('panel')),
+            builder: (outer) => Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.all(40),
+                child: SizedBox(
+                  key: key,
+                  width: 100,
+                  height: 36,
+                  child: FilledButton(
+                    onPressed: () => showSurfaceCard<void>(
+                      outer,
+                      anchor: tester.element(find.byKey(key)),
+                      builder: (context) => const SizedBox(height: 200, child: Text('panel')),
+                    ),
+                    child: const Text('open'),
                   ),
-                  child: const Text('open'),
                 ),
               ),
             ),
@@ -191,12 +164,78 @@ void main() {
       ),
     );
 
+    final screen = tester.getRect(find.byType(Scaffold));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    final settled = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
     expect(find.text('panel'), findsOneWidget);
 
-    // The barrier dismisses; the panel is gone once the reverse travel has run.
     await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final closing = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
+    expect(closing.bottom, closeTo(screen.bottom, 1));
+    expect(closing.width, closeTo(settled.width, 0.5));
+    expect(closing.height, lessThan(settled.height));
+
+    await tester.pumpAndSettle();
+    expect(find.text('panel'), findsNothing);
+  });
+
+  testWidgets('foldToAnchor expands from and folds back into the comment input pill', (tester) async {
+    const key = ValueKey('comment-bar-pill');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (outer) => Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 120, 18),
+                child: SizedBox(
+                  key: key,
+                  height: 40,
+                  child: FilledButton(
+                    onPressed: () => showSurfaceCard<void>(
+                      outer,
+                      anchor: tester.element(find.byKey(key)),
+                      foldToAnchor: true,
+                      originRadius: 20,
+                      builder: (context) => const SizedBox(height: 220, child: Text('panel')),
+                    ),
+                    child: const Text('说点什么...'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final screen = tester.getRect(find.byType(Scaffold));
+    final pill = tester.getRect(find.byKey(key));
+    await tester.tap(find.text('说点什么...'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final early = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
+    // Early opening frame starts near the pill's width and bottom position, not the settled panel width.
+    expect(early.width, lessThan(panelWidthFor(screen.size) - 20));
+    expect((early.bottom - pill.bottom).abs(), lessThan(20));
+
+    await tester.pumpAndSettle();
+    final settled = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
+    expect(settled.width, closeTo(panelWidthFor(screen.size), 1));
+
+    // Tap scrim to close: panel narrows and lifts its bottom edge toward the pill instead of dropping off-screen.
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    final closing = tester.getRect(find.byKey(const ValueKey('surface-card-window')));
+    expect(closing.width, lessThan(settled.width - 10));
+    expect(closing.width, greaterThanOrEqualTo(pill.width - 1));
+    expect(closing.bottom, lessThan(settled.bottom));
+
     await tester.pumpAndSettle();
     expect(find.text('panel'), findsNothing);
   });

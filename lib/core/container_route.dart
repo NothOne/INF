@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
 import 'liquid_glass.dart' show GlassQuiet;
+import 'motion.dart' show InfMotion;
 import 'touches.dart';
 
 
@@ -84,10 +85,10 @@ class ContainerTransformRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 450);
+  Duration get transitionDuration => InfMotion.scale(const Duration(milliseconds: 450));
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 400);
+  Duration get reverseTransitionDuration => InfMotion.scale(const Duration(milliseconds: 400));
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
@@ -231,8 +232,13 @@ class _BackGestureDriverState extends State<_BackGestureDriver>
 /// is left of the travel it spends sliding from over the card to its own place.
 const double _alignFadeSpan = 0.3;
 
-/// How much the page is blurred at mid-flight, in sigma.
-const double _alignBlur = 8;
+/// How much the page is blurred at mid-flight, in sigma. Kept at 5.5 (down from 8) to trim
+/// full-screen GPU Gaussian fill cost on high-DPI 120 Hz screens while still hiding the handoff.
+const double _alignBlur = 5.5;
+
+/// Shared no-op filter reused when `ImageFiltered` is disabled so settled or invisible frames do
+/// not allocate a fresh `ImageFilter.blur(0, 0)` every tick.
+final ImageFilter _identityBlur = ImageFilter.blur(sigmaX: 0, sigmaY: 0, tileMode: TileMode.decal);
 
 /// Opacity, blur and offset of the aligned page at curved progress [t]. The route has no barrier,
 /// so a part-transparent page shows the very card the post was tapped on, and fading one out of
@@ -313,6 +319,7 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
     final animation = widget.animation;
     final origin = route.origin;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final screen = Offset.zero & MediaQuery.sizeOf(context);
     // One widget shape at every stage, including at rest: a change of shape would rebuild the
     // page from scratch.
     return AnimatedBuilder(
@@ -328,7 +335,6 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
           _settledOnce = false;
         }
         final t = settled ? 1.0 : _progress();
-        final screen = Offset.zero & MediaQuery.sizeOf(context);
         final rect = Rect.lerp(origin.rect, screen, t)!;
         final radius = lerpDouble(origin.radius, route.popGestureInProgress ? 22 : 0, t)!;
         final aligned = origin.alignTop != null && !_settledOnce;
@@ -344,8 +350,10 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
             : aligned
                 ? profile.opacity
                 : Curves.easeOut.transform(((t - 0.18) / 0.5).clamp(0.0, 1.0));
-        // Unaligned, the page comes into focus as it fades in.
-        final blur = settled ? 0.0 : (aligned ? profile.blur : 10 * (1 - pageOpacity));
+        // Unaligned, the page comes into focus as it fades in (capped at 6 sigma to keep
+        // high-DPI blur fill cost light, and skipped completely while the page is invisible).
+        final blur = settled ? 0.0 : (aligned ? profile.blur : 6.0 * (1 - pageOpacity));
+        final blurActive = blur > 0.25 && pageOpacity > 0.01;
         final fill = origin.color;
         final fillOpacity = fill == null ? 0.0 : 1 - Curves.easeIn.transform((t / 0.45).clamp(0.0, 1.0));
         final shape = RRect.fromRectAndRadius(rect, Radius.circular(radius));
@@ -360,11 +368,11 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
               child: CustomPaint(
                 painter: _ShadowPainter(
                   shape,
-                  // Aligned, the page dissolves into the card; a shadow left around the shrinking
-                  // shape would sit over the feed after the page itself is gone.
+                  // Fade the shadow out with the page so it never lingers over the page beneath
+                  // once the returning copy has dissolved, and skip blur work at the tail.
                   alpha: (dark ? 0.45 : 0.16) *
                       (1 - (t - 0.85).clamp(0.0, 0.15) / 0.15) *
-                      (aligned ? pageOpacity : 1),
+                      pageOpacity,
                 ),
               ),
             ),
@@ -382,20 +390,22 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
                     Opacity(
                       opacity: pageOpacity,
                       child: ImageFiltered(
-                        enabled: blur > 0.2,
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: blur,
-                          sigmaY: blur,
-                          tileMode: TileMode.decal,
-                        ),
+                        enabled: blurActive,
+                        imageFilter: blurActive
+                            ? ImageFilter.blur(
+                                sigmaX: blur,
+                                sigmaY: blur,
+                                tileMode: TileMode.decal,
+                              )
+                            : _identityBlur,
                         child: Transform.translate(
                           offset: Offset(dx, dy),
-                          // Inside the `Opacity` and the blur, because that is what the glass has to
-                          // know about: drawn through a translucent layer, glass reads an empty
-                          // backdrop and comes out as black blocks. Flat colour for the length of
-                          // the travel, back to glass once the page has settled.
+                          // Quiet only while the page is actually inside a translucent or blurred
+                          // pass: on return (and during an interactive back-gesture drag), the page
+                          // stays fully opaque and sharp for the first third of the shrink, so
+                          // bottom liquid-glass bars stay live instead of flashing flat on frame 0.
                           child: GlassQuiet(
-                            quiet: !settled,
+                            quiet: !settled && (pageOpacity < 0.999 || blurActive),
                             child: page!,
                           ),
                         ),

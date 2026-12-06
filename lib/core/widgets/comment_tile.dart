@@ -45,6 +45,7 @@ class CommentTile extends StatelessWidget {
     required this.onOpenFloor,
     required this.onReply,
     required this.onOpenImage,
+    this.postAuthorId,
     this.showReplies = true,
     this.onTap,
     this.onLongPress,
@@ -58,6 +59,9 @@ class CommentTile extends StatelessWidget {
   final VoidCallback onOpenFloor;
   final void Function(BuildContext anchor) onReply;
   final void Function(List<Media> images, int index, String? heroTag) onOpenImage;
+  /// Author id of the post this comment belongs to, used to draw the 「博主」 mark when Weibo's
+  /// `comment_badge` omits it (common on top-level comments and locally pending comments).
+  final String? postAuthorId;
   /// Off where the replies are listed in full right below, as on the floor page.
   final bool showReplies;
   final void Function(BuildContext anchor)? onTap;
@@ -93,6 +97,8 @@ class CommentTile extends StatelessWidget {
     final existingIds = {for (final reply in comment.replies) reply.id};
     final extraReplies = [for (final reply in pendingReplies) if (!existingIds.contains(reply.id)) reply];
     final hasInlineReplies = showReplies && (extraReplies.isNotEmpty || comment.replies.isNotEmpty);
+    final isPostAuthor = postAuthorId != null && postAuthorId!.isNotEmpty && comment.author.id == postAuthorId;
+    final hasBloggerBadge = comment.badges.any((badge) => badge.name == 'blogger');
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // The row's own context is the anchor its card grows out of and returns into.
@@ -130,6 +136,12 @@ class CommentTile extends StatelessWidget {
                           ),
                         ),
                       ),
+                      // Show our own 「博主」 pill when this comment is by the post author and Weibo
+                      // did not already include a `blogger` badge.
+                      if (isPostAuthor && !hasBloggerBadge) ...[
+                        const SizedBox(width: 5),
+                        const _AuthorBadge(),
+                      ],
                       // 金粉 / 铁粉 / 钻粉 / 博主: Weibo's own pictures, drawn slightly taller than the
                       // name because the PNG assets carry transparent top/bottom padding.
                       for (final badge in comment.badges) ...[
@@ -173,14 +185,23 @@ class CommentTile extends StatelessWidget {
                       ),
                       if (!awaitable)
                         Builder(
-                          builder: (buttonContext) => TextButton(
-                            onPressed: () => onReply(buttonContext),
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(42, 26),
-                              padding: const EdgeInsets.symmetric(horizontal: 7),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          builder: (buttonContext) => Tooltip(
+                            message: '回复',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(13),
+                              onTap: () => onReply(buttonContext),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minWidth: 42, minHeight: 26),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                                  child: Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 14,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
                             ),
-                            child: const Text('回复', style: TextStyle(fontSize: 11.5)),
                           ),
                         ),
                       if (!awaitable) _CommentLikeButton(comment: comment),
@@ -191,6 +212,7 @@ class CommentTile extends StatelessWidget {
                     _InlineReplies(
                       comment: comment,
                       extraReplies: extraReplies,
+                      postAuthorId: postAuthorId,
                       onTap: onOpenFloor,
                       onOpenImage: onOpenImage,
                       onOpenUser: onOpenUser,
@@ -287,10 +309,38 @@ class _CommentImages extends StatelessWidget {
   }
 }
 
+class _AuthorBadge extends StatelessWidget {
+  const _AuthorBadge({this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 5, vertical: compact ? 0.5 : 1),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '博主',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onPrimaryContainer,
+              fontSize: compact ? 9.5 : 10.5,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
+            ),
+      ),
+    );
+  }
+}
+
 class _InlineReplies extends StatelessWidget {
   const _InlineReplies({
     required this.comment,
     required this.extraReplies,
+    this.postAuthorId,
     required this.onTap,
     required this.onOpenImage,
     required this.onOpenUser,
@@ -300,6 +350,7 @@ class _InlineReplies extends StatelessWidget {
 
   final Comment comment;
   final List<Comment> extraReplies;
+  final String? postAuthorId;
   final VoidCallback onTap;
   final void Function(List<Media> images, int index, String? heroTag) onOpenImage;
   final ValueChanged<String> onOpenUser;
@@ -313,39 +364,43 @@ class _InlineReplies extends StatelessWidget {
     final shown = combined.take(3).toList();
     final total = comment.repliesCount + extraReplies.length;
     final fill = InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.58);
-    final style = Theme.of(context).textTheme.bodySmall;
-    return Material(
-      color: fill,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13.5, height: 1.42);
+    return SizedBox(
+      width: double.infinity,
+      child: Material(
+        color: fill,
         borderRadius: BorderRadius.circular(8),
-        onTap: () {
-          ContainerOrigin.capture(context, radius: 8, color: fill);
-          onTap();
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final reply in shown)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: _ReplyPreview(
-                    reply: reply,
-                    style: style,
-                    onOpenImage: onOpenImage,
-                    onOpenUser: onOpenUser,
-                    onOpenTopic: onOpenTopic,
-                    onOpenUrl: onOpenUrl,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            ContainerOrigin.capture(context, radius: 8, color: fill);
+            onTap();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final reply in shown)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: _ReplyPreview(
+                      reply: reply,
+                      isPostAuthor: postAuthorId != null && postAuthorId!.isNotEmpty && reply.author.id == postAuthorId,
+                      style: style,
+                      onOpenImage: onOpenImage,
+                      onOpenUser: onOpenUser,
+                      onOpenTopic: onOpenTopic,
+                      onOpenUrl: onOpenUrl,
+                    ),
                   ),
-                ),
-              if (total > shown.length)
-                Text(
-                  '共${compactCount(total)}条回复 >',
-                  style: style?.copyWith(color: scheme.primary),
-                ),
-            ],
+                if (total > shown.length)
+                  Text(
+                    '共${compactCount(total)}条回复 >',
+                    style: style?.copyWith(color: scheme.primary),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -358,6 +413,7 @@ class _InlineReplies extends StatelessWidget {
 class _ReplyPreview extends StatelessWidget {
   const _ReplyPreview({
     required this.reply,
+    required this.isPostAuthor,
     required this.style,
     required this.onOpenImage,
     required this.onOpenUser,
@@ -366,6 +422,7 @@ class _ReplyPreview extends StatelessWidget {
   });
 
   final Comment reply;
+  final bool isPostAuthor;
   final TextStyle? style;
   final void Function(List<Media> images, int index, String? heroTag) onOpenImage;
   final ValueChanged<String> onOpenUser;
@@ -393,7 +450,20 @@ class _ReplyPreview extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         RichStatusText(
-          prefix: TextSpan(text: '${reply.author.screenName}：', style: TextStyle(color: scheme.primary)),
+          prefix: TextSpan(
+            children: [
+              TextSpan(text: reply.author.screenName, style: TextStyle(color: scheme.primary)),
+              if (isPostAuthor)
+                const WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: _AuthorBadge(compact: true),
+                  ),
+                ),
+              TextSpan(text: '：', style: TextStyle(color: scheme.primary)),
+            ],
+          ),
           text: reply.text,
           style: style,
           maxLines: 2,

@@ -6,12 +6,16 @@ import '../../core/error_text.dart';
 import '../../core/layout.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
+import '../../core/motion.dart' show RouteTransitionGate;
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/parse.dart';
+import '../../core/share.dart' show commentRepostText;
+import '../../core/status_store.dart';
 import '../../core/widgets/comment_sheet.dart';
 import '../../core/widgets/comment_tile.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/detail_bottom_bar.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
 
@@ -42,6 +46,7 @@ class CommentFloorPage extends StatefulWidget {
 }
 
 class _CommentFloorPageState extends State<CommentFloorPage> {
+  final GlobalKey _commentBarKey = GlobalKey();
   late Comment? _root = widget.root;
   late final PagingController<Comment> _replies = PagingController<Comment>(
     fetch: _fetch,
@@ -63,7 +68,10 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
   Future<PageResult<Comment>> _fetch(String? cursor) async {
     final (page, root) = await WeiboApi.instance.replyThread(widget.status.id, widget.commentId, cursor);
     if (cursor == null) CommentStore.instance.settleReplies(widget.commentId, loaded: page.items);
-    if (root != null && mounted) {
+    if (root != null) {
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) await settle;
+      if (!mounted) return page;
       // The thread's copy has no inline replies; keep the count the list knew if it has none.
       final known = _root;
       setState(() => _root = known != null && root.repliesCount == 0 ? root.copyWith(repliesCount: known.repliesCount) : root);
@@ -76,9 +84,12 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
     // id for a reply to the top-level comment, which is the common case — passing the answered id as
     // both filed a reply to a reply under the wrong comment. [CommentStore] places the sent reply
     // at the top immediately, so reloading the whole thread is unnecessary.
+    final bar = _commentBarKey.currentContext;
     await showCommentSheet(
       context,
-      anchor: anchor,
+      anchor: bar ?? anchor,
+      foldToAnchor: bar != null,
+      originRadius: InfLook.of(context).liquid ? 23 : 20,
       status: widget.status,
       commentId: comment.id,
       rootId: widget.commentId,
@@ -90,6 +101,7 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
   Widget _tile(Comment comment, {bool root = false, bool awaitable = false}) {
     return CommentTile(
       comment: comment,
+      postAuthorId: widget.status.author.id,
       awaitable: awaitable,
       onOpenUser: (uid) => openUser(context, uid),
       onOpenTopic: (name) => openTopic(context, name),
@@ -118,17 +130,51 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
     );
   }
 
+  Future<void> _toggleRootLike() async {
+    final root = _root;
+    if (root == null) return;
+    final failure = await StatusStore.instance.toggleCommentLike(root);
+    if (failure != null && mounted) showMessage(context, failure);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final behind = InfChrome.of(context).extendsBehindBars;
+    final root = _root;
     return Scaffold(
       backgroundColor: scheme.surface,
-      extendBodyBehindAppBar: InfChrome.of(context).extendsBehindBars,
+      extendBodyBehindAppBar: behind,
+      extendBody: behind,
       appBar: AppBar(title: const Text('评论详情'), flexibleSpace: lookBarBackground(context)),
+      bottomNavigationBar: AnimatedBuilder(
+        animation: StatusStore.instance.of([widget.commentId]),
+        builder: (context, _) {
+          final current = root == null ? null : StatusStore.instance.applyComment(root);
+          return DetailBottomBar(
+            fieldKey: _commentBarKey,
+            hint: '回复评论…',
+            liked: current?.liked ?? false,
+            enabled: root != null,
+            onComment: (anchor) {
+              if (root != null) _reply(anchor, root);
+            },
+            onRepost: () {
+              if (root == null) return;
+              openCompose(
+                context,
+                type: DraftType.repost,
+                statusId: widget.status.id,
+                initialText: commentRepostText(root, widget.status),
+              );
+            },
+            onLike: _toggleRootLike,
+          );
+        },
+      ),
       body: AnimatedBuilder(
         animation: Listenable.merge([_replies, CommentStore.instance]),
         builder: (context, _) {
-          final root = _root;
           final pending = CommentStore.instance.pendingRepliesFor(widget.commentId);
           final pendingIds = {for (final reply in pending) reply.id};
           final loaded = [
@@ -164,7 +210,7 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.only(
                   top: MediaQuery.paddingOf(context).top,
-                  bottom: 28 + MediaQuery.paddingOf(context).bottom,
+                  bottom: (InfLook.of(context).liquid ? 84 : 28) + MediaQuery.paddingOf(context).bottom,
                   left: contentGutter(context),
                   right: contentGutter(context),
                 ),
