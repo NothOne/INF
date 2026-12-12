@@ -151,15 +151,16 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final route = ModalRoute.of(context);
-    if (identical(route, _route)) return;
-    _route?.animation?.removeStatusListener(_onRouteStatus);
-    _clearOcclusion();
-    _route = route;
-    route?.animation?.addStatusListener(_onRouteStatus);
+    if (!identical(route, _route)) {
+      _route?.animation?.removeStatusListener(_onRouteStatus);
+      _clearOcclusion();
+      _route = route;
+      route?.animation?.addStatusListener(_onRouteStatus);
+    }
     _syncOcclusion();
     if (!_startedInit) {
       final anim = route?.animation;
-      if (anim == null || anim.isCompleted) {
+      if (!(route?.offstage ?? false) && (anim == null || anim.isCompleted)) {
         // Defer creating ExoPlayer / MediaCodec until after the first frame draws the cover.
         WidgetsBinding.instance.addPostFrameCallback((_) => _beginColdStart());
       }
@@ -168,7 +169,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
 
   void _onRouteStatus(AnimationStatus status) {
     _syncOcclusion();
-    if (!_startedInit && status == AnimationStatus.completed) {
+    if (!_startedInit && status == AnimationStatus.completed && !(_route?.offstage ?? false)) {
       _beginColdStart();
     }
   }
@@ -176,8 +177,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void _syncOcclusion() {
     final route = _route;
     final anim = route?.animation;
-    final shouldOcclude =
-        route != null && !_pip && _dismissDy == 0 && (anim == null || anim.isCompleted);
+    final shouldOcclude = route != null &&
+        !route.offstage &&
+        !_pip &&
+        _dismissDy == 0 &&
+        (anim == null || anim.isCompleted);
     if (shouldOcclude == _occluding) return;
     _occluding = shouldOcclude;
     if (route != null) CoveredSnapshot.setOccluded(route, shouldOcclude);

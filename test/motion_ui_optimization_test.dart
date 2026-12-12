@@ -9,6 +9,7 @@ import 'package:inf_flutter/core/liquid_glass.dart';
 import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/motion.dart';
+import 'package:inf_flutter/core/page_cache.dart';
 import 'package:inf_flutter/core/paging.dart';
 import 'package:inf_flutter/core/parse.dart';
 import 'package:inf_flutter/core/prefs.dart';
@@ -152,6 +153,31 @@ void main() {
       editCount: 2,
     ));
     expect(StatusStore.instance.longTextNow('s42', editCount: 1), isNull);
+  });
+
+  test('StatusStore.longTextNow is memory-only while longText reads PageCache asynchronously', () async {
+    addTearDown(() => PageCache.instance.clear());
+
+    var calls = 0;
+    StatusStore.instance.longTextLoader = (id) async {
+      calls++;
+      return (text: 'from-network', links: const <String, WeiboLink>{});
+    };
+
+    // Populate PageCache through a first fetch, then reset StatusStore memory to simulate cold launch.
+    final first = await StatusStore.instance.longText('s-disk-1', editCount: 0);
+    expect(first?.text, 'from-network');
+    expect(calls, 1);
+    StatusStore.instance.reset();
+
+    // Sync lookup must stay memory-only (returns null without touching PageCache).
+    expect(StatusStore.instance.longTextNow('s-disk-1', editCount: 0), isNull);
+
+    // Async lookup reads PageCache without hitting the network loader and warms memory.
+    final fromCache = await StatusStore.instance.longText('s-disk-1', editCount: 0);
+    expect(fromCache?.text, 'from-network');
+    expect(calls, 1);
+    expect(StatusStore.instance.longTextNow('s-disk-1', editCount: 0)?.text, 'from-network');
   });
 
   test('GlassVerticalBarData exposes unified rail geometry and equality', () {

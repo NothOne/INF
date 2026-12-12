@@ -81,6 +81,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   final GlobalKey _commentBarKey = GlobalKey();
   bool _jumpScheduled = false;
   bool _jumpedToComments = false;
+  bool _discussionReady = false;
   CommentSort _sort = CommentSort.hot;
   bool _showingReposts = false;
   bool _repostsStarted = false;
@@ -115,8 +116,15 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
         if (_long != null) _status = _withLongText(seed);
       }
     }
-    // The first page from last time, so the page opens on the discussion instead of a skeleton.
+    // Cached comments are loaded asynchronously off the UI isolate, and DiscussionLists itself is
+    // mounted two frames after Frame 0 so the first frame only builds the post header and chrome.
     _comments = _commentsPager(_sort)..seed(widget.cachedComments);
+    if (widget.cachedComments == null) {
+      final initial = _comments;
+      WeiboApi.instance.cachedComments(widget.statusId).then((page) {
+        if (mounted && identical(_comments, initial)) initial.seed(page);
+      }, onError: (_, _) {});
+    }
     _reposts = PagingController<Status>(
       fetch: (cursor) => WeiboApi.instance.reposts(widget.statusId, cursor),
       id: (status) => status.id,
@@ -124,6 +132,15 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     );
     _comments.refresh();
     _load();
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (!mounted) return;
+      binding
+        ..addPostFrameCallback((_) {
+          if (mounted && !_discussionReady) setState(() => _discussionReady = true);
+        })
+        ..scheduleFrame();
+    });
   }
 
   @override
@@ -145,7 +162,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   }
 
   void _scheduleJumpToComments() {
-    if (!widget.jumpToComments || _jumpedToComments || _jumpScheduled) return;
+    if (!widget.jumpToComments || !_discussionReady || _jumpedToComments || _jumpScheduled) return;
     _jumpScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _jumpScheduled = false;
@@ -484,18 +501,20 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
             ),
           ),
         ],
-        body: DiscussionLists(
-          status: status,
-          comments: _comments,
-          reposts: _reposts,
-          byTime: _sort == CommentSort.time,
-          onSort: (byTime) => _setSort(byTime ? CommentSort.time : CommentSort.hot),
-          showingReposts: _showingReposts,
-          onShowReposts: () => _showReposts(true),
-          onShowComments: () => _showReposts(false),
-          onComment: _comment,
-          commentBarKey: _commentBarKey,
-        ),
+        body: _discussionReady
+            ? DiscussionLists(
+                status: status,
+                comments: _comments,
+                reposts: _reposts,
+                byTime: _sort == CommentSort.time,
+                onSort: (byTime) => _setSort(byTime ? CommentSort.time : CommentSort.hot),
+                showingReposts: _showingReposts,
+                onShowReposts: () => _showReposts(true),
+                onShowComments: () => _showReposts(false),
+                onComment: _comment,
+                commentBarKey: _commentBarKey,
+              )
+            : const SizedBox.shrink(),
       ),
     );
   }

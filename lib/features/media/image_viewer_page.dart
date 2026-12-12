@@ -97,6 +97,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
 
   ModalRoute<dynamic>? _modalRoute;
   Animation<double>? _route;
+  bool _immersiveEntered = false;
   bool _systemBarsRestored = false;
   bool _occluding = false;
 
@@ -104,10 +105,6 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   void initState() {
     super.initState();
     _backdrop.addListener(_syncOcclusion);
-    // A viewer is the whole screen: the bars would only take a strip off the picture, exactly as
-    // on the video page. `openImage` locked the app's padding before pushing this route, so the
-    // pages behind do not re-lay-out as the bars go away.
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     // After the opening flight has its first frames, not during them.
     Future<void>.delayed(const Duration(milliseconds: 320), () {
       if (mounted) _precacheAround(_index);
@@ -128,7 +125,10 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     super.didChangeDependencies();
     final modalRoute = ModalRoute.of(context);
     final route = modalRoute?.animation;
-    if (identical(modalRoute, _modalRoute) && route == _route) return;
+    if (identical(modalRoute, _modalRoute) && route == _route) {
+      _syncOcclusion();
+      return;
+    }
     _route?.removeStatusListener(_onRouteStatus);
     _clearOcclusion();
     _modalRoute = modalRoute;
@@ -149,11 +149,25 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   void _syncOcclusion() {
     final route = _modalRoute;
     final anim = _route;
-    final shouldOcclude =
-        route != null && _backdrop.value >= 0.999 && (anim == null || anim.isCompleted);
+    // While Flutter lays out the pushed route offstage on Frame 0 for Hero measurement,
+    // `route.animation` temporarily proxies `kAlwaysCompleteAnimation` (`isCompleted == true`).
+    // Guarding `!route.offstage` prevents hiding the underlying page for that frame (black flash)
+    // and keeps system-bar hiding out of the opening Hero flight.
+    final settled = route != null && !route.offstage && (anim == null || anim.isCompleted);
+    if (settled) _enterImmersive();
+    final shouldOcclude = settled && _backdrop.value >= 0.999;
     if (shouldOcclude == _occluding) return;
     _occluding = shouldOcclude;
     if (route != null) CoveredSnapshot.setOccluded(route, shouldOcclude);
+  }
+
+  void _enterImmersive() {
+    if (_immersiveEntered || _systemBarsRestored) return;
+    _immersiveEntered = true;
+    // A viewer is the whole screen: the bars would only take a strip off the picture, exactly as
+    // on the video page. `openImage` locked the app's padding before pushing this route, so the
+    // pages behind do not re-lay-out as the bars go away.
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
   void _clearOcclusion() {
@@ -164,7 +178,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   void _restoreSystemBars() {
     if (_systemBarsRestored) return;
     _systemBarsRestored = true;
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_immersiveEntered) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
   }
 
   void _showCounterTemporarily({bool autoHide = true}) {
@@ -875,6 +891,9 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
       fit: fit,
       alignment: Alignment.topCenter,
       placeholderColor: Colors.black,
+      // Handing off from the Hero flight shuttle remounts this SmartImage; skipping fadeIn keeps
+      // the crisp picture from restarting a 200ms opacity fade over the underlay on landing.
+      fadeIn: false,
     );
     if (widget.image.isLive) {
       picture = Stack(
@@ -915,6 +934,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
               fit: fit,
               alignment: Alignment(0, -1 + (start + 1) * animation.value),
               placeholderColor: Colors.transparent,
+              fadeIn: false,
             ),
           ),
         );
@@ -1084,18 +1104,19 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
       _route = route;
       route?.animation?.addStatusListener(_onRouteStatus);
     }
-    if (widget.active && !_ready && !_initializing && !_waitingTransition) {
+    if (widget.active && !_ready && !_initializing) {
       final anim = route?.animation;
-      if (anim != null && !anim.isCompleted) {
+      if ((route?.offstage ?? false) || (anim != null && !anim.isCompleted)) {
         _waitingTransition = true;
       } else {
+        _waitingTransition = false;
         _activate();
       }
     }
   }
 
   void _onRouteStatus(AnimationStatus status) {
-    if (_waitingTransition && status == AnimationStatus.completed) {
+    if (_waitingTransition && status == AnimationStatus.completed && !(_route?.offstage ?? false)) {
       _waitingTransition = false;
       if (mounted && widget.active) _activate();
     }

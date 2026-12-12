@@ -47,4 +47,14 @@ void main() {
     expect(accepted.page.items, isNotEmpty);
     expect(accepted.stored, isNull);
   });
+
+  test('single status responses parse on a background isolate without capturing WeiboApi', () async {
+    final payload = Fixture.load('status_show').payload;
+    final mWeibo = await Isolate.run(() => parseMWeiboStatus(payload));
+    final weiboCom = await Isolate.run(() => parseWeiboComStatus(payload));
+
+    expect(mWeibo.status, isNotNull);
+    expect(mWeibo.status!.id, isNotEmpty);
+    expect(weiboCom.status?.id, mWeibo.status!.id);
+  });
 }
