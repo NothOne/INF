@@ -14,6 +14,7 @@ import '../session.dart';
 import '../share.dart';
 import '../status_store.dart';
 import 'common.dart';
+import 'compose_options.dart';
 
 /// One row of a post's menu: what it says, and what it does. No widgets and no look of its own —
 /// each style renders these in its own material, so the rows and their order are decided once for
@@ -60,11 +61,13 @@ List<StatusAction> statusActions(
   BuildContext context,
   Status status, {
   VoidCallback? onLongImage,
+  VoidCallback? onDeleted,
 }) {
   final own = status.author.id == Session.instance.uid;
   final images = status.images;
   // Read now: the menu's rows describe the post as it is when the menu opens.
   final current = StatusStore.instance.apply(status);
+  final currentVisibilityLabel = visibilityLabelOf(current.visibleType);
 
   void copy(String text) {
     Clipboard.setData(ClipboardData(text: text));
@@ -91,15 +94,21 @@ List<StatusAction> statusActions(
       label: '复制链接',
       run: () async => copy(statusLink(status.id)),
     ),
-    // Only the post's own author can rewrite it, and only for a while — Weibo decides that, so the
-    // row is shown for one's own posts and tapping it asks before the editor opens.
-    if (own)
+    // Only the post's own author can rewrite it or change who may see it.
+    if (own) ...[
       StatusAction(
         icon: Icons.edit_outlined,
         label: '编辑微博',
         startsGroup: true,
         run: () => _openEditor(context, current),
       ),
+      StatusAction(
+        icon: visibilityIcon(PostVisibility.fromCode(current.visibleType)),
+        label: '修改可见范围',
+        detail: currentVisibilityLabel == null ? null : '当前：$currentVisibilityLabel',
+        run: () => modifyStatusVisibility(context, current),
+      ),
+    ],
     if (current.editCount > 0)
       StatusAction(
         icon: Icons.history_rounded,
@@ -132,6 +141,14 @@ List<StatusAction> statusActions(
         }
       },
     ),
+    if (own)
+      StatusAction(
+        icon: Icons.delete_outline_rounded,
+        label: '删除微博',
+        destructive: true,
+        startsGroup: true,
+        run: () => confirmDeleteStatus(context, current, onDeleted: onDeleted),
+      ),
     if (!own && status.author.id.isNotEmpty) ...[
       StatusAction(
         icon: Icons.block_rounded,
@@ -226,4 +243,85 @@ Future<void> confirmBlockUser(BuildContext context, User user) async {
   await RelationStore.instance.setBlocked(user, true);
   Haptic.success.play();
   if (context.mounted) showMessage(context, '已屏蔽 @${user.screenName}');
+}
+
+/// Lets the author pick a new visibility for their own post and saves it through
+/// `weibo.com/ajax/statuses/modifyVisible`.
+Future<void> modifyStatusVisibility(BuildContext context, Status status) async {
+  if (status.pinned) {
+    Haptic.error.play();
+    showMessage(context, '置顶微博暂不支持修改可见范围');
+    return;
+  }
+  if (status.visibleType == 9) {
+    Haptic.error.play();
+    showMessage(context, '当前可见范围暂不支持修改');
+    return;
+  }
+  final current = PostVisibility.fromCode(status.visibleType);
+  final chosen = await showVisibilityPicker(context, current);
+  if (chosen == null || !context.mounted) return;
+  if (status.visibleType != null && chosen.code == status.visibleType) return;
+
+  // Match weibo.com's confirmation when widening a fans/friends-only post to public.
+  if (chosen == PostVisibility.public && (status.visibleType == 6 || status.visibleType == 10)) {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('转为公开微博？'),
+        content: const Text('微博中的评论、点赞等信息也将变为公开，是否确认？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+  }
+
+  try {
+    final updated = await WeiboApi.instance.modifyVisibility(status.id, chosen);
+    StatusStore.instance.updateVisibility(status, chosen.code, updated: updated);
+    Haptic.success.play();
+    if (context.mounted) showMessage(context, '已设为${chosen.label}');
+  } catch (error) {
+    Haptic.error.play();
+    if (context.mounted) showMessage(context, friendlyError(error));
+  }
+}
+
+/// Confirms and permanently deletes one of this account's own posts.
+Future<void> confirmDeleteStatus(
+  BuildContext context,
+  Status status, {
+  VoidCallback? onDeleted,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('删除这条微博？'),
+      content: const Text('删除后不可恢复。'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('删除'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  try {
+    await StatusStore.instance.deleteStatus(status.id);
+    Haptic.success.play();
+    onDeleted?.call();
+    if (context.mounted) showMessage(context, '已删除微博');
+  } catch (error) {
+    Haptic.error.play();
+    if (context.mounted) showMessage(context, friendlyError(error));
+  }
 }

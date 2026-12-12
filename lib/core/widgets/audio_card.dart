@@ -8,6 +8,7 @@ import '../image_url.dart';
 import '../models.dart';
 import '../motion.dart';
 import '../playback.dart';
+import '../video_surface.dart';
 import 'smart_image.dart';
 
 String _clock(Duration duration) {
@@ -92,8 +93,11 @@ class _AudioCardState extends State<AudioCard> {
     final value = _controller?.value;
     if (value == null || !mounted) return;
     if (value.isCompleted && !value.isPlaying) {
+      Playback.instance.paused(this);
       _controller!.seekTo(Duration.zero);
       _controller!.pause();
+    } else if (!value.isPlaying && Playback.instance.holds(this)) {
+      Playback.instance.paused(this);
     }
     setState(() {});
   }
@@ -112,7 +116,11 @@ class _AudioCardState extends State<AudioCard> {
   }
 
   Future<VideoPlayerController> _open(String url) async {
-    final controller = VideoPlayerController.networkUrl(Uri.parse(secureUrl(url)), httpHeaders: weiboImageHeaders(url));
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(secureUrl(url)),
+      httpHeaders: weiboImageHeaders(url),
+      videoPlayerOptions: videoAudioOptions(),
+    );
     try {
       await controller.initialize();
       return controller;
@@ -128,6 +136,7 @@ class _AudioCardState extends State<AudioCard> {
     if (controller != null) {
       if (controller.value.isPlaying) {
         await controller.pause();
+        Playback.instance.paused(this);
       } else {
         Playback.instance.claim(this);
         await controller.play();

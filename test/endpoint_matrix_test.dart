@@ -146,6 +146,8 @@ void main() {
       'sendGroupMessage',
       'uploadChatPicture',
       'leaveGroup',
+      'deleteStatus',
+      'deleteComment',
     };
     expect({for (final endpoint in Endpoint.captchaRisks) endpoint.name}, writes);
   });
@@ -209,6 +211,10 @@ void main() {
       'topic_trend',
       'qrcode_image',
       'qrcode_check',
+      'chaohua_page',
+      'chaohua_extend',
+      'stopic_cates',
+      'stopic_list',
     ]));
   });
 }

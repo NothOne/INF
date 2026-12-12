@@ -9,16 +9,19 @@ import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/parse.dart';
 import '../../core/navigation.dart';
+import '../../core/session.dart';
 import '../../core/status_store.dart';
 import '../../core/touches.dart';
 import 'audio_card.dart';
 import 'avatar.dart';
 import 'common.dart';
+import 'compose_options.dart';
 import 'image_grid.dart';
 import 'rich_text.dart';
 import 'status_actions.dart';
 import 'status_card_blocks.dart';
 import 'status_menu_route.dart';
+import 'vote_card.dart';
 
 /// One post, in a list or at the top of its own page. The card is the shared element between those
 /// two places: the same widget grows into the detail page instead of a page sliding over a list.
@@ -39,15 +42,12 @@ class StatusCard extends StatefulWidget {
     this.onRepost,
     this.onComment,
     this.onLongImage,
-    this.saveAllButton = false,
+    this.onDeleted,
   });
 
   final Status status;
   final bool detail;
   final bool interactive;
-
-  /// 保存全部 under the pictures, on the post's own page.
-  final bool saveAllButton;
   final String? heroScope;
   final bool enableImageHeroes;
   final ValueChanged<String>? onOpenStatus;
@@ -59,6 +59,7 @@ class StatusCard extends StatefulWidget {
   final void Function(BuildContext anchor)? onRepost;
   final void Function(BuildContext anchor)? onComment;
   final VoidCallback? onLongImage;
+  final VoidCallback? onDeleted;
 
   @override
   State<StatusCard> createState() => _StatusCardState();
@@ -202,6 +203,7 @@ class _StatusCardState extends State<StatusCard> {
       origin: point == null ? null : menuOriginAt(point),
       originRadius: 10,
       onLongImage: widget.onLongImage,
+      onDeleted: widget.onDeleted,
     );
   }
 
@@ -243,7 +245,12 @@ class _StatusCardState extends State<StatusCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Header(status: status, detail: widget.detail, onOpenUser: widget.onOpenUser),
+              _Header(
+                status: status,
+                detail: widget.detail,
+                interactive: widget.interactive,
+                onOpenUser: widget.onOpenUser,
+              ),
               const SizedBox(height: 9),
               // A birthday or medal post is only its card; an empty line would leave a gap.
               if (displayText.trim().isNotEmpty || status.isLongText)
@@ -252,11 +259,8 @@ class _StatusCardState extends State<StatusCard> {
                 onTapDown: widget.detail ? null : (_) => _prefetch(status),
                 onTap: widget.detail ? null : () => _openSelf(status.id),
                 onLongPress: () => _openMenu(status),
-                child: AnimatedSize(
-                  duration: InfMotion.feedback,
-                  curve: InfMotion.emphasized,
-                  alignment: Alignment.topLeft,
-                  child: RichStatusText(
+                child: () {
+                  final rich = RichStatusText(
                     text: displayText,
                     links: displayLinks,
                     style: Theme.of(context).textTheme.bodyLarge,
@@ -268,8 +272,15 @@ class _StatusCardState extends State<StatusCard> {
                     onOpenImages: widget.onOpenMedia == null
                         ? null
                         : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
-                  ),
-                ),
+                  );
+                  if (!status.isLongText) return rich;
+                  return AnimatedSize(
+                    duration: InfMotion.feedback,
+                    curve: InfMotion.emphasized,
+                    alignment: Alignment.topLeft,
+                    child: rich,
+                  );
+                }(),
               ),
               if (status.isLongText && !widget.detail && widget.interactive)
                 StatusExpandToggle(
@@ -286,7 +297,15 @@ class _StatusCardState extends State<StatusCard> {
                 const SizedBox(height: 9),
                 ArticleCard(article: status.article!, onOpen: () => widget.onOpenUrl?.call(status.article!.url)),
               ],
-              if (status.card != null) ...[
+              if (status.vote != null || status.hasVote) ...[
+                const SizedBox(height: 9),
+                VoteCard(
+                  status: status,
+                  interactive: widget.interactive,
+                  onOpenUrl: widget.onOpenUrl,
+                ),
+              ],
+              if (status.card != null && !(status.vote != null && status.card!.kind == LinkKind.vote)) ...[
                 const SizedBox(height: 9),
                 LinkCardView(card: status.card!, onOpen: () => openStatusCard(context, status, widget.onOpenUrl)),
               ],
@@ -316,16 +335,6 @@ class _StatusCardState extends State<StatusCard> {
                   heroEnabled: widget.enableImageHeroes,
                 ),
               ],
-              if (widget.saveAllButton && status.images.length > 1)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () => saveAllImages(context, status.images),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: scheme.onSurfaceVariant),
-                    icon: const Icon(Icons.download_rounded, size: 17),
-                    label: Text('保存全部 ${status.images.length} 张'),
-                  ),
-                ),
               if (status.place != null) ...[
                 const SizedBox(height: 7),
                 GestureDetector(
@@ -365,10 +374,16 @@ class _StatusCardState extends State<StatusCard> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.status, required this.detail, this.onOpenUser});
+  const _Header({
+    required this.status,
+    required this.detail,
+    required this.interactive,
+    this.onOpenUser,
+  });
 
   final Status status;
   final bool detail;
+  final bool interactive;
   final ValueChanged<String>? onOpenUser;
 
   @override
@@ -378,6 +393,8 @@ class _Header extends StatelessWidget {
     final time = relativeTime(status.createdAt);
     final source = (status.source == null || status.source!.isEmpty) ? time : '$time 来自 ${status.source}';
     final region = status.region?.trim() ?? '';
+    final own = author.id.isNotEmpty && author.id == Session.instance.uid;
+    final visLabel = own ? visibilityLabelOf(status.visibleType) : null;
     final subtitleStyle = Theme.of(context).textTheme.labelMedium?.copyWith(
           color: scheme.onSurfaceVariant,
           fontSize: 11.5,
@@ -394,14 +411,28 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              GestureDetector(
-                onTap: () => onOpenUser?.call(author.id),
-                child: Text(
-                  author.screenName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15.5),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => onOpenUser?.call(author.id),
+                      child: Text(
+                        author.screenName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15.5),
+                      ),
+                    ),
+                  ),
+                  if (visLabel != null) ...[
+                    const SizedBox(width: 6),
+                    _VisibilityPill(
+                      status: status,
+                      label: visLabel,
+                      interactive: interactive,
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(height: 2),
               Row(
@@ -434,6 +465,51 @@ class _Header extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _VisibilityPill extends StatelessWidget {
+  const _VisibilityPill({
+    required this.status,
+    required this.label,
+    required this.interactive,
+  });
+
+  final Status status;
+  final String label;
+  final bool interactive;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final restricted = status.visibleType != 0;
+    final fg = restricted ? scheme.primary : scheme.onSurfaceVariant;
+    final bg = restricted
+        ? InfChrome.of(context).fill(scheme, scheme.primaryContainer, 0.55)
+        : InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.65);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: interactive ? () => modifyStatusVisibility(context, status) : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(visibilityIcon(PostVisibility.fromCode(status.visibleType)), size: 12, color: fg),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg,
+                    fontSize: 11,
+                    fontWeight: restricted ? FontWeight.w500 : FontWeight.w400,
+                  ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

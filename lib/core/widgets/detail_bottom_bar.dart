@@ -48,8 +48,10 @@ class DiscussionSwitch extends StatelessWidget {
       }
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        // The track is a plain tinted DecoratedBox and the active indicator creates its own
+        // refractive layer on drag; `useOwnLayer: false` avoids allocating an idle
+        // RenderLiquidGlassLayer in the scrolling header.
         child: GlassSegmentedControl(
-          useOwnLayer: true,
           quality: glassQualityOf(InfLook.of(context)),
           height: 38,
           segments: [
@@ -164,7 +166,6 @@ class CommentSortBar extends StatelessWidget {
       );
     }
     return GlassSegmentedControl(
-      useOwnLayer: true,
       quality: glassQualityOf(InfLook.of(context)),
       height: 30,
       segments: const [GlassSegment(label: '按热度'), GlassSegment(label: '按时间')],

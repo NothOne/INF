@@ -15,6 +15,9 @@ import 'common.dart';
 /// offering a button. The footer is at the bottom of something the reader scrolled to on purpose, so
 /// a button that fails identically is worse than no button: it reads as the app being broken rather
 /// than the page being unavailable.
+///
+/// It listens to [pager] itself, so a list need not rebuild its rows just because a page started
+/// loading or failed: those change only this footer.
 class PagerTail<T> extends StatelessWidget {
   const PagerTail(this.pager, {super.key, this.endText = '没有更多了', this.gap = 20});
 
@@ -27,7 +30,9 @@ class PagerTail<T> extends StatelessWidget {
   final double gap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: pager, builder: _tail);
+
+  Widget _tail(BuildContext context, Widget? _) {
     if (pager.loadingMore) return const LoadingFooter();
     final error = pager.moreError;
     if (error != null) {

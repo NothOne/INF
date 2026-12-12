@@ -70,7 +70,7 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
         title: const Text('微博编辑记录'),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: LoadingFooter())
           : records == null
               ? Center(child: ErrorView(error: _error, onRetry: _load))
               : records.isEmpty

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../chrome.dart';
 import '../layout.dart';
+import '../look.dart';
 
 /// The current style's snackbar. Build it while the context is still mounted: a page that closes
 /// itself needs the bar in hand before it pops.
@@ -148,25 +148,42 @@ class SkeletonPulse extends StatefulWidget {
 }
 
 class _SkeletonPulseState extends State<SkeletonPulse> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1250),
-  )..repeat(reverse: true);
+  AnimationController? _controller;
+  Animation<double>? _opacity;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // On liquid glass, pulsing the whole skeleton at 120Hz marks Scaffold.body dirty every 8ms
+    // behind floating GlassTabBar / AppBar controls, forcing 2-pass frost re-renders on every tick.
+    final liquid = InfLook.of(context).liquid;
+    if (liquid) {
+      _controller?.dispose();
+      _controller = null;
+      _opacity = null;
+    } else if (_controller == null) {
+      final controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1250),
+      )..repeat(reverse: true);
+      _controller = controller;
+      _opacity = Tween<double>(begin: 0.45, end: 0.9).animate(
+        CurvedAnimation(parent: controller, curve: Curves.easeInOut),
+      );
+    }
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.45, end: 0.9).animate(
-        CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-      ),
-      child: widget.child,
-    );
+    final opacity = _opacity;
+    if (opacity == null) return widget.child;
+    return FadeTransition(opacity: opacity, child: widget.child);
   }
 }
 
@@ -245,10 +262,13 @@ class LoadingFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Under liquid glass, a 120Hz spinning indicator in PagerTail or initial body sits directly
+    // behind floating glass bars and forces continuous backdrop copies + 2-pass frost re-renders.
+    final label = text ?? (InfLook.of(context).liquid ? '加载中…' : null);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 20),
       child: Center(
-        child: text == null
+        child: label == null
             ? SizedBox(
                 width: 22,
                 height: 22,
@@ -258,7 +278,7 @@ class LoadingFooter extends StatelessWidget {
                 ),
               )
             : Text(
-                text!,
+                label,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),

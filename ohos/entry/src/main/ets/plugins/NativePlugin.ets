@@ -225,6 +225,13 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
         await this.share(this.str(call, 'text'), this.str(call, 'path'), this.str(call, 'mime'));
         result.success(true);
         break;
+      case 'setAudioFocus':
+        result.success(false);
+        break;
+      case 'installApk':
+        // HarmonyOS HAP releases are unsigned and cannot be installed in-app.
+        result.success('unsupported');
+        break;
       default:
         result.notImplemented();
     }

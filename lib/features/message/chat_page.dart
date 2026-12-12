@@ -16,6 +16,7 @@ import '../../core/navigation.dart';
 import '../../core/parse.dart';
 import '../../core/session.dart';
 import '../../core/temp_files.dart';
+import '../../core/video_surface.dart';
 import '../../core/weibo_com_session.dart';
 import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
@@ -339,7 +340,7 @@ class _ChatPageState extends State<ChatPage> {
     var durationSec = 0;
     VideoPlayerController? probe;
     try {
-      probe = VideoPlayerController.file(file);
+      probe = VideoPlayerController.file(file, videoPlayerOptions: videoAudioOptions(mix: true));
       await probe.initialize();
       width = probe.value.size.width.round();
       height = probe.value.size.height.round();

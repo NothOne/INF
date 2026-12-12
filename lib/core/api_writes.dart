@@ -56,7 +56,7 @@ extension WeiboApiWrites on WeiboApi {
         'Referer': referer ?? '${WeiboApi._web}/compose/',
       }),
     );
-    final root = _decodeEnvelope(response, false, returnRoot: true);
+    final root = await _decodeEnvelope(response, false, returnRoot: true);
     final direct = textOf(asMap(root)?['pic_id']);
     if (direct != null && direct.isNotEmpty) return direct;
     final nested = textOf(asMap(asMap(root)?['data'])?['pic_id']);
@@ -74,9 +74,12 @@ extension WeiboApiWrites on WeiboApi {
     ContentStatement statement = ContentStatement.none,
     VideoUploadResult? video,
     String? videoTitle,
+    String? superTopicId,
+    bool syncMblog = true,
   }) async {
+    final hasSuperTopic = superTopicId != null && superTopicId.trim().isNotEmpty;
     final needsWeiboCom =
-        video != null || visibility != PostVisibility.public || statement != ContentStatement.none;
+        hasSuperTopic || video != null || visibility != PostVisibility.public || statement != ContentStatement.none;
     final (cookie, _) = await WeiboComSession.instance.cookie();
     if (WeiboComSession.hasAuth(cookie)) {
       final fields = buildWeiboComPostFields(
@@ -86,9 +89,14 @@ extension WeiboApiWrites on WeiboApi {
         statement: statement,
         video: video,
         videoTitle: videoTitle,
+        superTopicId: superTopicId,
+        syncMblog: syncMblog,
       );
+      final referer = hasSuperTopic
+          ? 'https://weibo.com/p/${canonicalSuperTopicId(superTopicId)}/super_index'
+          : 'https://weibo.com/';
       try {
-        await _postWeiboComForm('statuses/update', fields, referer: 'https://weibo.com/');
+        await _postWeiboComForm('statuses/update', fields, referer: referer);
         return;
       } on LoginRequiredException {
         // Plain public posts can still go through m.weibo.cn if only the weibo.com session expired.
@@ -102,6 +110,41 @@ extension WeiboApiWrites on WeiboApi {
       'content': content,
       if (picIds.isNotEmpty) 'picId': picIds.join(','),
     }, referer: '${WeiboApi._web}/compose/');
+  }
+
+  /// Daily check-in for a super topic (`POST weibo.com/ajax_proxy/chaohua/page/checkin`).
+  Future<SuperTopicCheckinResult> checkInSuperTopic(String containerId) async {
+    final id = canonicalSuperTopicId(containerId);
+    final data = await _postChaohua(
+      'chaohua/page/checkin',
+      {
+        'scene_id': 'pc_checkin',
+        'page_id': id,
+        'timezone': 'Asia/Shanghai',
+        'lang': 'zh-cn',
+        'plat': Platform.operatingSystem,
+        'ua': session.userAgent,
+      },
+      referer: 'https://weibo.com/p/$id/super_index',
+    );
+    final parsed = parseSuperTopicCheckin(data);
+    if (parsed.needsLogin) throw LoginRequiredException(null);
+    if (parsed.result == null) throw ApiException(parsed.error ?? '签到失败');
+    return parsed.result!;
+  }
+
+  /// Follows or unfollows a super topic (`POST weibo.com/ajax_proxy/chaohua/page/follow|unfollow`).
+  Future<void> setSuperTopicFollowing(String containerId, bool follow) async {
+    final id = canonicalSuperTopicId(containerId);
+    final path = follow ? 'chaohua/page/follow' : 'chaohua/page/unfollow';
+    final data = await _postChaohua(
+      path,
+      {'page_id': id},
+      referer: 'https://weibo.com/p/$id/super_index',
+    );
+    final parsed = parseSuperTopicFollowResult(data, follow: follow);
+    if (parsed.needsLogin) throw LoginRequiredException(null);
+    if (!parsed.ok) throw ApiException(parsed.error ?? (follow ? '关注失败' : '取消关注失败'));
   }
 
   Future<void> repost(
@@ -163,6 +206,95 @@ extension WeiboApiWrites on WeiboApi {
     );
     final root = asMap(await _postWeiboComForm('statuses/modify', fields, referer: 'https://weibo.com/'));
     return toStatus(asMap(root)?['data']);
+  }
+
+  /// Deletes one of this account's own posts. Prefers weibo.com's JSON endpoint (`statuses/destroy`)
+  /// and falls back to m.weibo.cn's `profile/delMyblog` when weibo.com cookies are absent or expired.
+  Future<void> deleteStatus(String statusId) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (WeiboComSession.hasAuth(cookie)) {
+      try {
+        await _postWeiboCom(
+          'statuses/destroy',
+          {'id': statusId},
+          referer: 'https://weibo.com/detail/$statusId',
+          allowMissingOk: true,
+        );
+        return;
+      } on LoginRequiredException {
+        // Fall through to m.weibo.cn when only the weibo.com session expired.
+      }
+    }
+    await _post('profile/delMyblog', {'mid': statusId}, referer: '${WeiboApi._web}/detail/$statusId');
+  }
+
+  /// Deletes a comment authored by this account (or under this account's own post).
+  Future<void> deleteComment(String commentId, {String? statusId}) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (WeiboComSession.hasAuth(cookie)) {
+      try {
+        await _postWeiboCom(
+          'statuses/destroyComment',
+          {'cid': commentId, 'filter': <String, Object>{}},
+          referer: statusId == null ? 'https://weibo.com/' : 'https://weibo.com/detail/$statusId',
+        );
+        return;
+      } on LoginRequiredException {
+        // Fall through to m.weibo.cn.
+      }
+    }
+    await _post(
+      'comments/destroy',
+      {'cid': commentId},
+      referer: statusId == null ? '${WeiboApi._web}/' : '${WeiboApi._web}/detail/$statusId',
+    );
+  }
+
+  /// Changes who may see one of this account's own posts (`weibo.com/ajax/statuses/modifyVisible`).
+  Future<Status?> modifyVisibility(String statusId, PostVisibility visibility) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('修改可见范围需要 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    final root = asMap(await _postWeiboComForm(
+      'statuses/modifyVisible',
+      buildWeiboComModifyVisibleFields(statusId: statusId, visibility: visibility),
+      referer: 'https://weibo.com/detail/$statusId',
+    ));
+    final first = asList(root?['statuses']).firstOrNull;
+    return toStatus(first);
+  }
+
+  /// Submits choices for a Weibo poll (`weibo.com/ajax/statuses/setVote`).
+  Future<Vote> submitVote(String voteId, List<String> optionIds, {String? statusId, String? title}) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('参与投票需要 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    final root = asMap(await _postWeiboCom(
+      'statuses/setVote',
+      {'id': voteId, 'vote_items': optionIds.join(','), 'ext': '4'},
+      referer: statusId == null ? 'https://weibo.com/' : 'https://weibo.com/detail/$statusId',
+    ));
+    final vote = parseVoteObject(asMap(root?['vote_object']), fallbackTitle: title);
+    if (vote == null) throw ApiException(textOf(root?['msg']) ?? textOf(root?['message']) ?? '投票失败');
+    return vote;
+  }
+
+  /// Withdraws this account's vote on an active poll (`weibo.com/ajax/statuses/cancelVote`).
+  Future<Vote> cancelVote(String voteId, {String? statusId, String? title}) async {
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('撤回投票需要 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    final root = asMap(await _postWeiboCom(
+      'statuses/cancelVote',
+      {'id': voteId},
+      referer: statusId == null ? 'https://weibo.com/' : 'https://weibo.com/detail/$statusId',
+    ));
+    final vote = parseVoteObject(asMap(root?['vote_object']), fallbackTitle: title);
+    if (vote == null) throw ApiException(textOf(root?['msg']) ?? textOf(root?['message']) ?? '撤回投票失败');
+    return vote;
   }
 
   /// Uploads a local video file through weibo.com's 4-step chunked multimedia pipeline
@@ -387,11 +519,18 @@ Map<String, String> buildWeiboComPostFields({
   ContentStatement statement = ContentStatement.none,
   VideoUploadResult? video,
   String? videoTitle,
+  String? superTopicId,
+  bool syncMblog = true,
 }) {
   final fields = <String, String>{
     'content': content,
     'visible': '${visibility.code}',
   };
+  if (superTopicId != null && superTopicId.trim().isNotEmpty) {
+    final raw = superTopicId.trim();
+    fields['topic_id'] = raw.startsWith('1022:') ? raw : '1022:${canonicalSuperTopicId(raw)}';
+    fields['sync_mblog'] = syncMblog ? '1' : '0';
+  }
   if (statement != ContentStatement.none) {
     fields['mblog_statement'] = '${statement.code}';
   }
@@ -448,6 +587,16 @@ Map<String, String> buildWeiboComEditFields({
 /// keep animating only if the edit says so, and everything else is the JPEG Weibo stores.
 String _picTypeOf(String pid) =>
     pid.length > 21 && (pid[21] == 'g' || pid[21] == 'G') ? 'image/gif' : 'image/jpeg';
+
+/// Pure form-field builder for `POST https://weibo.com/ajax/statuses/modifyVisible`.
+Map<String, String> buildWeiboComModifyVisibleFields({
+  required String statusId,
+  required PostVisibility visibility,
+}) =>
+    {
+      'ids': statusId,
+      'visible': visibility.modifyCode,
+    };
 
 /// Pure form-field builder for `POST https://weibo.com/ajax/statuses/normal_repost`.
 Map<String, String> buildWeiboComRepostFields({

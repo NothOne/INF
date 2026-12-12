@@ -15,6 +15,7 @@ import 'common.dart';
 import 'image_grid.dart';
 import 'rich_text.dart';
 import 'smart_image.dart';
+import 'vote_card.dart';
 
 /// The pieces a post can carry under its words: an article, a link card (or a birthday banner), and
 /// — when the post is a repost — the post it quotes.
@@ -397,11 +398,8 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
                     behavior: HitTestBehavior.opaque,
                     onTapDown: widget.detail ? null : (_) => _prefetch(original),
                     onTap: open,
-                    child: AnimatedSize(
-                      duration: InfMotion.feedback,
-                      curve: InfMotion.emphasized,
-                      alignment: Alignment.topLeft,
-                      child: RichStatusText(
+                    child: () {
+                      final rich = RichStatusText(
                         text: '$prefix$displayText',
                         links: displayLinks,
                         style: Theme.of(context).textTheme.bodyMedium,
@@ -413,8 +411,15 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
                         onOpenImages: widget.onOpenMedia == null
                             ? null
                             : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
-                      ),
-                    ),
+                      );
+                      if (!original.isLongText) return rich;
+                      return AnimatedSize(
+                        duration: InfMotion.feedback,
+                        curve: InfMotion.emphasized,
+                        alignment: Alignment.topLeft,
+                        child: rich,
+                      );
+                    }(),
                   ),
                   if (canToggle)
                     StatusExpandToggle(
@@ -431,7 +436,15 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
                     const SizedBox(height: 8),
                     ArticleCard(article: original.article!, onOpen: () => widget.onOpenUrl?.call(original.article!.url)),
                   ],
-                  if (original.card != null) ...[
+                  if (original.vote != null || original.hasVote) ...[
+                    const SizedBox(height: 8),
+                    VoteCard(
+                      status: original,
+                      interactive: widget.interactive,
+                      onOpenUrl: widget.onOpenUrl,
+                    ),
+                  ],
+                  if (original.card != null && !(original.vote != null && original.card!.kind == LinkKind.vote)) ...[
                     const SizedBox(height: 8),
                     LinkCardView(card: original.card!, onOpen: () => openStatusCard(context, original, widget.onOpenUrl)),
                   ],

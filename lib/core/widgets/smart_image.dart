@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../image_cache.dart';
 import '../image_url.dart';
+import '../look.dart';
 
 /// Shares the in-memory cache with [SmartImage], so resolving it for a picture already on screen
 /// costs nothing.
@@ -118,6 +119,9 @@ class _SmartImageState extends State<SmartImage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Like AppearIn: under ultra liquid glass every fading picture is another OpacityLayer the
+    // chrome over the list composites each frame, so a picture just appears over its underlay.
+    final instant = InfLook.of(context).liquidUltra;
     final clean = sanitizeImageUrl(widget.url);
     final preview = sanitizeImageUrl(widget.placeholderUrl);
     final Widget image;
@@ -134,10 +138,12 @@ class _SmartImageState extends State<SmartImage> {
         gaplessPlayback: true,
         frameBuilder: (context, child, frame, sync) {
           // A picture already shown keeps showing while the same one loads under a fresh address.
-          if (_covered || (frame != null && sync)) {
+          if (_covered || (frame != null && (sync || instant))) {
             if (!_covered) WidgetsBinding.instance.addPostFrameCallback((_) => _cover());
             return child;
           }
+          // Nothing is painted before the first frame, so the underlay shows through.
+          if (instant) return child;
           return AnimatedOpacity(
             opacity: frame == null ? 0 : 1,
             duration: _fadeIn,

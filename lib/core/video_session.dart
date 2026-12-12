@@ -85,7 +85,12 @@ class VideoSession extends ChangeNotifier {
 
   VideoPlayerController _make(VideoClip clip, VideoViewType viewType) {
     final url = secureUrl(clip.url);
-    return VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: weiboImageHeaders(url), viewType: viewType);
+    return VideoPlayerController.networkUrl(
+      Uri.parse(url),
+      httpHeaders: weiboImageHeaders(url),
+      viewType: viewType,
+      videoPlayerOptions: videoAudioOptions(),
+    );
   }
 
   /// Plays [clip] inside the feed cell [cell].
@@ -127,12 +132,15 @@ class VideoSession extends ChangeNotifier {
   /// The full page hands its player over (the 缩小 button): the floating window takes it from here.
   void adopt(VideoPlayerController controller, VideoClip clip) {
     close();
-    _controller = controller;
+    _controller = controller..addListener(_onControllerTick);
     _clip = clip;
     _stage = VideoStage.mini;
-    _playbackClaimed();
+    if (controller.value.isPlaying) {
+      _playbackClaimed();
+    } else {
+      _changed();
+    }
     _startSaving();
-    _changed();
   }
 
   /// The full page takes the player back, or null when it is another video — that one is dropped.
@@ -171,7 +179,20 @@ class VideoSession extends ChangeNotifier {
     controller.play();
   }
 
-  void pause() => _controller?.pause();
+  void pause() {
+    _controller?.pause();
+    Playback.instance.paused(this);
+  }
+
+  void _onControllerTick() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      if (!Playback.instance.holds(this)) Playback.instance.claim(this);
+    } else if (Playback.instance.holds(this)) {
+      Playback.instance.paused(this);
+    }
+  }
 
   /// What to remember of the video now playing, if anything.
   void savePosition() {
@@ -182,6 +203,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> _begin(VideoPlayerController controller, VideoClip clip) async {
+    controller.addListener(_onControllerTick);
     final saved = Prefs.instance.videoPosition(clip.url);
     final duration = controller.value.duration;
     if (saved != null && saved > const Duration(seconds: 3) && saved < duration - const Duration(seconds: 3)) {
@@ -210,6 +232,7 @@ class VideoSession extends ChangeNotifier {
     _generation++;
     _saveTimer?.cancel();
     _saveTimer = null;
+    _controller?.removeListener(_onControllerTick);
     _controller = null;
     _clip = null;
     _cell = null;

@@ -207,10 +207,17 @@ class _DiscussionListsState extends State<DiscussionLists> {
     );
   }
 
+  /// On liquid glass, a continuously spinning [CircularProgressIndicator] inside the body forces
+  /// every floating glass bar on the page to re-copy the backdrop and run its frost + refraction
+  /// shaders at full refresh rate while waiting for the first page. Static text communicates the
+  /// same state at zero frames per second.
+  Widget _initialLoading(String label) =>
+      InfLook.of(context).liquid ? LoadingFooter(text: label) : const LoadingFooter();
+
   Widget _repostList(bool primary) {
     final reposts = widget.reposts;
     if (reposts.loading && reposts.items.isEmpty) {
-      return _pagedList(primary: primary, count: 0, item: (_, _) => const SizedBox.shrink(), tail: const LoadingFooter());
+      return _pagedList(primary: primary, count: 0, item: (_, _) => const SizedBox.shrink(), tail: _initialLoading('正在加载转发…'));
     }
     if (reposts.error != null && reposts.items.isEmpty) {
       return _pagedList(
@@ -234,6 +241,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
         ),
       );
     }
+    final skipIntro = InfLook.of(context).liquidUltra;
     return _pagedList(
       primary: primary,
       count: reposts.items.length,
@@ -241,7 +249,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
         final item = reposts.items[index];
         return AppearIn(
           key: ValueKey(item.id),
-          animate: _playIntro(_repostIntro, _repostPlayed, item.id),
+          animate: !skipIntro && _playIntro(_repostIntro, _repostPlayed, item.id),
           grow: false,
           child: Column(
             children: [
@@ -265,11 +273,11 @@ class _DiscussionListsState extends State<DiscussionLists> {
     final pendingIds = {for (final item in pending) item.id};
     final loaded = [
       for (final item in comments.items)
-        if (!pendingIds.contains(item.id)) item,
+        if (!pendingIds.contains(item.id) && !CommentStore.instance.isDeleted(item.id)) item,
     ];
     if (loaded.isEmpty && pending.isEmpty) {
       if (comments.loading) {
-        return _pagedList(primary: primary, count: 0, item: (_, _) => const SizedBox.shrink(), tail: const LoadingFooter());
+        return _pagedList(primary: primary, count: 0, item: (_, _) => const SizedBox.shrink(), tail: _initialLoading('正在加载评论…'));
       }
       if (comments.error != null) {
         return _pagedList(
@@ -292,6 +300,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
         ),
       );
     }
+    final skipIntro = InfLook.of(context).liquidUltra;
     final count = pending.length + loaded.length;
     return _pagedList(
       primary: primary,
@@ -333,7 +342,7 @@ class _DiscussionListsState extends State<DiscussionLists> {
         final comment = loaded[index - pending.length];
         return AppearIn(
           key: ValueKey(comment.id),
-          animate: _playIntro(_commentIntro, _commentPlayed, comment.id),
+          animate: !skipIntro && _playIntro(_commentIntro, _commentPlayed, comment.id),
           grow: false,
           child: Column(
             children: [

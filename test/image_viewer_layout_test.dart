@@ -1,9 +1,12 @@
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/image_url.dart';
 import 'package:inf_flutter/core/models.dart';
+import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/widgets/viewer_hero.dart';
 import 'package:inf_flutter/features/media/image_viewer_page.dart';
+import 'package:inf_flutter/features/media/video_page.dart' show VideoSpeedBoostPill;
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('viewerPictureBox', () {
@@ -57,13 +60,14 @@ void main() {
       const Media.image('b'),
     ];
 
-    test('an indexed grid tag names every picture by its place among all the media', () {
-      expect(viewerHeroTags('img-1-0', media, 0), ['img-1-0', 'img-1-2']);
+    test('an indexed grid tag names every media item (pictures and videos) in order', () {
+      expect(viewerHeroTags('img-1-0', media, 0), ['img-1-0', 'img-1-1', 'img-1-2']);
+      expect(viewerHeroTags('img-1-1', media, 1), ['img-1-0', 'img-1-1', 'img-1-2']);
     });
 
     test('a link tag stands for the one picture it was tapped on', () {
-      expect(viewerHeroTags('link-img-comment-9-2', media, 2), [null, 'link-img-comment-9-2']);
-      expect(viewerHeroTags(null, media, 0), [null, null]);
+      expect(viewerHeroTags('link-img-comment-9-2', media, 2), [null, null, 'link-img-comment-9-2']);
+      expect(viewerHeroTags(null, media, 0), [null, null, null]);
     });
   });
 
@@ -72,5 +76,97 @@ void main() {
     expect(signedUrlExpired('https://f.video.weibocdn.com/o0/x.mp4?Expires=1699999999&ssig=a', now), isTrue);
     expect(signedUrlExpired('https://f.video.weibocdn.com/o0/x.mp4?Expires=1700003600&ssig=a', now), isFalse);
     expect(signedUrlExpired('https://f.video.weibocdn.com/o0/x.mp4', now), isFalse);
+  });
+
+  testWidgets('ImageViewerPage omits top action buttons, shows counter only while swiping, and closes on tap',
+      (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    const media = [Media.image(''), Media.image(''), Media.image('')];
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: const Scaffold(body: Text('feed')),
+    ));
+    navigator.currentState!.push(PageRouteBuilder<void>(
+      opaque: false,
+      pageBuilder: (_, _, _) => const ImageViewerPage(
+        images: media,
+        heroTags: [null, null, null],
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Top close / share / download buttons are gone.
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    expect(find.byIcon(Icons.ios_share_rounded), findsNothing);
+    expect(find.byIcon(Icons.download_rounded), findsNothing);
+
+    // Page counter starts hidden until the user swipes.
+    AnimatedOpacity counterOpacity() => tester.widget<AnimatedOpacity>(
+          find.ancestor(of: find.textContaining('/ 3'), matching: find.byType(AnimatedOpacity)),
+        );
+    expect(counterOpacity().opacity, 0);
+
+    // Swiping horizontally reveals the counter and advances to page 2 / 3.
+    await tester.drag(find.byType(PageView), const Offset(-520, 0));
+    await tester.pump();
+    expect(counterOpacity().opacity, greaterThan(0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3'), findsOneWidget);
+
+    // After settling past the auto-hide delay, the counter fades back out.
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pumpAndSettle();
+    expect(counterOpacity().opacity, 0);
+
+    // Single tap on the picture closes the viewer directly.
+    await tester.tap(find.byType(PageView));
+    // Double-tap disambiguation timeout + route pop.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
+
+  testWidgets('ImageViewerPage swipes across mixed image and video media', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefs.instance.init();
+    const media = [
+      Media.image(''),
+      Media.video(''),
+      Media.image(''),
+    ];
+    await tester.pumpWidget(const MaterialApp(
+      home: ImageViewerPage(
+        images: media,
+        heroTags: [null, null, null],
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Swipe from image 1 to video 2, then to image 3.
+    await tester.drag(find.byType(PageView), const Offset(-520, 0));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('2 / 3'), findsOneWidget);
+
+    await tester.drag(find.byType(PageView), const Offset(-520, 0));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('3 / 3'), findsOneWidget);
+
+    // Let auto-hide timer complete cleanly before teardown.
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('VideoSpeedBoostPill uses compact 12pt typography', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: VideoSpeedBoostPill())));
+    final text = tester.widget<Text>(find.text('2× 倍速播放中'));
+    expect(text.style?.fontSize, 12);
+    final icon = tester.widget<Icon>(find.byIcon(Icons.fast_forward_rounded));
+    expect(icon.size, 14);
   });
 }

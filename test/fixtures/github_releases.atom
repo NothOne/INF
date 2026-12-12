@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/NothOne/INF/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/NothOne/INF/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/NothOne/INF/releases.atom"/>
+  <title>Release notes from INF</title>
+  <updated>2026-12-06T13:20:23Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1435706141/1.9.0</id>
+    <updated>2026-12-06T13:25:25Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/NothOne/INF/releases/tag/1.9.0"/>
+    <title>1.9.0</title>
+    <content type="html">&lt;p&gt;微博第三方客户端，通过网页版接口访问你自己的账号，支持 Android 与鸿蒙 NEXT（手机与平板）。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;首页&lt;/strong&gt;：关注、推荐、热搜三页左右滑动。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;外观&lt;/strong&gt;：经典／毛玻璃／液态玻璃三种风格，支持深色质感与动效速度调节。&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;版本号 &lt;code&gt;1.9.0+90&lt;/code&gt;（&lt;code&gt;versionCode&lt;/code&gt; 90）。&lt;/p&gt;
+&lt;h2&gt;安装&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Android&lt;/strong&gt;：&lt;code&gt;INF-1.9.0.apk&lt;/code&gt;，直接安装，覆盖旧版本即可升级。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;鸿蒙&lt;/strong&gt;：&lt;code&gt;INF-1.9.0-unsigned.hap&lt;/code&gt;，未签名，需要在 DevEco Studio 里自行签名后安装。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;校验值：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;INF-1.9.0-unsigned.hap&lt;/code&gt; &lt;code&gt;sha256 fe34a3bfca927e99a46ab63e9518292bafb0d5454cbad06e3ddd6993a8f9f75a&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;INF-1.9.0.apk&lt;/code&gt; &lt;code&gt;sha256 2103268742fb25b138f1ab1036b1eb5fd2e6df17c217f7b5e7b5b2869ac18018&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;构建：&lt;a href=&quot;https://github.com/NothOne/INF/actions/runs/47654416777&quot;&gt;run&lt;/a&gt;&lt;/p&gt;</content>
+    <author>
+      <name>github-actions[bot]</name>
+    </author>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1435706141/1.8.5</id>
+    <updated>2026-11-29T11:47:37Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/NothOne/INF/releases/tag/1.8.5"/>
+    <title>INF 1.8.5 正式版</title>
+    <content type="html">&lt;p&gt;修复若干问题 &amp;amp; 优化体验。&lt;/p&gt;
+&lt;p&gt;版本号 &lt;code&gt;1.8.5+85&lt;/code&gt;（&lt;code&gt;versionCode&lt;/code&gt; 85）。&lt;/p&gt;
+&lt;p&gt;校验值：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;INF-1.8.5-unsigned.hap&lt;/code&gt; &lt;code&gt;sha256 3f0a60690ff1e8241b1162485891ce261ebd39ccad0924fd5ac5e68fbcab4c2b&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;INF-1.8.5.apk&lt;/code&gt; &lt;code&gt;sha256 20569d696f36819f995a34d3b3452630aae531024463e352be6caf471888a3fd&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>github-actions[bot]</name>
+    </author>
+  </entry>
+</feed>

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -13,6 +15,8 @@ import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/status_store.dart';
 import 'package:inf_flutter/core/theme.dart';
 import 'package:inf_flutter/core/widgets/comment_tile.dart';
+import 'package:inf_flutter/core/widgets/common.dart' show LoadingFooter;
+import 'package:inf_flutter/core/widgets/pager_tail.dart';
 import 'package:inf_flutter/core/widgets/rich_text.dart';
 import 'package:inf_flutter/core/widgets/status_card_blocks.dart';
 
@@ -180,7 +184,7 @@ void main() {
     expect(a, isNot(equals(c)));
   });
 
-  test('RouteTransitionGate defers PagingController refresh commit until route settles', () async {
+  testWidgets('RouteTransitionGate holds a refresh commit until the frame after the route settles', (tester) async {
     expect(RouteTransitionGate.isAnimating, isFalse);
     expect(RouteTransitionGate.waitUntilIdle(), isNull);
 
@@ -199,17 +203,76 @@ void main() {
 
     final refreshFuture = pager.refresh();
     // Network fetch runs immediately without waiting for the route animation.
-    await Future<void>.delayed(Duration.zero);
+    await tester.idle();
     expect(fetchStarted, isTrue);
     // Commit is held while the route is still animating.
     expect(pager.items, isEmpty);
 
-    // Once the route settles, the already-fetched items commit immediately.
+    // The frame the route settles in still belongs to the glass getting its frost back.
     RouteTransitionGate.mark(token, false);
-    final ok = await refreshFuture;
-    expect(ok, isTrue);
-    expect(pager.items, ['a', 'b']);
+    await tester.idle();
     expect(RouteTransitionGate.isAnimating, isFalse);
+    expect(pager.items, isEmpty);
+    expect(RouteTransitionGate.waitUntilIdle(), isNotNull);
+
+    await tester.pump();
+    expect(await refreshFuture, isTrue);
+    expect(pager.items, ['a', 'b']);
+    expect(RouteTransitionGate.waitUntilIdle(), isNull);
+    pager.dispose();
+  });
+
+  test('InfFlingPhysics flings further than Android clamping and still clamps at the edges', () {
+    final metrics = FixedScrollMetrics(
+      minScrollExtent: 0,
+      maxScrollExtent: 100000,
+      pixels: 0,
+      viewportDimension: 800,
+      axisDirection: AxisDirection.down,
+      devicePixelRatio: 3,
+    );
+    final light = const InfFlingPhysics().createBallisticSimulation(metrics, 4000)!;
+    final stock = const ClampingScrollPhysics().createBallisticSimulation(metrics, 4000)!;
+    expect(light.x(10), greaterThan(stock.x(10) * 1.1));
+    expect(light.x(10), lessThan(stock.x(10) * 1.2));
+
+    // Past the end it springs back exactly as stock clamping does.
+    final over = metrics.copyWith(pixels: -20);
+    expect(const InfFlingPhysics().createBallisticSimulation(over, 0), isA<ScrollSpringSimulation>());
+    // Already at the top, a fling up goes nowhere.
+    expect(const InfFlingPhysics().createBallisticSimulation(metrics, -4000), isNull);
+  });
+
+  testWidgets('InfScrollBehavior lightens the clamping fling and keeps the range-maintaining parent', (tester) async {
+    late ScrollPhysics physics;
+    await tester.pumpWidget(MaterialApp(
+      scrollBehavior: const InfScrollBehavior(),
+      home: Builder(builder: (context) {
+        physics = ScrollConfiguration.of(context).getScrollPhysics(context);
+        return const SizedBox();
+      }),
+    ));
+    expect(physics, isA<InfFlingPhysics>());
+    expect(physics.parent, isA<RangeMaintainingScrollPhysics>());
+  });
+
+  testWidgets('PagerTail follows its pager without the list around it rebuilding', (tester) async {
+    final more = Completer<PageResult<String>>();
+    final pager = PagingController<String>(
+      fetch: (cursor) => cursor == null ? Future.value(const PageResult(['a'], '2')) : more.future,
+      id: (item) => item,
+    );
+    await pager.refresh();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PagerTail(pager))));
+    expect(find.byType(LoadingFooter), findsNothing);
+
+    pager.loadMore();
+    await tester.pump();
+    expect(find.byType(LoadingFooter), findsOneWidget);
+
+    more.complete(const PageResult(['b'], null));
+    await tester.pump();
+    expect(find.text('没有更多了'), findsOneWidget);
     pager.dispose();
   });
 

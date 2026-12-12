@@ -120,9 +120,11 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
                 // off; the thread's own comment is that second one on this page already, so it is
                 // not repeated there.
                 rootComment: root || comment.id == _root?.id ? null : _root,
+                rootId: root || comment.id == _root?.id ? null : widget.commentId,
                 anchor: anchor,
                 pointer: point,
                 onReply: () => _reply(anchor, comment),
+                onDeleted: (root || comment.id == _root?.id) ? () => Navigator.of(context).maybePop() : null,
               ),
       onOpenImage: (images, imageIndex, tag) {
         openImage(context, media: images, index: imageIndex, heroTag: tag);
@@ -179,7 +181,7 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
           final pendingIds = {for (final reply in pending) reply.id};
           final loaded = [
             for (final reply in _replies.items)
-              if (!pendingIds.contains(reply.id)) reply,
+              if (!pendingIds.contains(reply.id) && !CommentStore.instance.isDeleted(reply.id)) reply,
           ];
           final totalLoaded = pending.length + loaded.length;
           final baseCount = root == null ? 0 : root.repliesCount + pending.length;
@@ -187,7 +189,7 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
           final Widget? state;
           if (totalLoaded == 0) {
             if (_replies.loading) {
-              state = const LoadingFooter();
+              state = InfLook.of(context).liquid ? const LoadingFooter(text: '正在加载回复…') : const LoadingFooter();
             } else if (_replies.error != null) {
               state = Padding(
                 padding: const EdgeInsets.all(28),

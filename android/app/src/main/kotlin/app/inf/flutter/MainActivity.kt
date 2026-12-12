@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -28,6 +30,7 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -46,6 +49,10 @@ class MainActivity : FlutterActivity() {
 
     /** A coarse location asked for while the permission dialog was up; at most one at a time. */
     private var pendingLocation: MethodChannel.Result? = null
+
+    /** Transient audio focus held while a video or audio clip is playing, so background music resumes. */
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener {}
 
     private companion object {
         /** A fix younger than this is the same city, so asking for another only makes the user wait. */
@@ -309,6 +316,7 @@ class MainActivity : FlutterActivity() {
                             audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(value * max).toInt(), 0)
                             result.success(true)
                         }
+                        "setAudioFocus" -> result.success(setAudioFocus(call.argument<Boolean>("active") == true))
                         "keepScreenOn" -> {
                             if (call.argument<Boolean>("on") == true) {
                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -321,12 +329,59 @@ class MainActivity : FlutterActivity() {
                             window.decorView.performHapticFeedback(hapticConstant(call.argument<String>("kind")))
                         )
                         "currentLocation" -> requestLocation(result)
+                        "installApk" -> {
+                            val path = call.argument<String>("path")
+                            result.success(if (path.isNullOrBlank()) "failed" else installApk(File(path)))
+                        }
                         else -> result.notImplemented()
                     }
                 } catch (error: Throwable) {
                     result.error("native_error", error.message, null)
                 }
             }
+    }
+
+    override fun onDestroy() {
+        setAudioFocus(false)
+        super.onDestroy()
+    }
+
+    private fun setAudioFocus(active: Boolean): Boolean {
+        val audio = getSystemService(AudioManager::class.java) ?: return false
+        if (active) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest != null) return true
+                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                if (granted) audioFocusRequest = request
+                return granted
+            } else {
+                @Suppress("DEPRECATION")
+                return audio.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = audioFocusRequest ?: return true
+                audioFocusRequest = null
+                audio.abandonAudioFocusRequest(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audio.abandonAudioFocus(audioFocusListener)
+            }
+            return true
+        }
     }
 
     /**
@@ -487,5 +542,36 @@ class MainActivity : FlutterActivity() {
         values.put(MediaStore.Video.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
         return "Movies/INF/$name"
+    }
+
+    private fun installApk(file: File): String {
+        if (!file.exists()) return "failed"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            val settings = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return try {
+                startActivity(settings)
+                "permission"
+            } catch (_: ActivityNotFoundException) {
+                "failed"
+            }
+        }
+        val uri = try {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        } catch (_: IllegalArgumentException) {
+            return "failed"
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            startActivity(intent)
+            "started"
+        } catch (_: ActivityNotFoundException) {
+            "failed"
+        }
     }
 }

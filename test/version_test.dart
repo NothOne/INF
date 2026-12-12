@@ -9,6 +9,7 @@ void main() {
         .firstMatch(File('pubspec.yaml').readAsStringSync())!;
     final ohos = File('ohos/AppScope/app.json5').readAsStringSync();
     expect(pubspec.group(1), appVersion);
+    expect(int.parse(pubspec.group(2)!), appBuild);
     expect(RegExp(r'"versionName":\s*"([^"]+)"').firstMatch(ohos)!.group(1), appVersion);
     expect(RegExp(r'"versionCode":\s*(\d+)').firstMatch(ohos)!.group(1), pubspec.group(2));
   });

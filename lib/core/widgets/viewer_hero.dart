@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 
-/// The Hero tag of each picture the viewer shows, in the viewer's order (pictures only, videos
-/// dropped). A tag ending in `-N` names the N-th of [media], so the others follow from it; a link
-/// tag stands for that one picture alone.
+/// The Hero tag of each item the viewer shows, in [media]'s order (pictures and videos alike).
+/// A tag ending in `-N` names the N-th of [media], so the others follow from it; a link tag
+/// stands for that one picture alone.
 List<String?> viewerHeroTags(String? tag, List<Media> media, int index) {
   final match = tag == null || tag.startsWith('link-img-') ? null : RegExp(r'^(.*)-(\d+)$').firstMatch(tag);
   return [
     for (var i = 0; i < media.length; i++)
-      if (media[i].kind == MediaKind.image)
-        match != null ? '${match.group(1)}-$i' : (i == index ? tag : null),
+      match != null ? '${match.group(1)}-$i' : (i == index ? tag : null),
   ];
 }
 

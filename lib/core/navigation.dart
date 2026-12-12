@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/api.dart';
 import '../core/container_route.dart';
 import '../core/links.dart';
 import '../core/models.dart';
@@ -32,6 +33,7 @@ import '../features/relations/relations_page.dart';
 import '../features/search/search_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/topic/hot_topic_page.dart';
+import '../features/topic/super_topic_detail_page.dart';
 import '../features/topic/super_topics_page.dart';
 import '../features/topic/topic_page.dart';
 import '../features/topic/topic_timeline_page.dart';
@@ -111,20 +113,31 @@ Future<void> openStatus(
   // Lists pass the post they show, also when the tap was on the original it reposts.
   final matching = seed?.id == statusId ? seed : (seed?.repostOf?.id == statusId ? seed?.repostOf : null);
   final origin = ContainerOrigin.take();
+  // The comments from last time are read and parsed off the UI isolate before the push, so the
+  // page's first frame does neither. One the bound below misses is left to the network.
+  PageResult<Comment>? comments;
+  final waits = [
+    WeiboApi.instance.cachedComments(statusId).then<void>((page) => comments = page, onError: (_, _) {}),
+  ];
   if (matching != null &&
       matching.isLongText &&
       StatusStore.instance.longTextNow(matching.id, editCount: matching.editCount) == null) {
     // Reuse any onTapDown prefetch (or start one for non-StatusCard callers) and give fast
     // networks a tiny bounded head-start so the detail page opens directly on full text.
-    final req = StatusStore.instance
+    waits.add(StatusStore.instance
         .longText(matching.id, editCount: matching.editCount)
-        .then<void>((_) {}, onError: (_, _) {});
-    await Future.any<void>([req, Future<void>.delayed(const Duration(milliseconds: 100))]);
-    if (!context.mounted) return;
+        .then<void>((_) {}, onError: (_, _) {}));
   }
+  await Future.wait(waits).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
+  if (!context.mounted) return;
   return pushInf(
     context,
-    StatusDetailPage(statusId: statusId, seed: matching, jumpToComments: jumpToComments),
+    StatusDetailPage(
+      statusId: statusId,
+      seed: matching,
+      cachedComments: comments,
+      jumpToComments: jumpToComments,
+    ),
     pane: 'status:$statusId',
     origin: origin,
   );
@@ -180,6 +193,8 @@ Future<void> openCompose(
   String? statusId,
   int? draftId,
   String? initialText,
+  String? superTopicId,
+  String? superTopicName,
 }) =>
     pushInf(
       context,
@@ -188,6 +203,8 @@ Future<void> openCompose(
         statusId: statusId,
         draftId: draftId,
         initialText: initialText,
+        superTopicId: superTopicId,
+        superTopicName: superTopicName,
       ),
     );
 
@@ -205,6 +222,22 @@ Future<void> openEditHistory(BuildContext context, Status status) =>
 Future<void> openSettings(BuildContext context) => pushInf(context, const SettingsPage());
 
 Future<void> openSuperTopics(BuildContext context) => pushInf(context, const SuperTopicsPage());
+
+/// Opens a Weibo super topic (`100808…`) with its full header, channels, check-in, follow, and
+/// posting entry.
+Future<void> openSuperTopic(
+  BuildContext context, {
+  required String containerId,
+  String? name,
+  SuperTopic? seed,
+}) {
+  final id = canonicalSuperTopicId(containerId);
+  return pushInf(
+    context,
+    SuperTopicDetailPage(containerId: id, name: name, seed: seed),
+    pane: 'super:$id',
+  );
+}
 
 Future<void> openFriends(BuildContext context, {FriendsTab tab = FriendsTab.following}) =>
     pushInf(context, FriendsPage(initialTab: tab));
@@ -294,7 +327,7 @@ Future<void> openLink(BuildContext context, String url, {String? title}) async {
     case TopicTarget(:final name):
       return openTopic(context, name);
     case SuperTopicTarget(:final containerId, :final name):
-      return openTopicFeed(context, containerId: containerId, name: name.isEmpty ? '超话' : '$name超话');
+      return openSuperTopic(context, containerId: containerId, name: name);
     case WebTarget(:final url):
       return openWeb(context, url);
     case AppOnlyTarget(:final url):
@@ -322,32 +355,38 @@ Future<void> openImage(
   int index = 0,
   String? heroTag,
   Future<List<Media>>? moreImages,
+  String? statusId,
 }) {
-  final images = media.where((m) => m.kind == MediaKind.image).toList();
-  final initial = images.indexOf(media[index]);
-  final heroTags = viewerHeroTags(heroTag, media, index);
-  ViewerHero.showing.value = heroTags[initial];
+  if (media.isEmpty) return Future<void>.value();
+  final initial = index.clamp(0, media.length - 1);
+  final heroTags = viewerHeroTags(heroTag, media, initial);
   // The viewer hides the system bars; keep the pages behind on the padding they already have, or
   // their app bars climb into the notch while it is open and drop back when it closes.
   final barLock = SystemBars.instance.lockFor(context);
   // The image viewer is a Hero-first route: fading the whole route while the
   // Hero shrinks makes the full-screen image flash for one frame on pop.
   // No barrier colour: the viewer paints its own backdrop so a drag can thin it.
-  return Navigator.of(context, rootNavigator: true).push<void>(
+  final pushed = Navigator.of(context, rootNavigator: true).push<void>(
     PageRouteBuilder<void>(
       opaque: false,
       transitionDuration: InfMotion.hero,
       reverseTransitionDuration: InfMotion.hero,
       pageBuilder: (context, animation, secondaryAnimation) => ImageViewerPage(
-        images: images,
+        images: media,
         initialIndex: initial,
         heroTags: heroTags,
         moreImages: moreImages,
         barLock: barLock,
+        statusId: statusId,
       ),
       transitionsBuilder: (context, animation, secondaryAnimation, child) => child,
     ),
   );
+  // The viewer's first frame is laid out offstage and the Hero flight starts after it, from a
+  // post-frame callback the push has just registered. Hiding the thumbnail before then left its
+  // cell empty for that frame, with no flying copy over it yet: the flash on opening a picture.
+  WidgetsBinding.instance.addPostFrameCallback((_) => ViewerHero.showing.value = heroTags[initial]);
+  return pushed;
 }
 
 Future<void> openLongImage(BuildContext context, Status status) =>
@@ -357,5 +396,9 @@ Future<void> openTopicFeed(
   BuildContext context, {
   required String containerId,
   required String name,
-}) =>
-    pushInf(context, TopicPage(name: name, containerId: containerId, title: name), pane: 'topic-feed:$containerId');
+}) {
+  if (isSuperTopicContainer(containerId)) {
+    return openSuperTopic(context, containerId: containerId, name: name);
+  }
+  return pushInf(context, TopicPage(name: name, containerId: containerId, title: name), pane: 'topic-feed:$containerId');
+}

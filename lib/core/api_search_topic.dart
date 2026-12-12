@@ -93,4 +93,77 @@ extension WeiboApiSearchTopic on WeiboApi {
     );
     return (parseContainerStatuses(data, page), page == 1 ? parseTopicInfo(data) : null);
   }
+
+  /// One page of a super topic (`weibo.com/ajax_proxy/chaohua/page`), including its header,
+  /// dynamic section channels, sub-sort filter pills (`最新评论` / `最新发帖`), and cursor-paged
+  /// feed posts. [flowId] can be the bare `100808…` id or a channel/sort flow id such as
+  /// `100808…_-_feed`, `100808…_-_sort_time`, `100808…_-_soul`, or a custom section flow id.
+  Future<SuperTopicPageData> superTopicPage(String flowId, {String? cursor}) async {
+    final id = canonicalSuperTopicId(flowId);
+    final query = <String, String>{
+      'flowId': flowId,
+      ...decodeSuperTopicCursor(cursor),
+    };
+    final result = await _getChaohua(
+      'chaohua/page',
+      query,
+      referer: 'https://weibo.com/p/$id/super_index',
+      parse: _superTopicPageParser(id),
+    );
+    return result as SuperTopicPageData;
+  }
+
+  /// Extended super-topic metadata (`weibo.com/ajax_proxy/chaohua/page/extend`): follow and
+  /// check-in status (when signed in to weibo.com), PC banner cover image, and related topics.
+  Future<SuperTopicDetail?> superTopicExtend(String containerId) async {
+    final id = canonicalSuperTopicId(containerId);
+    final data = await _getChaohua(
+      'chaohua/page/extend',
+      {'page_id': id, 'show_recommend': '1'},
+      referer: 'https://weibo.com/p/$id/super_index',
+    );
+    return parseSuperTopicExtend(data, containerId: id);
+  }
+
+  /// Categories for the super-topic discovery directory (`weibo.com/ajax/stopic/cates`).
+  Future<List<SuperTopicCategory>> superTopicCates() => _getWeiboComOrVisitor(
+        (cookie, xsrf) async => parseSuperTopicCates(await _getPublic(
+          'https://weibo.com/ajax/stopic/cates',
+          referer: 'https://weibo.com/',
+          cookie: cookie,
+          xsrf: xsrf,
+          whole: true,
+        )),
+      );
+
+  /// Super topics in one discovery category (`sortId > 0`) or matching a keyword (`sortId == 0`).
+  Future<PageResult<SuperTopic>> superTopicList({
+    required int sortId,
+    String? keyword,
+    String? cursor,
+  }) async {
+    final page = int.tryParse(cursor ?? '') ?? 1;
+    final trimmed = keyword?.trim() ?? '';
+    return _getWeiboComOrVisitor(
+      (cookie, xsrf) async => parseSuperTopicList(
+        await _getPublic(
+          'https://weibo.com/ajax/stopic/list',
+          query: {
+            'sort_id': trimmed.isNotEmpty ? '0' : '$sortId',
+            if (trimmed.isNotEmpty) 'keyword': trimmed,
+            'page': '$page',
+          },
+          referer: 'https://weibo.com/',
+          cookie: cookie,
+          xsrf: xsrf,
+          whole: true,
+        ),
+        page,
+      ),
+    );
+  }
 }
+
+/// Top-level parser builder so it captures only [fallbackId] and can run on `_read`'s isolate.
+_BodyParser _superTopicPageParser(String fallbackId) =>
+    (data) => parseSuperTopicPage(data, fallbackId: fallbackId);

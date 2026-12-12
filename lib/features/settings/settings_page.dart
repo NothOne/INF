@@ -12,9 +12,11 @@ import '../../core/relation_store.dart';
 import '../../core/motion.dart';
 import '../../core/temp_files.dart';
 import '../../core/theme.dart';
+import '../../core/update_check.dart';
 import '../../core/version.dart';
 import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
+import 'update_sheet.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -167,6 +169,31 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) showMessage(context, '清除失败，请稍后重试');
     } finally {
       if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _checkUpdate() async {
+    final checker = UpdateChecker.instance;
+    if (checker.hasUpdate || checker.isDownloading) {
+      await showUpdateSheet(context);
+      return;
+    }
+    if (checker.phase == UpdatePhase.checking) return;
+    Haptic.selection.play();
+    final result = await checker.check();
+    if (!mounted) return;
+    switch (result) {
+      case UpdatePhase.available:
+        Haptic.success.play();
+        await showUpdateSheet(context);
+      case UpdatePhase.upToDate:
+        showMessage(context, '当前已是最新版本（$appVersion）');
+      case UpdatePhase.failed:
+        Haptic.error.play();
+        showMessage(context, '检查更新失败，请稍后重试');
+      case UpdatePhase.idle:
+      case UpdatePhase.checking:
+        break;
     }
   }
 
@@ -495,6 +522,46 @@ class _SettingsPageState extends State<SettingsPage> {
                 const ListTile(
                   title: Text('INF $appVersion'),
                   subtitle: Text('个人学习用的微博第三方客户端，通过网页版接口访问你自己的账号，与新浪微博官方无关。'),
+                ),
+                ListenableBuilder(
+                  listenable: UpdateChecker.instance,
+                  builder: (context, _) {
+                    final checker = UpdateChecker.instance;
+                    final latest = checker.latest;
+                    final subtitle = switch (checker.phase) {
+                      UpdatePhase.checking => '检查中…',
+                      UpdatePhase.failed => '上次检查失败，点此重试',
+                      UpdatePhase.upToDate => '已是最新（$appVersion）',
+                      UpdatePhase.available when checker.downloadPhase == DownloadPhase.verifying => '正在校验安装包…',
+                      UpdatePhase.available when checker.downloadPhase == DownloadPhase.downloading =>
+                        checker.downloadProgress != null
+                            ? '正在下载 ${latest!.version}（${(checker.downloadProgress! * 100).round()}%）…'
+                            : '正在下载 ${latest!.version}…',
+                      UpdatePhase.available when checker.downloadPhase == DownloadPhase.ready =>
+                        '新版本 ${latest!.version} 已下载，点此安装',
+                      UpdatePhase.available => '有新版本 ${latest!.version}',
+                      UpdatePhase.idle => '从 GitHub Release 检查新版本',
+                    };
+                    return ListTile(
+                      title: const Text('检查更新'),
+                      subtitle: Text(subtitle),
+                      trailing: checker.hasUpdate
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
+                            )
+                          : const Icon(Icons.chevron_right_rounded),
+                      onTap: _checkUpdate,
+                    );
+                  },
                 ),
                 ListTile(
                   title: const Text('深色模式'),

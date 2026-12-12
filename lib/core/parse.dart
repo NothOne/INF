@@ -97,6 +97,8 @@ Status? toStatus(dynamic element) {
   }.toList();
 
   final sourceText = textOf(json['source']);
+  final vote = _voteOf(pageInfo);
+  final hasVote = vote != null || intOf(json['is_vote']) == 1 || boolOf(json['is_vote']);
   return Status(
     id: id,
     author: toUser(json['user']) ?? const User(id: '', screenName: ''),
@@ -121,8 +123,10 @@ Status? toStatus(dynamic element) {
           )
         : null,
     article: _articleCard(pageInfo),
-    card: _linkCard(pageInfo),
+    card: vote != null ? null : _linkCard(pageInfo),
     audio: _voiceOf(asMap(json['blog_audio'])) ?? _audioFrom(pageInfo) ?? _voiceFromStub(html),
+    vote: vote,
+    hasVote: hasVote,
     links: links,
     isLongText: boolOf(json['isLongText']) || hasWeiboExpandMarker(html),
     region: textOf(json['region_name']),
@@ -345,7 +349,18 @@ Map<String, WeiboLink> _mergeUrlStructImages(Map<String, dynamic> json, Map<Stri
 
   for (final entry in structs) {
     final parsed = _completeImagesFromPicIds(entry, _imagesFromPicInfos(entry));
-    if (parsed.isEmpty) continue;
+    if (parsed.isEmpty) {
+      final ori = textOf(entry['ori_url']);
+      if (ori != null && linkTargetOf(ori) is SuperTopicTarget && !result.containsKey(ori)) {
+        if (identical(result, base)) result = Map<String, WeiboLink>.from(base);
+        result[ori] = WeiboLink(
+          url: ori,
+          label: textOf(entry['url_title']) ?? '超话',
+          kind: LinkKind.superTopic,
+        );
+      }
+      continue;
+    }
     final title = textOf(entry['url_title']);
     final entryPids = {
       for (final img in parsed) ?picIdOfUrl(img.url),
@@ -444,8 +459,15 @@ Status mergeStatusDetails(Status base, Status supplemental) {
   final repost = (base.repostOf != null && supplemental.repostOf != null && base.repostOf!.id == supplemental.repostOf!.id)
       ? mergeStatusDetails(base.repostOf!, supplemental.repostOf!)
       : base.repostOf;
+  final vote = supplemental.vote ?? base.vote;
+  final hasVote = base.hasVote || supplemental.hasVote;
 
-  if (!adoptText && identical(media, base.media) && identical(links, base.links) && identical(repost, base.repostOf)) {
+  if (!adoptText &&
+      identical(media, base.media) &&
+      identical(links, base.links) &&
+      identical(repost, base.repostOf) &&
+      identical(vote, base.vote) &&
+      hasVote == base.hasVote) {
     return base;
   }
   return base.copyWith(
@@ -454,6 +476,8 @@ Status mergeStatusDetails(Status base, Status supplemental) {
     media: media,
     links: links,
     repostOf: repost,
+    vote: vote,
+    hasVote: hasVote,
   );
 }
 
@@ -621,6 +645,83 @@ String? _pageUrlOf(Map<String, dynamic> pageInfo) {
 
 /// Cards other parts of the post already show (a playable video or sound, an article, the place
 /// line, a topic that is in the text) are left out; everything else gets the generic card, also
+/// Parses a Weibo poll (`vote_object`) from either `page_info.card_info.vote_object` or the
+/// response of `statuses/setVote` / `statuses/cancelVote`.
+///
+/// Only the standard interactive types (`0` text, `1` picture, `4`/`5` avatar variants) are rendered
+/// inline; exotic campaign vote types return null so `_linkCard` falls back to opening the web page.
+Vote? parseVoteObject(Map<String, dynamic>? raw, {String? fallbackTitle}) {
+  if (raw == null) return null;
+  final id = textOf(raw['id']);
+  if (id == null || id.isEmpty) return null;
+  final voteType = intOf(raw['vote_type']) ?? 0;
+  if (!const {0, 1, 4, 5}.contains(voteType)) return null;
+  final options = <VoteOption>[];
+  for (final element in asList(raw['vote_list'])) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final optionId = textOf(item['id']);
+    if (optionId == null || optionId.isEmpty) continue;
+    final label = weiboHtmlToText(textOf(item['content']) ?? '').trim();
+    final pic = textOf(item['pic']);
+    options.add(VoteOption(
+      id: optionId,
+      label: label,
+      votes: intOf(item['part_num']) ?? 0,
+      ratio: (doubleOf(item['part_ratio']) ?? 0).clamp(0.0, 1.0),
+      selected: intOf(item['selected']) == 1 || boolOf(item['selected']),
+      picUrl: (pic != null && pic.isNotEmpty) ? pic : null,
+    ));
+  }
+  if (options.isEmpty) return null;
+  String cleanTitle(String? s) {
+    final trimmed = (s ?? '').trim();
+    return (trimmed.isEmpty || trimmed == '#') ? '' : weiboHtmlToText(trimmed).trim();
+  }
+
+  final title = cleanTitle(fallbackTitle).isNotEmpty
+      ? cleanTitle(fallbackTitle)
+      : cleanTitle(textOf(raw['content']));
+  final expireSec = intOf(raw['expire_date']);
+  final multi = intOf(raw['is_multi_select']) == 1 || boolOf(raw['is_multi_select']);
+  final minRaw = intOf(raw['minimum']) ?? 1;
+  final minChoices = minRaw.clamp(1, options.length);
+  final maxRaw = multi ? (intOf(raw['maximum']) ?? options.length) : 1;
+  final maxChoices = maxRaw.clamp(minChoices, options.length);
+  final choiceCount = intOf(raw['choice_count']) ?? 4;
+  final unit = textOf(raw['part_num_unitname']);
+  final hint = textOf(raw['participant_type_desc']);
+  final errorMsg = textOf(raw['error_msg']);
+  return Vote(
+    id: id,
+    title: title,
+    targetUrl: textOf(raw['target_url']),
+    creatorName: textOf(raw['user_nick']),
+    voteType: voteType,
+    state: intOf(raw['state']) ?? 1,
+    expireAt: (expireSec != null && expireSec > 0)
+        ? DateTime.fromMillisecondsSinceEpoch(expireSec * 1000)
+        : null,
+    multiSelect: multi,
+    minChoices: minChoices,
+    maxChoices: maxChoices,
+    choiceHint: (hint != null && hint.isNotEmpty) ? hint : null,
+    unit: (unit != null && unit.isNotEmpty) ? unit : '票',
+    participants: intOf(raw['part_info']) ?? 0,
+    voted: (intOf(raw['parted']) ?? 0) > 0 || options.any((o) => o.selected),
+    initialShown: choiceCount > 0 ? choiceCount : 4,
+    options: options,
+    errorMessage: (errorMsg != null && errorMsg.isNotEmpty) ? errorMsg : null,
+  );
+}
+
+Vote? _voteOf(Map<String, dynamic>? pageInfo) {
+  if (pageInfo == null) return null;
+  final voteRaw = asMap(asMap(pageInfo['card_info'])?['vote_object']);
+  if (voteRaw == null) return null;
+  return parseVoteObject(voteRaw, fallbackTitle: textOf(pageInfo['page_title']));
+}
+
 /// one Weibo left without an address or title, which [WeiboApi.cardUrl] and the fallback page
 /// still open.
 LinkCard? _linkCard(Map<String, dynamic>? pageInfo) {
@@ -755,6 +856,19 @@ List<Status> _statusesOf(List<dynamic> elements) {
   }
   return items;
 }
+
+/// A page of one of the home feed's sources: the timelines answer a list of statuses, the
+/// containers a list of cards.
+PageResult<Status> parseFeed(FeedKind kind, dynamic data, int page) => switch (kind) {
+      FeedKind.all ||
+      FeedKind.followingAll ||
+      FeedKind.special ||
+      FeedKind.group ||
+      FeedKind.circle ||
+      FeedKind.private =>
+        parseFriendsFeed(data),
+      _ => parseContainerStatuses(data, page),
+    };
 
 PageResult<Status> parseFriendsFeed(dynamic data) {
   final root = asMap(data);
@@ -2143,6 +2257,9 @@ List<FeedSource> parseFeedGroups(dynamic data) {
   return (followingAll: followingAll, special: special, custom: custom);
 }
 
+final _superTopicLevel = RegExp(r'(LV\.?\s*\d+)', caseSensitive: false);
+final _superTopicFansPrefix = RegExp(r'^([0-9]+(?:\.[0-9]+)?[万亿]?粉丝)\s*');
+
 PageResult<SuperTopic> parseSuperTopics(dynamic data) {
   final root = asMap(data);
   if (root == null) return const PageResult([], null);
@@ -2157,15 +2274,45 @@ PageResult<SuperTopic> parseSuperTopics(dynamic data) {
         final scheme = textOf(card['scheme']);
         if (scheme != null) {
           try {
-            containerId = Uri.parse(scheme).queryParameters['containerid'];
+            final raw = Uri.parse(scheme).queryParameters['containerid'];
+            if (raw != null && raw.isNotEmpty) {
+              containerId = isSuperTopicContainer(raw) ? canonicalSuperTopicId(raw) : raw;
+            }
           } catch (_) {}
+        }
+        final desc1 = textOf(card['desc1']);
+        final desc2 = textOf(card['desc2']);
+        String? level;
+        String? desc;
+        if (desc1 != null && desc1.isNotEmpty) {
+          final match = _superTopicLevel.firstMatch(desc1);
+          if (match != null) {
+            level = match.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+            final rest = desc1.replaceFirst(match.group(0)!, '').trim();
+            if (rest.isNotEmpty) desc = rest;
+          } else {
+            desc = desc1;
+          }
+        }
+        bool? checkedIn;
+        final firstBtn = asMap(asList(card['buttons']).firstOrNull);
+        final btnName = textOf(firstBtn?['name']);
+        if (btnName != null) {
+          if (btnName.contains('已签')) {
+            checkedIn = true;
+          } else if (btnName == '签到') {
+            checkedIn = false;
+          }
         }
         topics.add(SuperTopic(
           name: name,
           iconUrl: textOf(card['pic']),
           containerId: (containerId != null && containerId.isNotEmpty) ? containerId : null,
-          followersLabel: textOf(card['desc2']),
+          followersLabel: desc2,
+          desc: desc,
+          level: level,
           followed: intOf(card['followed']) == 1,
+          checkedIn: checkedIn,
         ));
       }
     }
@@ -2180,6 +2327,308 @@ PageResult<SuperTopic> parseSuperTopics(dynamic data) {
   final unique = topics.where((topic) => seen.add(topic.containerId ?? topic.name)).toList();
   final next = idOf(asMap(root['cardlistInfo'])?['since_id']);
   return PageResult(unique, (next != null && unique.isNotEmpty) ? next : null);
+}
+
+/// Decodes the opaque cursor string stored by [parseSuperTopicPage] back into query parameters for
+/// `weibo.com/ajax_proxy/chaohua/page`.
+Map<String, String> decodeSuperTopicCursor(String? cursor) {
+  if (cursor == null || cursor.isEmpty) return const {};
+  try {
+    final decoded = asMap(jsonDecode(cursor));
+    if (decoded == null) return const {};
+    return {
+      for (final entry in decoded.entries)
+        if (entry.value != null && entry.value.toString().isNotEmpty) entry.key: entry.value.toString(),
+    };
+  } catch (_) {
+    return {'since_id': cursor};
+  }
+}
+
+/// Parses one page from `weibo.com/ajax_proxy/chaohua/page?flowId=...`: header metadata, section
+/// channels, sub-sort filter pills, pinned notice, feed posts, and cursor for the next page.
+SuperTopicPageData parseSuperTopicPage(dynamic data, {required String fallbackId}) {
+  final root = asMap(data);
+  final canonical = canonicalSuperTopicId(fallbackId);
+  if (root == null) {
+    return const SuperTopicPageData(posts: PageResult([], null));
+  }
+
+  final headerData = asMap(asMap(root['header'])?['data']);
+  SuperTopicDetail? detail;
+  if (headerData != null) {
+    final rawOid = textOf(headerData['oid']);
+    final id = rawOid != null && rawOid.isNotEmpty ? canonicalSuperTopicId(rawOid) : canonical;
+    final oid = (rawOid != null && rawOid.isNotEmpty) ? rawOid : '1022:$id';
+    final rawName = textOf(headerData['nick']) ?? textOf(headerData['page_title']) ?? '';
+    final avatarRaw = textOf(headerData['portrait_hd']) ?? textOf(headerData['portrait']);
+    final bgRaw = textOf(headerData['background_image']);
+    String? desc = textOf(headerData['desc']);
+    if (desc == null || desc.isEmpty) {
+      for (final entry in asList(headerData['desc_list'])) {
+        final text = textOf(asMap(entry)?['text']);
+        if (text != null && text.isNotEmpty) {
+          desc = text.replaceFirst(RegExp(r'^简介[：:]\s*'), '').trim();
+          break;
+        }
+      }
+    }
+    final stats = <SuperTopicStat>[];
+    for (final entry in asList(headerData['desc_more'])) {
+      final map = asMap(entry);
+      if (map == null) continue;
+      final value = textOf(map['desc_num']);
+      if (value == null || value.isEmpty) continue;
+      final label = textOf(map['desc']);
+      final leftIcon = (textOf(map['left_icon']) ?? '').toLowerCase();
+      if (label != null && label.isNotEmpty) {
+        stats.add(SuperTopicStat(value: value, label: label));
+      } else if (leftIcon.contains('star')) {
+        stats.add(SuperTopicStat(value: value, label: '评分', isRating: true));
+      }
+    }
+    final labels = <String>[];
+    for (final entry in asList(headerData['label_list'])) {
+      final label = textOf(asMap(entry)?['text']);
+      if (label != null && label.isNotEmpty && !labels.contains(label)) labels.add(label);
+    }
+    final channels = <SuperTopicChannel>[];
+    final seenFlow = <String>{};
+    for (final entry in asList(asMap(root['channelInfo'])?['channels'])) {
+      final map = asMap(entry);
+      if (map == null) continue;
+      final title = textOf(map['title']);
+      final flowId = textOf(map['flowId']);
+      if (title == null || title.isEmpty || flowId == null || flowId.isEmpty) continue;
+      if (!seenFlow.add(flowId)) continue;
+      channels.add(SuperTopicChannel(
+        title: title,
+        flowId: flowId,
+        channelId: textOf(map['channelId']),
+      ));
+    }
+    detail = SuperTopicDetail(
+      containerId: id,
+      oid: oid,
+      name: rawName,
+      avatarUrl: avatarRaw != null && avatarRaw.isNotEmpty ? _secureUrl(avatarRaw) : null,
+      coverUrl: bgRaw != null && bgRaw.isNotEmpty ? _secureUrl(bgRaw) : null,
+      desc: desc != null && desc.isNotEmpty ? desc : null,
+      stats: stats,
+      labels: labels,
+      channels: channels,
+      shareUrl: textOf(headerData['share_link_url']) ?? textOf(headerData['share_server_url']),
+    );
+  }
+
+  final posts = <Status>[];
+  final seenIds = <String>{};
+  final sortOptions = <SuperTopicSortOption>[];
+  String? pinnedNotice;
+
+  for (final element in asList(root['items'])) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final category = textOf(item['category']);
+    if (category == 'feed') {
+      final status = toStatus(item['data']);
+      if (status != null && seenIds.add(status.id)) {
+        posts.add(status);
+      }
+    } else if (category == 'card') {
+      final card = asMap(item['data']);
+      if (card == null) continue;
+      final cardType = intOf(card['card_type']);
+      if (cardType == 121) {
+        final seenSort = <String>{};
+        for (final raw in asList(card['filter_group'])) {
+          final option = asMap(raw);
+          if (option == null) continue;
+          final label = textOf(option['name']);
+          final flowId = textOf(option['containerid']);
+          if (label == null || label.isEmpty || flowId == null || flowId.isEmpty) continue;
+          if (seenSort.add(flowId)) {
+            sortOptions.add(SuperTopicSortOption(label: label, flowId: flowId));
+          }
+        }
+      } else if (cardType == 4 && textOf(card['itemid']) == 'page_activity_puttop') {
+        final notice = textOf(card['desc']);
+        if (notice != null && notice.isNotEmpty) pinnedNotice ??= notice;
+      }
+    }
+  }
+
+  String? nextCursor;
+  final moreParams = asMap(asMap(root['moreInfo'])?['params']);
+  if (posts.isNotEmpty && moreParams != null) {
+    final cursorMap = <String, String>{};
+    for (final key in const ['since_id', 'page', 'max_id', 'count', 'page_common_ext']) {
+      final raw = moreParams[key];
+      if (raw == null) continue;
+      final value = raw.toString().trim();
+      if (value.isNotEmpty) cursorMap[key] = value;
+    }
+    if (cursorMap.containsKey('since_id') || cursorMap.containsKey('page')) {
+      nextCursor = jsonEncode(cursorMap);
+    }
+  }
+
+  return SuperTopicPageData(
+    posts: PageResult(posts, nextCursor),
+    detail: detail,
+    sortOptions: sortOptions,
+    pinnedNotice: pinnedNotice,
+  );
+}
+
+/// Parses `weibo.com/ajax_proxy/chaohua/page/extend`: follow/check-in state, banner cover image,
+/// and related super topics.
+SuperTopicDetail? parseSuperTopicExtend(dynamic data, {required String containerId}) {
+  final root = asMap(data);
+  if (root == null) return null;
+  final id = canonicalSuperTopicId(containerId);
+  final bgRaw = textOf(root['PCBgImg']);
+  final recommends = <SuperTopic>[];
+  final seen = <String>{};
+  for (final element in asList(root['recommend_topics'])) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final name = textOf(item['object_name']);
+    if (name == null || name.isEmpty) continue;
+    final url = textOf(item['url']) ?? '';
+    final targetId = url.contains('100808') ? canonicalSuperTopicId(url) : null;
+    if (targetId == null || !isSuperTopicContainer(targetId)) continue;
+    if (!seen.add(targetId)) continue;
+    final avatarRaw = textOf(item['avatar_img']);
+    final rawDesc = textOf(item['desc'])?.replaceAll(RegExp(r'\s+'), ' ').trim();
+    recommends.add(SuperTopic(
+      name: name,
+      iconUrl: avatarRaw != null && avatarRaw.isNotEmpty ? _secureUrl(avatarRaw) : null,
+      containerId: targetId,
+      desc: rawDesc != null && rawDesc.isNotEmpty ? rawDesc : null,
+    ));
+  }
+  return SuperTopicDetail(
+    containerId: id,
+    oid: '1022:$id',
+    name: '',
+    coverUrl: bgRaw != null && bgRaw.isNotEmpty ? _secureUrl(bgRaw) : null,
+    followed: root.containsKey('is_followed') ? boolOf(root['is_followed']) : null,
+    followLabel: textOf(root['follow_btn_text']),
+    checkedIn: root.containsKey('is_checked') ? boolOf(root['is_checked']) : null,
+    isEmcee: boolOf(root['is_emcee']),
+    recommendTopics: recommends,
+  );
+}
+
+/// Parses `weibo.com/ajax/stopic/cates`: categories for browsing super topics.
+List<SuperTopicCategory> parseSuperTopicCates(dynamic data) {
+  final root = asMap(data);
+  final list = root != null ? asList(root['data']) : asList(data);
+  final cates = <SuperTopicCategory>[];
+  final seen = <int>{};
+  for (final element in list) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final id = intOf(item['id']);
+    final name = textOf(item['name'])?.trim();
+    if (id == null || name == null || name.isEmpty) continue;
+    // Skip Weibo's internal test bucket (`id: 13`, `name: 测试`).
+    if (id == 13 || name == '测试') continue;
+    if (seen.add(id)) cates.add(SuperTopicCategory(id: id, name: name));
+  }
+  return cates;
+}
+
+/// Parses `weibo.com/ajax/stopic/list`: super topics in a category or matching a search keyword.
+PageResult<SuperTopic> parseSuperTopicList(dynamic data, int page) {
+  final root = asMap(data);
+  if (root == null) return const PageResult([], null);
+  final topics = <SuperTopic>[];
+  final seen = <String>{};
+  for (final element in asList(root['data'])) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final name = textOf(item['title'])?.trim();
+    final rawId = textOf(item['page_id']);
+    if (name == null || name.isEmpty || rawId == null || rawId.isEmpty) continue;
+    final id = canonicalSuperTopicId(rawId);
+    if (!seen.add(id)) continue;
+    final rawDesc = textOf(item['description'])?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+    String? followers;
+    String? desc;
+    if (rawDesc.isNotEmpty) {
+      final match = _superTopicFansPrefix.firstMatch(rawDesc);
+      if (match != null) {
+        followers = match.group(1);
+        final rest = rawDesc.substring(match.end).trim();
+        if (rest.isNotEmpty) desc = rest;
+      } else {
+        desc = rawDesc;
+      }
+    }
+    final imageRaw = textOf(item['image']);
+    topics.add(SuperTopic(
+      name: name,
+      iconUrl: imageRaw != null && imageRaw.isNotEmpty ? _secureUrl(imageRaw) : null,
+      containerId: id,
+      followersLabel: followers,
+      desc: desc,
+    ));
+  }
+  final totalPages = intOf(root['count']);
+  final hasMore = topics.isNotEmpty && (totalPages != null ? page < totalPages : false);
+  return PageResult(topics, hasMore ? '${page + 1}' : null);
+}
+
+/// Interprets the JSON envelope of `POST weibo.com/ajax_proxy/chaohua/page/checkin`.
+({SuperTopicCheckinResult? result, bool needsLogin, String? error}) parseSuperTopicCheckin(dynamic data) {
+  final root = asMap(data);
+  if (root == null) return (result: null, needsLogin: false, error: '签到响应格式错误');
+  final code = intOf(root['code']);
+  if (code == 100003) return (result: null, needsLogin: true, error: textOf(root['msg']) ?? '请先登录');
+  if (code == 100000) {
+    return (
+      result: SuperTopicCheckinResult(
+        alreadyChecked: false,
+        title: textOf(root['title']) ?? '签到成功',
+        subtitle: textOf(root['sub_title']),
+      ),
+      needsLogin: false,
+      error: null,
+    );
+  }
+  if (code == 382004) {
+    return (
+      result: const SuperTopicCheckinResult(alreadyChecked: true, title: '今日已签到'),
+      needsLogin: false,
+      error: null,
+    );
+  }
+  return (result: null, needsLogin: false, error: textOf(root['msg']) ?? '签到失败');
+}
+
+/// Interprets the JSON envelope of `POST weibo.com/ajax_proxy/chaohua/page/follow` or `/unfollow`.
+({bool ok, bool needsLogin, String? error}) parseSuperTopicFollowResult(dynamic data, {required bool follow}) {
+  final root = asMap(data);
+  if (root == null) return (ok: false, needsLogin: false, error: follow ? '关注失败' : '取消关注失败');
+  final code = intOf(root['code']);
+  if (code == 100003) return (ok: false, needsLogin: true, error: textOf(root['msg']) ?? '请先登录');
+  if (follow) {
+    if (code == 100000) {
+      final btnText = textOf(root['follow_btn_text']);
+      if (btnText != null && btnText.isNotEmpty && btnText != '已关注') {
+        return (ok: false, needsLogin: false, error: textOf(root['msg']) ?? '关注失败');
+      }
+      return (ok: true, needsLogin: false, error: null);
+    }
+    return (ok: false, needsLogin: false, error: textOf(root['msg']) ?? '关注失败');
+  } else {
+    if (code == 10000 || code == 100000) {
+      return (ok: true, needsLogin: false, error: null);
+    }
+    return (ok: false, needsLogin: false, error: textOf(root['msg']) ?? '取消关注失败');
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

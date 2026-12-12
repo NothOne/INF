@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../layout.dart';
+import '../look.dart';
 import '../motion.dart';
 import 'common.dart';
 
@@ -85,42 +86,56 @@ class AppearIn extends StatefulWidget {
 }
 
 class _AppearInState extends State<AppearIn> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 340),
-    value: widget.animate ? 0 : 1,
-  );
-  late final Animation<double> _size = CurvedAnimation(parent: _controller, curve: InfMotion.enter);
-  late final Animation<double> _fade = CurvedAnimation(
-    parent: _controller,
-    curve: const Interval(0.25, 1, curve: Curves.easeOut),
-  );
+  bool _initialized = false;
+  AnimationController? _controller;
+  Animation<double>? _size;
+  Animation<double>? _fade;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.animate) _controller.forward();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
+    // Ultra liquid glass composites floating chrome over the list every frame; launching 6-10
+    // simultaneous SizeTransition + OpacityLayer intro animations across visible rows causes
+    // per-frame SliverList re-layouts and frame drops on feed/profile/detail refreshes.
+    if (widget.animate && !InfLook.of(context).liquidUltra) {
+      final controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 340),
+      );
+      _controller = controller;
+      _size = CurvedAnimation(parent: controller, curve: InfMotion.enter);
+      _fade = CurvedAnimation(
+        parent: controller,
+        curve: const Interval(0.25, 1, curve: Curves.easeOut),
+      );
+      controller.forward();
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final size = _size;
+    final fade = _fade;
+    if (size == null || fade == null) return widget.child;
     if (!widget.grow) {
       return AnimatedBuilder(
-        animation: _size,
-        builder: (context, child) => Transform.translate(offset: Offset(0, 14 * (1 - _size.value)), child: child),
-        child: FadeTransition(opacity: _fade, child: widget.child),
+        animation: size,
+        builder: (context, child) => Transform.translate(offset: Offset(0, 14 * (1 - size.value)), child: child),
+        child: FadeTransition(opacity: fade, child: widget.child),
       );
     }
     return SizeTransition(
-      sizeFactor: _size,
+      sizeFactor: size,
       alignment: Alignment.topCenter,
-      child: FadeTransition(opacity: _fade, child: widget.child),
+      child: FadeTransition(opacity: fade, child: widget.child),
     );
   }
 }

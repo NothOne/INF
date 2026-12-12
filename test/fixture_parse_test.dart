@@ -376,4 +376,53 @@ void main() {
       expect(status.message, '未使用');
     });
   });
+
+  group('a super topic: weibo.com ajax_proxy/chaohua & stopic', () {
+    const id = '1008083da293788e69d1df81b6832c26b94d34';
+
+    test('chaohua/page parses header, channels, sub-sort pills, posts and cursor', () {
+      final page = parseSuperTopicPage(Fixture.load('chaohua_page').root, fallbackId: id);
+      final detail = page.detail!;
+      expect(detail.containerId, id);
+      expect(detail.oid, '1022:$id');
+      expect(detail.name, '张韶涵');
+      expect(detail.avatarUrl, startsWith('https://'));
+      expect(detail.desc, contains('张韶涵'));
+      expect(detail.stats.length, greaterThanOrEqualTo(2));
+      expect(detail.labels, isNotEmpty);
+      expect(detail.channels.length, greaterThanOrEqualTo(3));
+      expect(detail.channels.map((c) => c.title), containsAll(['热门', '最新', '精华']));
+      expect(page.sortOptions.map((s) => s.label), containsAll(['最新评论', '最新发帖']));
+      expect(page.posts.items, hasLength(3));
+      expect(page.posts.items.first.id, isNotEmpty);
+      expect(page.posts.nextCursor, isNotNull);
+      final decodedCursor = decodeSuperTopicCursor(page.posts.nextCursor);
+      expect(decodedCursor['since_id'], isNotEmpty);
+    });
+
+    test('chaohua/page/extend parses cover image and related super topics', () {
+      final ext = parseSuperTopicExtend(Fixture.load('chaohua_extend').root, containerId: id)!;
+      expect(ext.containerId, id);
+      expect(ext.coverUrl, startsWith('https://'));
+      expect(ext.recommendTopics, hasLength(3));
+      expect(ext.recommendTopics.first.name, isNotEmpty);
+      expect(ext.recommendTopics.first.containerId, startsWith('100808'));
+    });
+
+    test('stopic/cates parses discovery categories and skips internal 测试 bucket', () {
+      final cates = parseSuperTopicCates(Fixture.load('stopic_cates').root);
+      expect(cates.length, greaterThan(10));
+      expect(cates.map((c) => c.name), containsAll(['游戏', '动漫', '明星']));
+      expect(cates.map((c) => c.name), isNot(contains('测试')));
+    });
+
+    test('stopic/list parses super topics, fan counts, descriptions and pagination', () {
+      final page = parseSuperTopicList(Fixture.load('stopic_list').root, 1);
+      expect(page.items, hasLength(4));
+      expect(page.items.first.name, isNotEmpty);
+      expect(page.items.first.containerId, startsWith('100808'));
+      expect(page.items.first.followersLabel, contains('粉丝'));
+      expect(page.nextCursor, '2');
+    });
+  });
 }

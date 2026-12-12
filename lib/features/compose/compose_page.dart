@@ -29,6 +29,8 @@ class ComposePage extends StatefulWidget {
     this.draftId,
     this.initialText,
     this.editing,
+    this.superTopicId,
+    this.superTopicName,
   });
 
   final DraftType type;
@@ -41,6 +43,11 @@ class ComposePage extends StatefulWidget {
   /// The post being rewritten when this is an edit, already checked and with its whole text. Null
   /// for every other visit to this page.
   final Status? editing;
+
+  /// When started from a super topic, its container id (`100808…` or `1022:100808…`) and display
+  /// name so `statuses/update` attaches `topic_id` and `sync_mblog`.
+  final String? superTopicId;
+  final String? superTopicName;
 
   @override
   State<ComposePage> createState() => _ComposePageState();
@@ -55,6 +62,7 @@ class _ComposePageState extends State<ComposePage> {
   Status? _target;
   int _draftId = 0;
   bool _crossPost = false;
+  bool _syncMblog = true;
   PostVisibility _visibility = PostVisibility.public;
   ContentStatement _statement = ContentStatement.none;
   String? _videoPath;
@@ -81,14 +89,20 @@ class _ComposePageState extends State<ComposePage> {
   bool get _isOriginal => _type == DraftType.original;
   bool get _isRepost => _type == DraftType.repost;
   bool get _isEdit => widget.editing != null;
+  bool get _isSuperTopic => _isOriginal && !_isEdit && (widget.superTopicId?.trim().isNotEmpty ?? false);
+  String get _superTopicTag {
+    final name = (widget.superTopicName ?? '').replaceAll('#', '').replaceAll('[超话]', '').trim();
+    return name.isEmpty ? '' : '#$name[超话]#';
+  }
 
   /// Whether the request this page is about to send can be answered with a captcha.
   ///
   /// Read from `endpoints.dart` rather than decided here: whether Weibo can ask for a captcha is a
   /// property of the endpoint, and this page is the one place the reader is about to lose a draft
-  /// to one, so it says so up front. An edit is weibo.com's write and never raises one.
+  /// to one, so it says so up front. An edit or super-topic post uses weibo.com's write and never
+  /// raises one.
   bool get _mayNeedCaptcha =>
-      !_isEdit && (_isRepost ? Endpoint.repost : Endpoint.postStatus).captchaRisk;
+      !_isEdit && !_isSuperTopic && (_isRepost ? Endpoint.repost : Endpoint.postStatus).captchaRisk;
   int get _length => _text.text.characters.length;
   bool get _hasContent =>
       _text.text.trim().isNotEmpty || _images.isNotEmpty || _videoPath != null || _keptImages.isNotEmpty;
@@ -162,6 +176,9 @@ class _ComposePageState extends State<ComposePage> {
       // chain instead.
       final chainFirst = _isRepost && _text.text.startsWith('//@');
       _text.selection = TextSelection.collapsed(offset: chainFirst ? 0 : _text.text.length);
+    } else if (_isSuperTopic && _superTopicTag.isNotEmpty) {
+      _text.text = '$_superTopicTag ';
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
     }
     final statusId = widget.statusId;
     if (statusId != null) {
@@ -416,13 +433,19 @@ class _ComposePageState extends State<ComposePage> {
         // apart, so only one of these lists is ever filled.
         final ids = video == null ? await _uploadImages() : const <String>[];
         _stage('正在发布…', null);
+        var content = _text.text.trim();
+        if (_isSuperTopic && _superTopicTag.isNotEmpty && !content.contains(_superTopicTag)) {
+          content = '$_superTopicTag $content'.trim();
+        }
         await WeiboApi.instance.postStatus(
-          _text.text.trim(),
+          content,
           ids,
           visibility: _visibility,
           statement: _statement,
           video: video,
           videoTitle: _videoTitle.text.trim(),
+          superTopicId: widget.superTopicId,
+          syncMblog: _syncMblog,
         );
       }
       await _removeDraft();
@@ -498,13 +521,19 @@ class _ComposePageState extends State<ComposePage> {
 
   String get _title => _isEdit
       ? '编辑微博'
-      : switch (_type) {
-          DraftType.original => '发微博',
-          DraftType.repost => '转发微博',
-        };
+      : _isSuperTopic
+          ? '发帖 · ${(widget.superTopicName ?? '超话').replaceAll('超话', '')}'
+          : switch (_type) {
+              DraftType.original => '发微博',
+              DraftType.repost => '转发微博',
+            };
 
   String get _placeholder {
     if (_isEdit) return '修改这条微博…';
+    if (_isSuperTopic) {
+      final name = (widget.superTopicName ?? '').trim();
+      return name.isEmpty ? '在超话发帖…' : '在「$name」超话发帖…';
+    }
     return switch (_type) {
       DraftType.original => '分享新鲜事…',
       DraftType.repost => _target == null ? '说说分享心得…' : '说点什么…（可以不写）',
@@ -697,6 +726,18 @@ class _ComposePageState extends State<ComposePage> {
       child: Row(
         children: [
           if (_isOriginal) ...[
+            if (_isSuperTopic) ...[
+              ComposeOptionPill(
+                icon: _syncMblog ? Icons.sync_rounded : Icons.diamond_outlined,
+                label: _syncMblog ? '同步到微博' : '仅超话内展示',
+                active: !_syncMblog,
+                onTap: () {
+                  (_syncMblog ? Haptic.toggleOff : Haptic.toggleOn).play();
+                  setState(() => _syncMblog = !_syncMblog);
+                },
+              ),
+              gap(),
+            ],
             ComposeOptionPill(
               icon: _statement == ContentStatement.none
                   ? Icons.fact_check_outlined

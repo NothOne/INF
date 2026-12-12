@@ -38,6 +38,10 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
   late final TabController _tabController = TabController(length: _tabs.length, vsync: this);
   final ScrollController _outer = ScrollController();
 
+  /// Tracks `offset > 56` as a bool so the AppBar title only rebuilds once when crossing, rather
+  /// than on every single scroll frame.
+  final ValueNotifier<bool> _titleShown = ValueNotifier(false);
+
   /// One pager per post stream. 智搜 is not a stream: its `type == 0` is not a container feed, so
   /// asking `hotTopicPage` for it would only come back empty.
   late final Map<HotTopicTab, PagingController<Status>> _pagers = {
@@ -67,23 +71,32 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
+    _outer.addListener(_onOuterScroll);
     _tabController.addListener(_tabChanged);
     _start(_tabs.first);
     _loadRelated();
     _loadDetail();
     if (_entry == null) {
-      HotSearchStore.instance.load().then((_) {
+      HotSearchStore.instance.load().then((_) async {
+        await RouteTransitionGate.waitUntilIdle();
         final found = HotSearchStore.instance.lookup(widget.query);
         if (found != null && mounted) setState(() => _entry = found);
       });
     }
   }
 
+  void _onOuterScroll() {
+    final shown = _outer.hasClients && _outer.offset > 56;
+    if (_titleShown.value != shown) _titleShown.value = shown;
+  }
+
   @override
   void dispose() {
+    _outer.removeListener(_onOuterScroll);
     _tabController.removeListener(_tabChanged);
     _tabController.dispose();
     _outer.dispose();
+    _titleShown.dispose();
     _aiController.dispose();
     for (final pager in _pagers.values) {
       pager.dispose();
@@ -106,7 +119,10 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
 
   Future<PageResult<Status>> _fetch(HotTopicTab tab, String? cursor) async {
     final (page, info) = await WeiboApi.instance.hotTopicPage(widget.query, tab, cursor);
-    if (info != null && mounted) setState(() => _head = info.merge(_head));
+    if (info != null) {
+      await RouteTransitionGate.waitUntilIdle();
+      if (mounted) setState(() => _head = info.merge(_head));
+    }
     return page;
   }
 
@@ -117,13 +133,16 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
     await Future.wait<void>([
       WeiboApi.instance
           .topicDetail(topic)
-          .then((detail) {
-            if (detail != null && mounted) setState(() => _detail = detail);
+          .then((detail) async {
+            if (detail == null) return;
+            await RouteTransitionGate.waitUntilIdle();
+            if (mounted) setState(() => _detail = detail);
           })
           .catchError((_) {}),
       WeiboApi.instance
           .topicTrend(topic)
-          .then((trend) {
+          .then((trend) async {
+            await RouteTransitionGate.waitUntilIdle();
             if (mounted) setState(() => _trend = trend);
           })
           .catchError((_) {}),
@@ -133,6 +152,7 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
   Future<void> _loadRelated() async {
     try {
       final related = await WeiboApi.instance.searchSuggestions(_name);
+      await RouteTransitionGate.waitUntilIdle();
       if (mounted) setState(() => _related = related);
     } catch (_) {}
   }
@@ -160,12 +180,10 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
       backgroundColor: scheme.surface,
       appBar: AppBar(
         flexibleSpace: lookBarBackground(context),
-        title: AnimatedBuilder(
-          animation: _outer,
-          builder: (context, child) {
-            final shown = _outer.hasClients && _outer.offset > 56;
-            return AnimatedOpacity(opacity: shown ? 1 : 0, duration: InfMotion.feedback, child: child);
-          },
+        title: ValueListenableBuilder<bool>(
+          valueListenable: _titleShown,
+          builder: (context, shown, child) =>
+              AnimatedOpacity(opacity: shown ? 1 : 0, duration: InfMotion.feedback, child: child),
           child: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
         actions: [

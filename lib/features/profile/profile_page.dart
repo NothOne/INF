@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -67,6 +68,13 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   /// 0 with the header open, 1 once only the bar is left.
   final ValueNotifier<double> _folded = ValueNotifier<double>(0);
 
+  /// True while the toolbar sits over the cover (`folded < 0.6`); notifies once on crossing
+  /// instead of rebuilding the whole [SliverAppBar] and its liquid-glass actions on every pixel.
+  final ValueNotifier<bool> _overCover = ValueNotifier<bool>(true);
+
+  String? _checkedCoverPath;
+  bool _checkedCoverExists = false;
+
   double? _headerHeight;
 
   /// How far the header travels before it is under the bar; measured from the header's real height.
@@ -91,6 +99,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     StatusStore.instance.feedRevision.removeListener(_feedChanged);
     _scroll.dispose();
     _folded.dispose();
+    _overCover.dispose();
     _posts?.dispose();
     super.dispose();
   }
@@ -245,8 +254,16 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
 
   String? _localCoverOf(String uid) {
     final path = Prefs.instance.customCoverFor(uid);
-    if (path == null) return null;
-    return File(path).existsSync() ? path : null;
+    if (path == null) {
+      _checkedCoverPath = null;
+      _checkedCoverExists = false;
+      return null;
+    }
+    if (_checkedCoverPath != path) {
+      _checkedCoverPath = path;
+      _checkedCoverExists = File(path).existsSync();
+    }
+    return _checkedCoverExists ? path : null;
   }
 
   Future<void> _pickCustomCover(String uid) async {
@@ -313,7 +330,10 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   void _scrollMoved() {
     if (!_scroll.hasClients) return;
     final next = (_scroll.position.pixels / _collapseExtent).clamp(0.0, 1.0);
-    if ((next - _folded.value).abs() > 0.001) _folded.value = next;
+    if ((next - _folded.value).abs() > 0.001) {
+      _folded.value = next;
+      _overCover.value = next < 0.6;
+    }
   }
 
   Future<void> _openHeader() async {
@@ -372,9 +392,9 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         onTap: () => needsLogin(() => openFriends(context)),
       ),
       _QuickAction(
-        icon: Icons.tag_rounded,
+        icon: Icons.diamond_outlined,
         label: '超话',
-        onTap: () => needsLogin(() => openSuperTopics(context)),
+        onTap: () => openSuperTopics(context),
       ),
       _QuickAction(
         icon: Icons.settings_outlined,
@@ -463,11 +483,28 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
     final bar = lookBarBackground(context) ?? ColoredBox(color: scheme.surface);
-    return ValueListenableBuilder<double>(
+    final title = ValueListenableBuilder<double>(
       valueListenable: _folded,
-      child: header,
-      builder: (context, folded, header) {
-        final overCover = folded < 0.6;
+      builder: (context, folded, child) => Opacity(
+        opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
+        child: child,
+      ),
+      child: Text(
+        profile?.user.screenName ?? '我',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+    final flexibleSpace = _HeaderSpace(
+      header: header,
+      folded: _folded,
+      bar: bar,
+      barCanFade: chrome.panelsCanFade,
+      onTapBar: _openHeader,
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: _overCover,
+      builder: (context, overCover, _) {
         final foreground = overCover ? Colors.white : scheme.onSurface;
         final icons = IconThemeData(
           color: foreground,
@@ -496,14 +533,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
           iconTheme: icons,
           actionsIconTheme: icons,
           systemOverlayStyle: systemOverlayStyle,
-          title: Opacity(
-            opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
-            child: Text(
-              profile?.user.screenName ?? '我',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          title: title,
           actions: profile == null
               ? null
               : chrome.barActions(context, [
@@ -515,13 +545,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
                     ),
                   ),
                 ]),
-          flexibleSpace: _HeaderSpace(
-            header: header!,
-            folded: folded,
-            bar: bar,
-            barCanFade: chrome.panelsCanFade,
-            onTapBar: _openHeader,
-          ),
+          flexibleSpace: flexibleSpace,
         );
       },
     );
@@ -565,7 +589,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     final pager = _posts;
     if (pager == null) return const SliverToBoxAdapter(child: LoadingFooter());
     return AnimatedBuilder(
-      animation: pager,
+      animation: Listenable.merge([pager, StatusStore.instance.deletedRevision]),
       builder: (context, _) {
         if (pager.items.isEmpty) {
           final Widget state;
@@ -591,6 +615,9 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
             delegate: SliverChildBuilderDelegate((context, index) {
               if (index == pager.items.length) return PagerTail(pager, gap: 24);
               final status = pager.items[index];
+              if (StatusStore.instance.isDeleted(status.id)) {
+                return SizedBox.shrink(key: ValueKey(status.id));
+              }
               return AppearIn(
                 key: ValueKey(status.id),
                 animate: pager.fresh.contains(status.id),
@@ -750,7 +777,7 @@ class _HeaderSpace extends StatelessWidget {
   });
 
   final Widget header;
-  final double folded;
+  final ValueListenable<double> folded;
   final Widget bar;
   final bool barCanFade;
   final VoidCallback onTapBar;
@@ -763,47 +790,53 @@ class _HeaderSpace extends StatelessWidget {
     // The header's own lower half reaches the bar well before the flexible space has finished
     // folding, so the bar's fill has to start before that; otherwise the account facts and the
     // counts show through the transparent toolbar while the page is still collapsing.
-    final barShown = ((folded - 0.45) / 0.25).clamp(0.0, 1.0);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned(top: -shift, left: 0, right: 0, child: header),
-        if (barShown > 0)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: barHeight,
-            child: IgnorePointer(
-              child: barCanFade
-                  ? Opacity(opacity: barShown, child: bar)
-                  : Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        // Glass cannot be faded (it would sample an empty layer and turn grey), so
-                        // a flat page-colour backing carries the fade and the glass arrives whole
-                        // once the bar is the only thing left.
-                        Opacity(
-                          opacity: barShown,
-                          child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+    return ValueListenableBuilder<double>(
+      valueListenable: folded,
+      child: header,
+      builder: (context, value, child) {
+        final barShown = ((value - 0.45) / 0.25).clamp(0.0, 1.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(top: -shift, left: 0, right: 0, child: child!),
+            if (barShown > 0)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: barHeight,
+                child: IgnorePointer(
+                  child: barCanFade
+                      ? Opacity(opacity: barShown, child: bar)
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // Glass cannot be faded (it would sample an empty layer and turn grey), so
+                            // a flat page-colour backing carries the fade and the glass arrives whole
+                            // once the bar is the only thing left.
+                            Opacity(
+                              opacity: barShown,
+                              child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                            ),
+                            if (barShown == 1) bar,
+                          ],
                         ),
-                        if (barShown == 1) bar,
-                      ],
-                    ),
-            ),
-          ),
-        if (folded > 0.95)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: barHeight,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: onTapBar,
-            ),
-          ),
-      ],
+                ),
+              ),
+            if (value > 0.95)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: barHeight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: onTapBar,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

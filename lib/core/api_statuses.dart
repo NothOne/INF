@@ -21,16 +21,22 @@ extension WeiboApiStatuses on WeiboApi {
   }
 
   /// Fetches weibo.com's fuller copy of a post: m.weibo.cn drops mixed-media videos, caps `pics`
-  /// at 9 on mixed posts, and collapses multi-picture 「查看图片」 links in repost chains to one URL.
+  /// at 9 on mixed posts, omits `page_info.card_info.vote_object`, and collapses multi-picture
+  /// 「查看图片」 links in repost chains to one URL. Uses the signed-in cookie when present so
+  /// personal poll state (`parted`/`selected`) and non-public posts work too.
   Future<Status?> _weiboComStatus(String id) async {
-    final json = await _asVisitor((cookie) async => asMap(await _getPublic(
+    final json = await _getWeiboComOrVisitor((cookie, xsrf) async => asMap(await _getPublic(
           'https://weibo.com/ajax/statuses/show',
           query: {'id': id, 'isGetLongText': 'true'},
           cookie: cookie,
+          xsrf: xsrf,
           whole: true,
         )));
     return toStatus(json);
   }
+
+  /// Hydrates a poll card for an m.weibo.cn status stub that only carried `is_vote: 1`.
+  Future<Vote?> statusVote(String statusId) async => (await _weiboComStatus(statusId))?.vote;
 
   /// Resolves every picture bundled behind a 「查看图片」 link (e.g. a repost chain carrying 2+
   /// pictures) when m.weibo.cn only included the first picture's URL in the feed text.
@@ -63,10 +69,14 @@ extension WeiboApiStatuses on WeiboApi {
     bool hasInlinePicture(Status? s) =>
         s != null && inlineSinaimgUrls(s.text).any((url) => (s.links[url]?.images.length ?? 0) <= 1);
 
+    bool needsVote(Status? s) => s != null && s.hasVote && s.vote == null;
+
     return hasMixedOrExtra(raw) ||
         hasMixedOrExtra(asMap(raw['retweeted_status'])) ||
         hasInlinePicture(status) ||
-        hasInlinePicture(status.repostOf);
+        hasInlinePicture(status.repostOf) ||
+        needsVote(status) ||
+        needsVote(status.repostOf);
   }
 
   Future<({String text, Map<String, WeiboLink> links})?> longText(String id) async {

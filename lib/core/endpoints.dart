@@ -128,6 +128,8 @@ enum Endpoint {
 
   /// Also `quite`: Weibo's spelling again.
   leaveGroup(EndpointHost.mWeibo, 'api/groupchat/quite', EndpointAuth.user, captchaRisk: true),
+  deleteStatus(EndpointHost.mWeibo, 'profile/delMyblog', EndpointAuth.user, captchaRisk: true),
+  deleteComment(EndpointHost.mWeibo, 'comments/destroy', EndpointAuth.user, captchaRisk: true),
 
   // ---- weibo.com --------------------------------------------------------------------------
 
@@ -186,8 +188,22 @@ enum Endpoint {
 
   /// Saves an edit: the same fields as `statuses/update`, plus the `mid` being rewritten.
   editStatusCom(EndpointHost.weiboCom, 'statuses/modify', EndpointAuth.user),
+  deleteStatusCom(EndpointHost.weiboCom, 'statuses/destroy', EndpointAuth.user),
+  deleteCommentCom(EndpointHost.weiboCom, 'statuses/destroyComment', EndpointAuth.user),
+  modifyVisible(EndpointHost.weiboCom, 'statuses/modifyVisible', EndpointAuth.user),
+  setVote(EndpointHost.weiboCom, 'statuses/setVote', EndpointAuth.user),
+  cancelVote(EndpointHost.weiboCom, 'statuses/cancelVote', EndpointAuth.user),
   videoDispatch(EndpointHost.weiboCom, 'multimedia/dispatch', EndpointAuth.user),
   videoOutput(EndpointHost.weiboCom, 'multimedia/output', EndpointAuth.user),
+
+  /// Super topic (`超话`) directory, detail page, channels, check-in and follow on weibo.com.
+  superTopicCates(EndpointHost.weiboCom, 'stopic/cates', EndpointAuth.visitor),
+  superTopicList(EndpointHost.weiboCom, 'stopic/list', EndpointAuth.visitor),
+  chaohuaPage(EndpointHost.weiboCom, 'chaohua/page', EndpointAuth.visitor),
+  chaohuaExtend(EndpointHost.weiboCom, 'chaohua/page/extend', EndpointAuth.visitor),
+  chaohuaCheckin(EndpointHost.weiboCom, 'chaohua/page/checkin', EndpointAuth.user),
+  chaohuaFollow(EndpointHost.weiboCom, 'chaohua/page/follow', EndpointAuth.user),
+  chaohuaUnfollow(EndpointHost.weiboCom, 'chaohua/page/unfollow', EndpointAuth.user),
 
   // ---- api.weibo.com: group chat -----------------------------------------------------------
   //

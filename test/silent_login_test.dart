@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/session.dart';
+import 'package:inf_flutter/core/weibo_com_session.dart';
 import 'package:inf_flutter/features/login/silent_login.dart';
 
 /// What counts as「登录掉了，但还能救」: the signed-in SUB is gone (or rejected by the server) while
@@ -69,5 +70,44 @@ void main() {
         isNull,
       );
     });
+  });
+
+  group('passport and weibo.com ticket detection', () {
+    test('recognises ALC and SRT on passport.weibo.com', () {
+      expect(hasPassportAutoLoginCookie('X-CSRF-TOKEN=abc'), isFalse);
+      expect(hasPassportAutoLoginCookie('ALC=ALC-5xxx; X-CSRF-TOKEN=abc'), isTrue);
+      expect(hasPassportAutoLoginCookie('SRF=123; SRT=D.QqHxxx'), isTrue);
+    });
+
+    test('WeiboComSession.hasAuth rejects visitor SUB and accepts signed-in SUB', () {
+      expect(WeiboComSession.hasAuth(''), isFalse);
+      expect(WeiboComSession.hasAuth('SUB=_2AkMflLZ7fN8; SUBP=0033WrSXqP'), isFalse);
+      expect(WeiboComSession.hasAuth('ALF=123; SUB=_2A25GBEl3De; SUBP=0033WrSXqP'), isTrue);
+    });
+  });
+
+  group('isSilentLoginRejectedUrl', () {
+    test('detects gateway 6102 and interactive signin fallbacks', () {
+      expect(isSilentLoginRejectedUrl('https://m.weibo.cn/?display=0&retcode=6102'), isTrue);
+      expect(isSilentLoginRejectedUrl('https://passport.weibo.com/sso/signin?entry=sso'), isTrue);
+      expect(isSilentLoginRejectedUrl('https://login.sina.com.cn/signup/signin.php?entry=sso'), isTrue);
+    });
+
+    test('does not reject healthy SSO hops or the signed-in destination', () {
+      expect(isSilentLoginRejectedUrl('https://m.weibo.cn/'), isFalse);
+      expect(
+        isSilentLoginRejectedUrl('https://passport.weibo.com/sso/crossdomain?entry=sinawap&ticket=ST-1'),
+        isFalse,
+      );
+      expect(isSilentLoginRejectedUrl(null), isFalse);
+    });
+  });
+
+  test('primary silent-login entry hits passport.weibo.com gateway first', () {
+    final first = Uri.parse(SilentLogin.entryPoints.first);
+    expect(first.host, 'passport.weibo.com');
+    expect(first.path, '/sso/login.php');
+    expect(first.queryParameters['gateway'], '1');
+    expect(first.queryParameters['service'], 'sinawap');
   });
 }

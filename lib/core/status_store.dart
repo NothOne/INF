@@ -44,14 +44,23 @@ class _CountsState {
     this.deltaReposts = 0,
   });
 
-  int commentsFor(int current) =>
-      current >= baselineComments && current < baselineComments + deltaComments
-          ? baselineComments + deltaComments
-          : current;
-  int repostsFor(int current) =>
-      current >= baselineReposts && current < baselineReposts + deltaReposts
-          ? baselineReposts + deltaReposts
-          : current;
+  int commentsFor(int current) {
+    if (deltaComments == 0) return current;
+    final target = baselineComments + deltaComments < 0 ? 0 : baselineComments + deltaComments;
+    if (deltaComments > 0) {
+      return current >= baselineComments && current < target ? target : current;
+    }
+    return current <= baselineComments && current > target ? target : current;
+  }
+
+  int repostsFor(int current) {
+    if (deltaReposts == 0) return current;
+    final target = baselineReposts + deltaReposts < 0 ? 0 : baselineReposts + deltaReposts;
+    if (deltaReposts > 0) {
+      return current >= baselineReposts && current < target ? target : current;
+    }
+    return current <= baselineReposts && current > target ? target : current;
+  }
 }
 
 /// The one place a post's like and favourite state lives. The feed, the detail page and search results all read
@@ -74,8 +83,15 @@ class StatusStore extends ChangeNotifier {
   final Set<String> _inFlightLikes = {};
   final Set<String> _inFlightFavorites = {};
   final Set<String> _inFlightCommentLikes = {};
+  final Set<String> _deleted = {};
+  final Map<String, Future<Vote?>> _voteRequests = {};
   int _generation = 0;
   final ValueNotifier<int> feedRevision = ValueNotifier(0);
+
+  /// Bumped when this device deletes one of its own posts, so lists hide the row at once.
+  final ValueNotifier<int> deletedRevision = ValueNotifier(0);
+
+  bool isDeleted(String statusId) => _deleted.contains(statusId);
 
   /// Upper bound per delta map so a multi-day session never grows unbounded.
   static const int _stateKept = 500;
@@ -154,6 +170,7 @@ class StatusStore extends ChangeNotifier {
       ..._favorites.keys,
       ..._commentLikes.keys,
       ..._counts.keys,
+      ..._deleted,
     };
     _likes.clear();
     _favorites.clear();
@@ -162,8 +179,12 @@ class StatusStore extends ChangeNotifier {
     _inFlightLikes.clear();
     _inFlightFavorites.clear();
     _inFlightCommentLikes.clear();
+    final hadDeleted = _deleted.isNotEmpty;
+    _deleted.clear();
+    _voteRequests.clear();
     _longTextRequests.clear();
     _longTexts.clear();
+    if (hadDeleted) deletedRevision.value++;
     _dirty.addAll(affected);
     notifyListeners();
   }
@@ -462,6 +483,63 @@ class StatusStore extends ChangeNotifier {
     _touch(status.id);
     notifyListeners();
     return stored;
+  }
+
+  /// Updates the visibility of [status] in [Entities] and wakes every card showing it.
+  Status updateVisibility(Status status, int visibleType, {Status? updated}) {
+    final base = Entities.instance.status(status.id) ?? status;
+    final next = updated != null
+        ? Entities.instance.put(updated.copyWith(visibleType: visibleType))
+        : Entities.instance.put(base.copyWith(visibleType: visibleType));
+    _touch(status.id);
+    notifyListeners();
+    return next;
+  }
+
+  /// Hydrates a poll stub (`hasVote: true, vote: null`) from weibo.com, deduping concurrent loads.
+  Future<Vote?> fetchVote(Status status) {
+    final existing = (Entities.instance.status(status.id) ?? status).vote;
+    if (existing != null) return Future.value(existing);
+    final pending = _voteRequests[status.id];
+    if (pending != null) return pending;
+    final gen = _generation;
+    return _voteRequests[status.id] = WeiboApi.instance.statusVote(status.id).then((vote) {
+      _voteRequests.remove(status.id);
+      if (vote != null && _generation == gen) updateVote(status, vote);
+      return vote;
+    }, onError: (Object error, StackTrace stack) {
+      _voteRequests.remove(status.id);
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
+
+  /// Stores an updated [Vote] (after hydration, voting, or withdrawing) and wakes every card
+  /// showing [status].
+  Status updateVote(Status status, Vote vote) {
+    final base = Entities.instance.status(status.id) ?? status;
+    final stored = Entities.instance.put(base.copyWith(vote: vote, hasVote: true));
+    _touch(status.id);
+    notifyListeners();
+    return stored;
+  }
+
+  /// Marks [statusId] as deleted locally so every open list hides it immediately.
+  void markDeleted(String statusId) {
+    if (!_deleted.add(statusId)) return;
+    Entities.instance.remove(statusId);
+    _longTexts.remove(statusId);
+    _longTextRequests.remove(statusId);
+    _voteRequests.remove(statusId);
+    PageCache.instance.remove(_cacheScope, 'longtext-$statusId');
+    deletedRevision.value++;
+    _touch(statusId);
+    notifyListeners();
+  }
+
+  /// Deletes one of this account's own posts on Weibo and hides it locally on success.
+  Future<void> deleteStatus(String statusId) async {
+    await WeiboApi.instance.deleteStatus(statusId);
+    markDeleted(statusId);
   }
 
   /// Files [status] only if [Entities] has never seen it, so a recycled list card never overwrites

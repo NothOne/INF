@@ -94,9 +94,13 @@ class CommentTile extends StatelessWidget {
         ? comment.text
         : '回复 $answered：${comment.text}';
     final pendingReplies = showReplies ? CommentStore.instance.pendingRepliesFor(comment.id) : const <Comment>[];
-    final existingIds = {for (final reply in comment.replies) reply.id};
+    final visibleReplies = [
+      for (final reply in comment.replies)
+        if (!CommentStore.instance.isDeleted(reply.id)) reply,
+    ];
+    final existingIds = {for (final reply in visibleReplies) reply.id};
     final extraReplies = [for (final reply in pendingReplies) if (!existingIds.contains(reply.id)) reply];
-    final hasInlineReplies = showReplies && (extraReplies.isNotEmpty || comment.replies.isNotEmpty);
+    final hasInlineReplies = showReplies && (extraReplies.isNotEmpty || visibleReplies.isNotEmpty);
     final isPostAuthor = postAuthorId != null && postAuthorId!.isNotEmpty && comment.author.id == postAuthorId;
     final hasBloggerBadge = comment.badges.any((badge) => badge.name == 'blogger');
     return GestureDetector(
@@ -360,9 +364,14 @@ class _InlineReplies extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final combined = [...extraReplies, ...comment.replies];
+    final visible = [
+      for (final reply in comment.replies)
+        if (!CommentStore.instance.isDeleted(reply.id)) reply,
+    ];
+    final deletedInline = comment.replies.length - visible.length;
+    final combined = [...extraReplies, ...visible];
     final shown = combined.take(3).toList();
-    final total = comment.repliesCount + extraReplies.length;
+    final total = (comment.repliesCount + extraReplies.length - deletedInline).clamp(shown.length, 1 << 30);
     final fill = InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.58);
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13.5, height: 1.42);
     return SizedBox(
@@ -507,13 +516,18 @@ Future<void> showCommentActions(
   required Comment comment,
   required Status status,
   Comment? rootComment,
+  String? rootId,
   required VoidCallback onReply,
+  VoidCallback? onDeleted,
   BuildContext? anchor,
   Offset? pointer,
 }) {
   // Read when the menu opens, so the row says what a tap will do from the state on screen.
   final liked = StatusStore.instance.applyComment(comment).liked;
-  final own = comment.author.id == Session.instance.uid;
+  final uid = Session.instance.uid;
+  final own = uid != null && comment.author.id == uid;
+  final canDelete =
+      !CommentStore.instance.isPending(comment) && (own || (uid != null && status.author.id == uid));
   return showGlassActions(
     context,
     anchor: anchor ?? context,
@@ -553,15 +567,69 @@ Future<void> showCommentActions(
           if (failure != null && context.mounted) showMessage(context, failure);
         },
       ),
+      if (canDelete)
+        StatusAction(
+          icon: Icons.delete_outline_rounded,
+          label: '删除评论',
+          destructive: true,
+          startsGroup: true,
+          run: () => _confirmDeleteComment(
+            context,
+            comment: comment,
+            status: status,
+            rootId: rootId,
+            onDeleted: onDeleted,
+          ),
+        ),
       // Nothing to 投诉 on something this device wrote.
       if (!own)
         StatusAction(
           icon: Icons.flag_outlined,
           label: '投诉',
           destructive: true,
-          startsGroup: true,
+          startsGroup: !canDelete,
           run: () async => openWeb(context, commentReportLink(comment.id)),
         ),
     ],
   );
+}
+
+Future<void> _confirmDeleteComment(
+  BuildContext context, {
+  required Comment comment,
+  required Status status,
+  String? rootId,
+  VoidCallback? onDeleted,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('删除这条评论？'),
+      content: const Text('删除后不可恢复。'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('删除'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final failure = await CommentStore.instance.delete(
+    comment: comment,
+    status: status,
+    rootId: rootId,
+  );
+  if (!context.mounted) return;
+  if (failure != null) {
+    showMessage(context, failure);
+  } else {
+    onDeleted?.call();
+    showMessage(context, '已删除评论');
+  }
 }
