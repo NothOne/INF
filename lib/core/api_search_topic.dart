@@ -115,14 +115,30 @@ extension WeiboApiSearchTopic on WeiboApi {
 
   /// Extended super-topic metadata (`weibo.com/ajax_proxy/chaohua/page/extend`): follow and
   /// check-in status (when signed in to weibo.com), PC banner cover image, and related topics.
-  Future<SuperTopicDetail?> superTopicExtend(String containerId) async {
+  Future<SuperTopicDetail?> superTopicExtend(String containerId, {bool showRecommend = true}) async {
     final id = canonicalSuperTopicId(containerId);
     final data = await _getChaohua(
       'chaohua/page/extend',
-      {'page_id': id, 'show_recommend': '1'},
+      {'page_id': id, 'show_recommend': showRecommend ? '1' : '0'},
       referer: 'https://weibo.com/p/$id/super_index',
     );
     return parseSuperTopicExtend(data, containerId: id);
+  }
+
+  /// Frequently visited super topics (`weibo.com/ajax_proxy/chaohua/pcmain/objs`). Falls back to
+  /// `stopic/list?sort_id=123333` (`最近使用`) when `pcmain/objs` returns empty.
+  Future<PageResult<SuperTopic>> visitedSuperTopics({int count = 20, String? cursor}) async {
+    if (cursor != null && cursor.isNotEmpty) {
+      return superTopicList(sortId: 123333, cursor: cursor);
+    }
+    final data = await _getChaohua(
+      'chaohua/pcmain/objs',
+      {'count': '$count'},
+      referer: 'https://weibo.com/',
+    );
+    final visited = parseVisitedSuperTopics(data);
+    if (visited.isNotEmpty) return PageResult(visited, null);
+    return superTopicList(sortId: 123333);
   }
 
   /// Categories for the super-topic discovery directory (`weibo.com/ajax/stopic/cates`).

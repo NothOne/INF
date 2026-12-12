@@ -197,10 +197,12 @@ enum Endpoint {
   videoOutput(EndpointHost.weiboCom, 'multimedia/output', EndpointAuth.user),
 
   /// Super topic (`超话`) directory, detail page, channels, check-in and follow on weibo.com.
+  followedSuperTopics(EndpointHost.weiboCom, 'profile/topicContent', EndpointAuth.user),
   superTopicCates(EndpointHost.weiboCom, 'stopic/cates', EndpointAuth.visitor),
   superTopicList(EndpointHost.weiboCom, 'stopic/list', EndpointAuth.visitor),
   chaohuaPage(EndpointHost.weiboCom, 'chaohua/page', EndpointAuth.visitor),
   chaohuaExtend(EndpointHost.weiboCom, 'chaohua/page/extend', EndpointAuth.visitor),
+  chaohuaVisited(EndpointHost.weiboCom, 'chaohua/pcmain/objs', EndpointAuth.user),
   chaohuaCheckin(EndpointHost.weiboCom, 'chaohua/page/checkin', EndpointAuth.user),
   chaohuaFollow(EndpointHost.weiboCom, 'chaohua/page/follow', EndpointAuth.user),
   chaohuaUnfollow(EndpointHost.weiboCom, 'chaohua/page/unfollow', EndpointAuth.user),

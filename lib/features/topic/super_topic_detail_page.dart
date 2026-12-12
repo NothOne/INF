@@ -14,6 +14,7 @@ import '../../core/paging.dart';
 import '../../core/session.dart';
 import '../../core/share.dart';
 import '../../core/status_store.dart';
+import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/refresh.dart';
@@ -58,8 +59,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
     name: _cleanName(widget.name ?? widget.seed?.name ?? ''),
     avatarUrl: widget.seed?.iconUrl,
     desc: widget.seed?.desc,
-    followed: widget.seed?.followed == true ? true : null,
-    checkedIn: widget.seed?.checkedIn,
+    followed: SuperTopicStore.instance.followed(_id) ?? (widget.seed?.followed == true ? true : null),
+    checkedIn: SuperTopicStore.instance.checkedIn(_id) ?? widget.seed?.checkedIn,
     shareUrl: 'https://m.weibo.cn/p/$_id',
   );
 
@@ -188,6 +189,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
     try {
       final extend = await WeiboApi.instance.superTopicExtend(_id);
       if (extend == null) return;
+      SuperTopicStore.instance.recordDetail(extend);
       await RouteTransitionGate.waitUntilIdle();
       if (mounted) setState(() => _detail = extend.merge(_detail));
     } catch (_) {}
@@ -233,6 +235,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
     setState(() => _followBusy = true);
     try {
       await WeiboApi.instance.setSuperTopicFollowing(_id, !currentlyFollowed);
+      SuperTopicStore.instance.recordFollow(_id, !currentlyFollowed);
       if (!mounted) return;
       Haptic.success.play();
       setState(() {
@@ -261,6 +264,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
     setState(() => _checkinBusy = true);
     try {
       final res = await WeiboApi.instance.checkInSuperTopic(_id);
+      SuperTopicStore.instance.recordCheckIn(_id, true);
       if (!mounted) return;
       Haptic.success.play();
       setState(() => _detail = _detail.copyWith(checkedIn: true));
@@ -289,12 +293,34 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
   }
 
   void _showMoreMenu(BuildContext anchor) {
+    final pinned = SuperTopicStore.instance.isPinned(_id);
     final actions = <StatusAction>[
+      StatusAction(
+        icon: pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+        label: pinned ? '取消置顶常用' : '置顶为常用超话',
+        run: () async {
+          Haptic.selection.play();
+          final nowPinned = SuperTopicStore.instance.togglePin(
+            SuperTopic(
+              name: _name,
+              containerId: _id,
+              iconUrl: _detail.avatarUrl,
+              desc: _detail.desc,
+              followed: _detail.followed == true,
+              checkedIn: _detail.checkedIn,
+            ),
+          );
+          if (mounted) {
+            showMessage(context, nowPinned ? '已置顶为常用超话' : '已取消置顶常用');
+          }
+        },
+      ),
       if (_detail.recommendTopics.isNotEmpty)
         StatusAction(
           icon: Icons.explore_outlined,
           label: '相关超话',
           detail: '${_detail.recommendTopics.length} 个推荐',
+          startsGroup: true,
           run: () => _showRelatedSheet(),
         ),
       StatusAction(

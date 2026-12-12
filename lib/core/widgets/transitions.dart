@@ -96,20 +96,22 @@ class _AppearInState extends State<AppearIn> with SingleTickerProviderStateMixin
     super.didChangeDependencies();
     if (_initialized) return;
     _initialized = true;
-    // Ultra liquid glass composites floating chrome over the list every frame; launching 6-10
-    // simultaneous SizeTransition + OpacityLayer intro animations across visible rows causes
-    // per-frame SliverList re-layouts and frame drops on feed/profile/detail refreshes.
-    if (widget.animate && !InfLook.of(context).liquidUltra) {
+    if (widget.animate) {
       final controller = AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 340),
+        duration: InfMotion.scale(const Duration(milliseconds: 340)),
       );
       _controller = controller;
       _size = CurvedAnimation(parent: controller, curve: InfMotion.enter);
-      _fade = CurvedAnimation(
-        parent: controller,
-        curve: const Interval(0.25, 1, curve: Curves.easeOut),
-      );
+      // Ultra liquid glass composites floating chrome over the list every frame; skip only the
+      // OpacityLayer fade (offscreen SaveLayer) while keeping SizeTransition/translate so feed
+      // refreshes still animate smoothly to the newly arrived posts.
+      if (!InfLook.of(context).liquidUltra) {
+        _fade = CurvedAnimation(
+          parent: controller,
+          curve: const Interval(0.25, 1, curve: Curves.easeOut),
+        );
+      }
       controller.forward();
     }
   }
@@ -123,19 +125,22 @@ class _AppearInState extends State<AppearIn> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final size = _size;
+    if (size == null) return widget.child;
     final fade = _fade;
-    if (size == null || fade == null) return widget.child;
+    final content = fade == null
+        ? RepaintBoundary(child: widget.child)
+        : FadeTransition(opacity: fade, child: widget.child);
     if (!widget.grow) {
       return AnimatedBuilder(
         animation: size,
         builder: (context, child) => Transform.translate(offset: Offset(0, 14 * (1 - size.value)), child: child),
-        child: FadeTransition(opacity: fade, child: widget.child),
+        child: content,
       );
     }
     return SizeTransition(
       sizeFactor: size,
       alignment: Alignment.topCenter,
-      child: FadeTransition(opacity: fade, child: widget.child),
+      child: content,
     );
   }
 }

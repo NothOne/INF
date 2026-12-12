@@ -46,6 +46,7 @@ class SmartImage extends StatefulWidget {
     this.radius = 0,
     this.cacheWidth,
     this.placeholderColor,
+    this.fadeIn = true,
   });
 
   final String? url;
@@ -57,6 +58,7 @@ class SmartImage extends StatefulWidget {
   final double radius;
   final int? cacheWidth;
   final Color? placeholderColor;
+  final bool fadeIn;
 
   @override
   State<SmartImage> createState() => _SmartImageState();
@@ -121,7 +123,7 @@ class _SmartImageState extends State<SmartImage> {
     final scheme = Theme.of(context).colorScheme;
     // Like AppearIn: under ultra liquid glass every fading picture is another OpacityLayer the
     // chrome over the list composites each frame, so a picture just appears over its underlay.
-    final instant = InfLook.of(context).liquidUltra;
+    final instant = !widget.fadeIn || InfLook.of(context).liquidUltra;
     final clean = sanitizeImageUrl(widget.url);
     final preview = sanitizeImageUrl(widget.placeholderUrl);
     final Widget image;

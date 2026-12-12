@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../core/api.dart';
 import '../core/container_route.dart';
 import '../core/links.dart';
 import '../core/models.dart';
@@ -109,33 +108,22 @@ Future<void> openStatus(
   required String statusId,
   Status? seed,
   bool jumpToComments = false,
-}) async {
+}) {
   // Lists pass the post they show, also when the tap was on the original it reposts.
   final matching = seed?.id == statusId ? seed : (seed?.repostOf?.id == statusId ? seed?.repostOf : null);
   final origin = ContainerOrigin.take();
-  // The comments from last time are read and parsed off the UI isolate before the push, so the
-  // page's first frame does neither. One the bound below misses is left to the network.
-  PageResult<Comment>? comments;
-  final waits = [
-    WeiboApi.instance.cachedComments(statusId).then<void>((page) => comments = page, onError: (_, _) {}),
-  ];
   if (matching != null &&
       matching.isLongText &&
       StatusStore.instance.longTextNow(matching.id, editCount: matching.editCount) == null) {
-    // Reuse any onTapDown prefetch (or start one for non-StatusCard callers) and give fast
-    // networks a tiny bounded head-start so the detail page opens directly on full text.
-    waits.add(StatusStore.instance
-        .longText(matching.id, editCount: matching.editCount)
-        .then<void>((_) {}, onError: (_, _) {}));
+    // Reuse any onTapDown prefetch (or start one for non-StatusCard callers) without delaying the
+    // route push; StatusDetailPage applies the full text once the opening transition settles.
+    StatusStore.instance.longText(matching.id, editCount: matching.editCount).then<void>((_) {}, onError: (_, _) {});
   }
-  await Future.wait(waits).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
-  if (!context.mounted) return;
   return pushInf(
     context,
     StatusDetailPage(
       statusId: statusId,
       seed: matching,
-      cachedComments: comments,
       jumpToComments: jumpToComments,
     ),
     pane: 'status:$statusId',

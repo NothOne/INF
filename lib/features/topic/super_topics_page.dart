@@ -10,16 +10,19 @@ import '../../core/layout.dart';
 import '../../core/links.dart';
 import '../../core/look.dart';
 import '../../core/models.dart';
+import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/session.dart';
+import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
 
-/// Super-topic hub: followed super topics with one-tap check-in, category discovery directory,
-/// and instant super-topic search (`weibo.com/ajax/stopic/list`).
+/// Super-topic hub: followed super topics (with local pinned frequent topics & one-tap batch
+/// check-in), frequently visited super topics (`chaohua/pcmain/objs`), category discovery
+/// directory, and instant super-topic search (`weibo.com/ajax/stopic/list`).
 class SuperTopicsPage extends StatefulWidget {
   const SuperTopicsPage({super.key});
 
@@ -29,8 +32,8 @@ class SuperTopicsPage extends StatefulWidget {
 
 class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(
-    length: 2,
-    initialIndex: Session.instance.state == SessionState.loggedIn ? 0 : 1,
+    length: 3,
+    initialIndex: Session.instance.state == SessionState.loggedIn ? 0 : 2,
     vsync: this,
   );
 
@@ -39,13 +42,18 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     id: (topic) => topic.containerId ?? topic.name,
   );
 
+  late final PagingController<SuperTopic> _visitedPager = PagingController<SuperTopic>(
+    fetch: (cursor) => WeiboApi.instance.visitedSuperTopics(cursor: cursor),
+    id: (topic) => topic.containerId ?? topic.name,
+  );
+  bool _visitedStarted = false;
+
   final Map<int, PagingController<SuperTopic>> _catePagers = {};
   List<SuperTopicCategory> _cates = const [];
   int? _selectedCateId;
   bool _catesLoading = false;
   Object? _catesError;
 
-  final Set<String> _checkedIds = {};
   final Set<String> _checkingIds = {};
 
   bool _batchRunning = false;
@@ -66,10 +74,18 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   void initState() {
     super.initState();
     _tabs.addListener(_onTabChanged);
+    _minePager.addListener(_onMinePagerChanged);
+    _visitedPager.addListener(_onVisitedPagerChanged);
     if (Session.instance.state == SessionState.loggedIn) {
+      unawaited(SuperTopicStore.instance.ensureLoaded().then((_) {
+        final pinned = SuperTopicStore.instance.pinnedTopics;
+        if (pinned.isNotEmpty) {
+          unawaited(SuperTopicStore.instance.hydrateCheckInStates(pinned));
+        }
+      }));
       _minePager.refresh();
     }
-    if (_tabs.index == 1) {
+    if (_tabs.index == 2) {
       _loadCates();
     }
   }
@@ -79,7 +95,10 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     _batchCancel = true;
     _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
+    _minePager.removeListener(_onMinePagerChanged);
     _minePager.dispose();
+    _visitedPager.removeListener(_onVisitedPagerChanged);
+    _visitedPager.dispose();
     for (final pager in _catePagers.values) {
       pager.dispose();
     }
@@ -92,9 +111,43 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
 
   void _onTabChanged() {
     if (_tabs.indexIsChanging) Haptic.selection.play();
-    if (_tabs.index == 1 && _cates.isEmpty && !_catesLoading) {
+    if (_tabs.index == 1 && !_visitedStarted && Session.instance.state == SessionState.loggedIn) {
+      _visitedStarted = true;
+      _visitedPager.refresh();
+    }
+    if (_tabs.index == 2 && _cates.isEmpty && !_catesLoading) {
       _loadCates();
     }
+  }
+
+  void _onMinePagerChanged() {
+    final items = SuperTopicStore.instance.applyPins(_minePager.items);
+    if (items.isEmpty) return;
+    unawaited(SuperTopicStore.instance.hydrateCheckInStates(items));
+  }
+
+  void _onVisitedPagerChanged() {
+    if (_visitedPager.items.isEmpty) return;
+    unawaited(SuperTopicStore.instance.hydrateCheckInStates(_visitedPager.items));
+  }
+
+  Future<bool> _refreshMine() async {
+    SuperTopicStore.instance.clearUncheckedCache();
+    final ok = await _minePager.refresh();
+    final items = SuperTopicStore.instance.applyPins(_minePager.items);
+    if (items.isNotEmpty) {
+      unawaited(SuperTopicStore.instance.hydrateCheckInStates(items));
+    }
+    return ok;
+  }
+
+  Future<bool> _refreshVisited() async {
+    SuperTopicStore.instance.clearUncheckedCache();
+    final ok = await _visitedPager.refresh();
+    if (_visitedPager.items.isNotEmpty) {
+      unawaited(SuperTopicStore.instance.hydrateCheckInStates(_visitedPager.items));
+    }
+    return ok;
   }
 
   Future<void> _loadCates() async {
@@ -105,10 +158,9 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     try {
       final all = await WeiboApi.instance.superTopicCates();
       if (!mounted) return;
-      final cates = Session.instance.state == SessionState.loggedIn
-          ? all
-          : all.where((c) => c.id != 123333).toList();
-      final initial = cates.where((c) => c.id != 123333).firstOrNull ?? cates.firstOrNull;
+      // 「最近使用」(id: 123333) now lives in the dedicated 「经常访问」 tab.
+      final cates = all.where((c) => c.id != 123333).toList();
+      final initial = cates.firstOrNull;
       setState(() {
         _cates = cates;
         _catesLoading = false;
@@ -196,17 +248,15 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     final rawId = topic.containerId;
     if (rawId == null || rawId.isEmpty) return;
     final id = canonicalSuperTopicId(rawId);
-    if (_checkingIds.contains(id) || _checkedIds.contains(id) || topic.checkedIn == true) return;
+    if (_checkingIds.contains(id) || SuperTopicStore.instance.isCheckedIn(topic)) return;
     Haptic.selection.play();
     setState(() => _checkingIds.add(id));
     try {
       final result = await WeiboApi.instance.checkInSuperTopic(id);
+      SuperTopicStore.instance.recordCheckIn(id, true);
       if (!mounted) return;
       Haptic.success.play();
-      setState(() {
-        _checkingIds.remove(id);
-        _checkedIds.add(id);
-      });
+      setState(() => _checkingIds.remove(id));
       final subtitle = result.subtitle;
       final detail = (subtitle != null && subtitle.isNotEmpty) ? ' · $subtitle' : '';
       showMessage(context, '${topic.name}：${result.title}$detail');
@@ -256,8 +306,11 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
       return;
     }
 
-    final snapshot = List<SuperTopic>.from(_minePager.items);
-    final pendingCount = countUncheckedSuperTopics(snapshot, _checkedIds);
+    await SuperTopicStore.instance.ensureLoaded();
+    if (!mounted) return;
+    final snapshot = SuperTopicStore.instance.applyPins(_minePager.items);
+    final knownChecked = SuperTopicStore.instance.checkedIdsSnapshot();
+    final pendingCount = countUncheckedSuperTopics(snapshot, knownChecked);
     if (pendingCount == 0) {
       setState(() {
         _batchRunning = false;
@@ -283,7 +336,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
 
     final report = await runBatchSuperTopicCheckIn(
       topics: snapshot,
-      alreadyCheckedIds: _checkedIds,
+      alreadyCheckedIds: knownChecked,
       checkIn: (id) => WeiboApi.instance.checkInSuperTopic(id),
       isCancelled: () => !mounted || _batchCancel,
       onStart: (id, index, total) {
@@ -295,10 +348,11 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
         });
       },
       onChecked: (id, already) {
+        knownChecked.add(id);
+        SuperTopicStore.instance.recordCheckIn(id, true);
         if (!mounted) return;
         setState(() {
           _checkingIds.remove(id);
-          _checkedIds.add(id);
           _batchDone++;
         });
       },
@@ -329,7 +383,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   void _open(SuperTopic topic) {
     final container = topic.containerId;
     if (container != null && container.isNotEmpty) {
-      final checked = topic.checkedIn == true || _checkedIds.contains(canonicalSuperTopicId(container));
+      final checked = SuperTopicStore.instance.isCheckedIn(topic);
       openSuperTopic(
         context,
         containerId: container,
@@ -339,6 +393,97 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     } else {
       openTopic(context, topic.name);
     }
+  }
+
+  void _togglePin(SuperTopic topic) {
+    final cid = topic.containerId;
+    if (cid == null || cid.isEmpty) return;
+    Haptic.selection.play();
+    final nowPinned = SuperTopicStore.instance.togglePin(topic);
+    if (nowPinned && Session.instance.state == SessionState.loggedIn) {
+      unawaited(SuperTopicStore.instance.hydrateCheckInStates([topic]));
+    }
+    showMessage(context, nowPinned ? '已置顶「${topic.name}」为常用超话' : '已取消置顶「${topic.name}」');
+  }
+
+  Future<void> _showTopicActions(SuperTopic topic) async {
+    final cid = topic.containerId;
+    if (cid == null || cid.isEmpty) return;
+    Haptic.selection.play();
+    final pinned = SuperTopicStore.instance.isPinned(cid);
+    final signedIn = Session.instance.state == SessionState.loggedIn;
+    final checked = SuperTopicStore.instance.isCheckedIn(topic);
+    final scheme = Theme.of(context).colorScheme;
+    await showActionSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SmartImage(
+                        url: topic.iconUrl,
+                        width: 30,
+                        height: 30,
+                        fit: BoxFit.cover,
+                        placeholderColor: scheme.surfaceContainerHigh,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        topic.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(sheetContext).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: Icon(
+                  pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                  color: pinned ? scheme.primary : null,
+                ),
+                title: Text(pinned ? '取消置顶常用' : '置顶为常用超话'),
+                subtitle: Text(pinned ? '从「我的超话」顶部移回原位' : '固定在「我的超话」最上方，方便直达'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _togglePin(topic);
+                },
+              ),
+              if (signedIn && !checked)
+                ListTile(
+                  leading: const Icon(Icons.event_available_rounded),
+                  title: const Text('立即签到'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _checkIn(topic);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('进入超话'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _open(topic);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -394,6 +539,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
                   indicatorSize: TabBarIndicatorSize.label,
                   tabs: const [
                     Tab(height: 46, child: Text('我的超话')),
+                    Tab(height: 46, child: Text('经常访问')),
                     Tab(height: 46, child: Text('发现广场')),
                   ],
                 ),
@@ -407,6 +553,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
                 controller: _tabs,
                 children: [
                   KeepAlivePage(child: Builder(builder: _buildMineTab)),
+                  KeepAlivePage(child: Builder(builder: _buildVisitedTab)),
                   KeepAlivePage(child: Builder(builder: _buildDiscoverTab)),
                 ],
               ),
@@ -427,6 +574,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
       pager: pager,
       emptyText: '没有找到与「$_searchQuery」相关的超话',
       onTap: _open,
+      onLongPress: _showTopicActions,
     );
   }
 
@@ -452,17 +600,20 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
     }
     return _SuperTopicList(
       pager: _minePager,
+      onRefresh: _refreshMine,
+      transform: SuperTopicStore.instance.applyPins,
       emptyText: '还没有关注超话，去发现广场逛逛吧',
       onTap: _open,
-      checkedIds: _checkedIds,
+      onLongPress: _showTopicActions,
       checkingIds: _checkingIds,
       onCheckIn: _checkIn,
       headerBuilder: (context, items) {
-        final unchecked = countUncheckedSuperTopics(items, _checkedIds);
+        final unchecked = countUncheckedSuperTopics(items, SuperTopicStore.instance.checkedIdsSnapshot());
         return _BatchCheckInBar(
           totalLoaded: items.length,
           unchecked: unchecked,
           hasMore: _minePager.hasMore,
+          hydrating: SuperTopicStore.instance.hydrating,
           running: _batchRunning,
           loadingPages: _batchLoadingPages,
           done: _batchDone,
@@ -472,6 +623,37 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
           onStop: _stopBatchCheckIn,
         );
       },
+    );
+  }
+
+  Widget _buildVisitedTab(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    if (Session.instance.state != SessionState.loggedIn) {
+      return Padding(
+        padding: EdgeInsets.only(top: top),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const EmptyHint(text: '登录后查看经常访问的超话', icon: Icons.history_rounded),
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                onPressed: () => openLogin(context),
+                child: const Text('去登录'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return _SuperTopicList(
+      pager: _visitedPager,
+      onRefresh: _refreshVisited,
+      emptyText: '最近还没有常逛的超话',
+      onTap: _open,
+      onLongPress: _showTopicActions,
+      checkingIds: _checkingIds,
+      onCheckIn: _checkIn,
     );
   }
 
@@ -539,6 +721,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
                     pager: pager,
                     emptyText: '这个分类下暂时没有超话',
                     onTap: _open,
+                    onLongPress: _showTopicActions,
                   ),
           ),
         ),
@@ -553,7 +736,9 @@ class _SuperTopicList extends StatelessWidget {
     required this.pager,
     required this.emptyText,
     required this.onTap,
-    this.checkedIds = const {},
+    this.onLongPress,
+    this.onRefresh,
+    this.transform,
     this.checkingIds = const {},
     this.onCheckIn,
     this.headerBuilder,
@@ -562,7 +747,9 @@ class _SuperTopicList extends StatelessWidget {
   final PagingController<SuperTopic> pager;
   final String emptyText;
   final ValueChanged<SuperTopic> onTap;
-  final Set<String> checkedIds;
+  final ValueChanged<SuperTopic>? onLongPress;
+  final Future<Object?> Function()? onRefresh;
+  final List<SuperTopic> Function(List<SuperTopic> items)? transform;
   final Set<String> checkingIds;
   final ValueChanged<SuperTopic>? onCheckIn;
   final Widget Function(BuildContext context, List<SuperTopic> items)? headerBuilder;
@@ -572,9 +759,10 @@ class _SuperTopicList extends StatelessWidget {
     final gutter = contentGutter(context);
     final top = MediaQuery.paddingOf(context).top;
     return AnimatedBuilder(
-      animation: pager,
+      animation: Listenable.merge([pager, SuperTopicStore.instance]),
       builder: (context, _) {
-        if (pager.items.isEmpty) {
+        final items = transform != null ? transform!(pager.items) : pager.items;
+        if (items.isEmpty) {
           if (pager.error != null) {
             return Padding(
               padding: EdgeInsets.only(top: top),
@@ -597,7 +785,7 @@ class _SuperTopicList extends StatelessWidget {
             return false;
           },
           child: InfRefreshIndicator(
-            onRefresh: pager.refresh,
+            onRefresh: onRefresh ?? pager.refresh,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(
@@ -606,24 +794,27 @@ class _SuperTopicList extends StatelessWidget {
                 14 + gutter,
                 24 + MediaQuery.paddingOf(context).bottom,
               ),
-              itemCount: pager.items.length + headerOffset + 1,
+              itemCount: items.length + headerOffset + 1,
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 if (hasHeader && index == 0) {
-                  return headerBuilder!(context, pager.items);
+                  return headerBuilder!(context, items);
                 }
                 final itemIndex = index - headerOffset;
-                if (itemIndex == pager.items.length) return PagerTail(pager, gap: 16);
-                final topic = pager.items[itemIndex];
+                if (itemIndex == items.length) return PagerTail(pager, gap: 16);
+                final topic = items[itemIndex];
                 final cid = topic.containerId;
                 final canonical = cid == null ? null : canonicalSuperTopicId(cid);
-                final checked = topic.checkedIn == true || (canonical != null && checkedIds.contains(canonical));
+                final checked = SuperTopicStore.instance.isCheckedIn(topic);
                 final checking = canonical != null && checkingIds.contains(canonical);
+                final pinned = SuperTopicStore.instance.isPinned(cid);
                 return _SuperTopicRow(
                   topic: topic,
                   checked: checked,
                   checking: checking,
+                  pinned: pinned,
                   onTap: () => onTap(topic),
+                  onLongPress: onLongPress == null ? null : () => onLongPress!(topic),
                   onCheckIn: (onCheckIn != null && cid != null && cid.isNotEmpty)
                       ? () => onCheckIn!(topic)
                       : null,
@@ -642,6 +833,7 @@ class _BatchCheckInBar extends StatelessWidget {
     required this.totalLoaded,
     required this.unchecked,
     required this.hasMore,
+    required this.hydrating,
     required this.running,
     required this.loadingPages,
     required this.done,
@@ -654,6 +846,7 @@ class _BatchCheckInBar extends StatelessWidget {
   final int totalLoaded;
   final int unchecked;
   final bool hasMore;
+  final bool hydrating;
   final bool running;
   final bool loadingPages;
   final int done;
@@ -666,7 +859,7 @@ class _BatchCheckInBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final allDone = !running && unchecked == 0 && !hasMore;
+    final allDone = !running && !hydrating && unchecked == 0 && !hasMore;
     final progress = (running && !loadingPages && batchTotal > 0) ? (done / batchTotal).clamp(0.0, 1.0) : null;
 
     final String title;
@@ -684,10 +877,12 @@ class _BatchCheckInBar extends StatelessWidget {
       subtitle = '共 $totalLoaded 个超话';
     } else if (unchecked > 0) {
       title = hasMore ? '当前有 $unchecked 个未签到' : '还有 $unchecked 个超话未签到';
-      subtitle = hasMore ? '一键签到将自动加载并逐个完成' : '共 $totalLoaded 个超话，逐个温和签到防风控';
+      subtitle = hydrating
+          ? '正在同步今日签到状态…'
+          : (hasMore ? '一键签到将自动加载并逐个完成' : '共 $totalLoaded 个超话，逐个温和签到防风控');
     } else {
       title = '当前 $totalLoaded 个已签到';
-      subtitle = '还有更多超话，点击一键补签';
+      subtitle = hydrating ? '正在同步今日签到状态…' : '还有更多超话，点击一键补签';
     }
 
     return ClipRRect(
@@ -942,14 +1137,18 @@ class _SuperTopicRow extends StatelessWidget {
     required this.topic,
     required this.checked,
     required this.checking,
+    this.pinned = false,
     required this.onTap,
+    this.onLongPress,
     this.onCheckIn,
   });
 
   final SuperTopic topic;
   final bool checked;
   final bool checking;
+  final bool pinned;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onCheckIn;
 
   @override
@@ -967,6 +1166,7 @@ class _SuperTopicRow extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
@@ -988,6 +1188,10 @@ class _SuperTopicRow extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        if (pinned) ...[
+                          Icon(Icons.push_pin_rounded, size: 13, color: scheme.primary),
+                          const SizedBox(width: 4),
+                        ],
                         Flexible(
                           child: Text(
                             topic.name,

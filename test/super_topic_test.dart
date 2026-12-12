@@ -3,6 +3,7 @@ import 'package:inf_flutter/core/api.dart';
 import 'package:inf_flutter/core/links.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/parse.dart';
+import 'package:inf_flutter/core/super_topic_store.dart';
 import 'package:inf_flutter/features/topic/super_topics_page.dart';
 
 void main() {
@@ -97,6 +98,7 @@ void main() {
         'cards': [
           {
             'card_type': 11,
+            'title': '我关注的超话',
             'card_group': [
               {
                 'card_type': 8,
@@ -110,6 +112,24 @@ void main() {
                   {'name': '已签'},
                 ],
               },
+              {
+                'card_type': 8,
+                'title_sub': '未关注项',
+                'followed': 0,
+                'scheme': 'https://m.weibo.cn/p/index?containerid=100808unfollowed',
+              },
+            ],
+          },
+          {
+            'card_type': 11,
+            'card_group': [
+              {'card_type': 42, 'desc': '热门超话推荐'},
+              {
+                'card_type': 8,
+                'title_sub': '霸王茶姬',
+                'desc1': '美食超话No.4',
+                'scheme': 'https://m.weibo.cn/p/index?containerid=100808rec1',
+              },
             ],
           },
         ],
@@ -120,6 +140,44 @@ void main() {
       expect(item.level, 'LV.9');
       expect(item.desc, '信仰刀友');
       expect(item.checkedIn, isTrue);
+    });
+
+    test('parseWeiboComFollowedSuperTopics reads strictly data.list and ignores fixedData', () {
+      final page = parseWeiboComFollowedSuperTopics({
+        'name': '关注的超话',
+        'max_page': 2,
+        'fixedData': [
+          {
+            'name': '推荐超话',
+            'list': [
+              {'title': 'GTA6', 'oid': '1022:100808rec', 'following': false},
+            ],
+          },
+        ],
+        'list': [
+          {
+            'title': '云图计划',
+            'oid': '1022:$sampleId',
+            'pic': '//wx1.sinaimg.cn/yt.jpg',
+            'content1': 'LV.7 少女前线：云图计划',
+            'content2': '粉丝数：221604',
+            'following': true,
+          },
+          {
+            'title': '未关注占位',
+            'oid': '1022:100808nope',
+            'following': false,
+          },
+        ],
+      }, 1);
+      expect(page.items, hasLength(1));
+      expect(page.items.first.name, '云图计划');
+      expect(page.items.first.containerId, sampleId);
+      expect(page.items.first.iconUrl, 'https://wx1.sinaimg.cn/yt.jpg');
+      expect(page.items.first.level, 'LV.7');
+      expect(page.items.first.desc, '少女前线：云图计划');
+      expect(page.items.first.followersLabel, '粉丝数：221604');
+      expect(page.nextCursor, 'w:2');
     });
 
     test('parseSuperTopicPage handles star ratings and pinned notice card', () {
@@ -257,6 +315,139 @@ void main() {
       expect(report.succeeded, 1);
       expect(report.cancelled, isTrue);
       expect(report.summary(), '已停止：成功 1 个');
+    });
+  });
+
+  group('SuperTopicStore daily check-in sync and hydration', () {
+    test('beijingDateKey rolls over at UTC+8 midnight', () {
+      // 2026-12-12 15:59 UTC == 2026-12-12 23:59 CST
+      expect(beijingDateKey(DateTime.utc(2026, 12, 12, 15, 59)), '2026-12-12');
+      // 2026-12-12 16:00 UTC == 2026-12-13 00:00 CST
+      expect(beijingDateKey(DateTime.utc(2026, 12, 12, 16, 0)), '2026-12-13');
+    });
+
+    test('hydrates unknown check-in states, skips already known ones, and clears on Beijing midnight', () async {
+      var now = DateTime.utc(2026, 12, 12, 10, 0);
+      final store = SuperTopicStore.forTest(clock: () => now);
+      final probed = <String>[];
+
+      final list = [
+        const SuperTopic(name: 'A', containerId: '100808aaa_-_feed'),
+        const SuperTopic(name: 'B', containerId: '100808bbb'),
+        const SuperTopic(name: 'C', containerId: '100808ccc', checkedIn: true),
+      ];
+
+      await store.hydrateCheckInStates(
+        list,
+        fetchExtend: (id) async {
+          probed.add(id);
+          return SuperTopicDetail(
+            containerId: id,
+            oid: '1022:$id',
+            name: id,
+            checkedIn: id == '100808aaa',
+            followed: true,
+          );
+        },
+      );
+
+      expect(probed, ['100808aaa', '100808bbb']);
+      expect(store.checkedIn('100808aaa'), isTrue);
+      expect(store.checkedIn('100808bbb'), isFalse);
+      expect(store.checkedIn('100808ccc'), isTrue);
+      expect(store.isCheckedIn(list[0]), isTrue);
+      expect(store.isCheckedIn(list[1]), isFalse);
+
+      // Re-hydrating immediately does not re-fetch already known IDs.
+      await store.hydrateCheckInStates(list, fetchExtend: (id) async {
+        probed.add('second:$id');
+        return null;
+      });
+      expect(probed, ['100808aaa', '100808bbb']);
+
+      // Clearing unchecked cache re-probes only `false` rows (not confirmed `true` rows).
+      store.clearUncheckedCache();
+      await store.hydrateCheckInStates(
+        list,
+        fetchExtend: (id) async {
+          probed.add('refresh:$id');
+          return SuperTopicDetail(containerId: id, oid: '1022:$id', name: id, checkedIn: true);
+        },
+      );
+      expect(probed, ['100808aaa', '100808bbb', 'refresh:100808bbb']);
+      expect(store.checkedIn('100808bbb'), isTrue);
+
+      // Crossing Beijing midnight clears yesterday's check-ins automatically.
+      now = DateTime.utc(2026, 12, 12, 16, 1);
+      expect(store.checkedIn('100808aaa'), isNull);
+      expect(store.checkedIn('100808bbb'), isNull);
+    });
+
+    test('togglePin and applyPins promote pinned topics to top and deduplicate with fresher server copy', () {
+      final store = SuperTopicStore.forTest();
+      const cachedPin = SuperTopic(name: 'GTA6', containerId: '100808gta_-_feed', desc: '旧简介');
+      const otherPin = SuperTopic(name: '原神', containerId: '100808ys');
+
+      expect(store.togglePin(cachedPin), isTrue);
+      expect(store.togglePin(otherPin), isTrue);
+      expect(store.isPinned('100808gta'), isTrue);
+      expect(store.pinnedTopics.map((t) => t.containerId), ['100808ys', '100808gta']);
+
+      final serverItems = [
+        const SuperTopic(name: '帝吧', containerId: '100808db'),
+        const SuperTopic(name: 'GTA6', containerId: '100808gta', desc: '新简介', followersLabel: '10万粉丝'),
+        const SuperTopic(name: '云图计划', containerId: '100808yt'),
+      ];
+      final merged = store.applyPins(serverItems);
+      expect(merged.map((t) => t.name), ['原神', 'GTA6', '帝吧', '云图计划']);
+      // Pinned entry matching a server item uses the fresher server metadata.
+      expect(merged[1].desc, '新简介');
+      expect(merged[1].followersLabel, '10万粉丝');
+
+      expect(store.togglePin(cachedPin), isFalse);
+      expect(store.isPinned('100808gta'), isFalse);
+      store.reset();
+      expect(store.pinnedTopics, isEmpty);
+    });
+  });
+
+  group('parseVisitedSuperTopics', () {
+    test('parses chaohua/pcmain/objs payload variants and normalizes ids', () {
+      final parsed = parseVisitedSuperTopics({
+        'code': 10000,
+        'data': {
+          'objs': [
+            {
+              'page_id': '100808abc123_-_feed',
+              'object_name': 'DOTA2',
+              'avatar_img': '//wx1.sinaimg.cn/dota.jpg',
+              'description': '73万粉丝 信仰刀友',
+              'is_checked': true,
+            },
+            {
+              'url': 'https://weibo.com/p/100808def456/super_index',
+              'title': '王者荣耀',
+              'pic': 'https://wx2.sinaimg.cn/wz.jpg',
+              'desc': '手机游戏超话No.1',
+            },
+            // Duplicate of first item should be dropped.
+            {
+              'page_id': '100808abc123',
+              'name': 'DOTA2',
+            },
+          ],
+        },
+      });
+      expect(parsed, hasLength(2));
+      expect(parsed[0].name, 'DOTA2');
+      expect(parsed[0].containerId, '100808abc123');
+      expect(parsed[0].iconUrl, 'https://wx1.sinaimg.cn/dota.jpg');
+      expect(parsed[0].followersLabel, '73万粉丝');
+      expect(parsed[0].desc, '信仰刀友');
+      expect(parsed[0].checkedIn, isTrue);
+      expect(parsed[1].name, '王者荣耀');
+      expect(parsed[1].containerId, '100808def456');
+      expect(parsed[1].desc, '手机游戏超话No.1');
     });
   });
 }

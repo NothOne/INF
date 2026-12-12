@@ -67,12 +67,38 @@ extension WeiboApiRelations on WeiboApi {
     return parseRelations(data, page);
   }
 
-  Future<PageResult<SuperTopic>> superTopics(String? sinceId) async {
+  Future<PageResult<SuperTopic>> superTopics(String? cursor) async {
+    if (cursor != null && cursor.startsWith('w:')) {
+      final page = int.tryParse(cursor.substring(2)) ?? 2;
+      return _followedSuperTopicsWeiboCom(page);
+    }
+    if (cursor == null) {
+      final (cookie, _) = await WeiboComSession.instance.cookie();
+      if (WeiboComSession.hasAuth(cookie)) {
+        return _followedSuperTopicsWeiboCom(1);
+      }
+    }
     final data = await _get('api/container/getIndex', query: {
       'containerid': '231093_-_chaohua',
-      'since_id': sinceId,
+      'since_id': cursor,
     });
     return parseSuperTopics(data);
+  }
+
+  /// Followed super topics via weibo.com (`ajax/profile/topicContent?tabid=231093_-_chaohua`),
+  /// which keeps `data.list` strictly to followed super topics separate from `fixedData`
+  /// recommendations.
+  Future<PageResult<SuperTopic>> _followedSuperTopicsWeiboCom(int page) async {
+    final uid = Session.instance.uid ?? '';
+    final data = await _getWeiboCom(
+      'profile/topicContent',
+      {
+        'tabid': '231093_-_chaohua',
+        'page': '$page',
+      },
+      referer: 'https://weibo.com/u/page/follow/$uid/231093_-_chaohua',
+    );
+    return parseWeiboComFollowedSuperTopics(data, page);
   }
 
   // ---- comments -----------------------------------------------------------------------------

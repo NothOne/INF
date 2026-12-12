@@ -2259,6 +2259,35 @@ List<FeedSource> parseFeedGroups(dynamic data) {
 
 final _superTopicLevel = RegExp(r'(LV\.?\s*\d+)', caseSensitive: false);
 final _superTopicFansPrefix = RegExp(r'^([0-9]+(?:\.[0-9]+)?[万亿]?粉丝)\s*');
+final _superTopicRecommendHint = RegExp(r'推荐|热门|猜你喜欢|感兴趣|发现|榜单|排行|recommend|hot', caseSensitive: false);
+
+bool _isSuperTopicRecommendGroup(Map<String, dynamic> card) {
+  final title = textOf(card['title']) ?? '';
+  final itemid = textOf(card['itemid']) ?? '';
+  if (_superTopicRecommendHint.hasMatch(title) || _superTopicRecommendHint.hasMatch(itemid)) {
+    return true;
+  }
+  final group = asList(card['card_group']);
+  if (group.isNotEmpty) {
+    final first = asMap(group.first);
+    if (first != null && intOf(first['card_type']) == 42) {
+      final header = textOf(first['desc']) ?? textOf(first['title']) ?? '';
+      if (_superTopicRecommendHint.hasMatch(header)) return true;
+    }
+  }
+  return false;
+}
+
+bool _isExplicitlyUnfollowedSuperTopicCard(Map<String, dynamic> card) {
+  final rawFollowed = card['followed'];
+  if (rawFollowed == 0 || rawFollowed == false) return true;
+  final firstBtn = asMap(asList(card['buttons']).firstOrNull);
+  final btnName = textOf(firstBtn?['name'])?.trim();
+  if (btnName == '关注' || btnName == '+关注' || btnName == '加关注') return true;
+  final btnSubType = intOf(firstBtn?['sub_type']);
+  if (textOf(firstBtn?['type']) == 'follow' && btnSubType == 0) return true;
+  return false;
+}
 
 PageResult<SuperTopic> parseSuperTopics(dynamic data) {
   final root = asMap(data);
@@ -2267,7 +2296,9 @@ PageResult<SuperTopic> parseSuperTopics(dynamic data) {
   void visit(dynamic element) {
     final card = asMap(element);
     if (card == null) return;
+    if (_isSuperTopicRecommendGroup(card)) return;
     if (intOf(card['card_type']) == 8) {
+      if (_isExplicitlyUnfollowedSuperTopicCard(card)) return;
       final name = textOf(card['title_sub']);
       if (name != null && name.isNotEmpty) {
         String? containerId;
@@ -2311,7 +2342,7 @@ PageResult<SuperTopic> parseSuperTopics(dynamic data) {
           followersLabel: desc2,
           desc: desc,
           level: level,
-          followed: intOf(card['followed']) == 1,
+          followed: intOf(card['followed']) != 0,
           checkedIn: checkedIn,
         ));
       }
@@ -2327,6 +2358,65 @@ PageResult<SuperTopic> parseSuperTopics(dynamic data) {
   final unique = topics.where((topic) => seen.add(topic.containerId ?? topic.name)).toList();
   final next = idOf(asMap(root['cardlistInfo'])?['since_id']);
   return PageResult(unique, (next != null && unique.isNotEmpty) ? next : null);
+}
+
+/// Parses `weibo.com/ajax/profile/topicContent?tabid=231093_-_chaohua`: returns strictly the
+/// account's followed super topics from `data.list` (ignoring `fixedData` recommendations).
+PageResult<SuperTopic> parseWeiboComFollowedSuperTopics(dynamic data, int page) {
+  final root = asMap(data);
+  if (root == null) return const PageResult([], null);
+  final topics = <SuperTopic>[];
+  final seen = <String>{};
+  for (final element in asList(root['list'])) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final followingRaw = item['following'];
+    if (followingRaw == false || followingRaw == 0) continue;
+    final name = textOf(item['title'])?.trim();
+    if (name == null || name.isEmpty) continue;
+    final rawId = textOf(item['oid']) ?? textOf(item['idstr']) ?? textOf(item['link']);
+    final id = (rawId != null && rawId.isNotEmpty) ? canonicalSuperTopicId(rawId) : null;
+    if (id != null && !seen.add(id)) continue;
+
+    final c1 = textOf(item['content1'])?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+    final c2 = textOf(item['content2'])?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+    String? level;
+    String? followers;
+    final descParts = <String>[];
+
+    for (final raw in [c1, c2]) {
+      if (raw.isEmpty) continue;
+      var text = raw;
+      final lv = _superTopicLevel.firstMatch(text);
+      if (lv != null && level == null) {
+        level = lv.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+        text = text.replaceFirst(lv.group(0)!, '').trim();
+      }
+      if (text.isEmpty) continue;
+      if (followers == null && text.contains('粉丝')) {
+        followers = text;
+      } else {
+        descParts.add(text);
+      }
+    }
+
+    final picRaw = textOf(item['pic']) ?? textOf(item['avatar_hd']);
+    topics.add(SuperTopic(
+      name: name,
+      iconUrl: (picRaw != null && picRaw.isNotEmpty) ? _https(picRaw) : null,
+      containerId: (id != null && id.isNotEmpty) ? id : null,
+      followersLabel: followers,
+      desc: descParts.isEmpty ? null : descParts.join(' · '),
+      level: level,
+      followed: true,
+    ));
+  }
+  final maxPage = intOf(root['max_page']);
+  final nextCursor = intOf(root['next_cursor']);
+  final hasMore = maxPage != null
+      ? page < maxPage
+      : (nextCursor != null && nextCursor != 0 && topics.isNotEmpty);
+  return PageResult(topics, hasMore ? 'w:${page + 1}' : null);
 }
 
 /// Decodes the opaque cursor string stored by [parseSuperTopicPage] back into query parameters for
@@ -2503,7 +2593,7 @@ SuperTopicDetail? parseSuperTopicExtend(dynamic data, {required String container
     final rawDesc = textOf(item['desc'])?.replaceAll(RegExp(r'\s+'), ' ').trim();
     recommends.add(SuperTopic(
       name: name,
-      iconUrl: avatarRaw != null && avatarRaw.isNotEmpty ? _secureUrl(avatarRaw) : null,
+      iconUrl: avatarRaw != null && avatarRaw.isNotEmpty ? _https(avatarRaw) : null,
       containerId: targetId,
       desc: rawDesc != null && rawDesc.isNotEmpty ? rawDesc : null,
     ));
@@ -2579,6 +2669,77 @@ PageResult<SuperTopic> parseSuperTopicList(dynamic data, int page) {
   final totalPages = intOf(root['count']);
   final hasMore = topics.isNotEmpty && (totalPages != null ? page < totalPages : false);
   return PageResult(topics, hasMore ? '${page + 1}' : null);
+}
+
+/// Parses `weibo.com/ajax_proxy/chaohua/pcmain/objs`: frequently visited super topics shown on
+/// weibo.com's home sidebar (`经常访问的超话`). Mirrors `CardVisitedSuperTopic.normalizeList`.
+List<SuperTopic> parseVisitedSuperTopics(dynamic data) {
+  final rootMap = asMap(data);
+  final inner = rootMap != null ? (rootMap['data'] ?? rootMap) : data;
+  final innerMap = asMap(inner);
+  final rawList = inner is List
+      ? inner
+      : asList(
+          innerMap?['list'] ??
+              innerMap?['items'] ??
+              innerMap?['objs'] ??
+              innerMap?['topic_list'] ??
+              innerMap?['topics'] ??
+              innerMap?['super_topics'],
+        );
+  final topics = <SuperTopic>[];
+  final seen = <String>{};
+  for (final element in rawList) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final name = (textOf(item['name']) ??
+            textOf(item['title']) ??
+            textOf(item['object_name']) ??
+            textOf(item['page_title']))
+        ?.trim();
+    if (name == null || name.isEmpty) continue;
+    final rawId = textOf(item['page_id']) ??
+        textOf(item['pageid']) ??
+        textOf(item['id']) ??
+        textOf(item['url']) ??
+        textOf(item['scheme']) ??
+        textOf(item['page_url']);
+    final id = (rawId != null && rawId.isNotEmpty) ? canonicalSuperTopicId(rawId) : null;
+    if (id != null && !seen.add(id)) continue;
+    final rawDesc = (textOf(item['desc']) ??
+            textOf(item['description']) ??
+            textOf(item['summary']) ??
+            textOf(item['subtitle']))
+        ?.replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    String? followers;
+    String? desc;
+    if (rawDesc != null && rawDesc.isNotEmpty) {
+      final match = _superTopicFansPrefix.firstMatch(rawDesc);
+      if (match != null) {
+        followers = match.group(1);
+        final rest = rawDesc.substring(match.end).trim();
+        if (rest.isNotEmpty) desc = rest;
+      } else {
+        desc = rawDesc;
+      }
+    }
+    final avatarRaw =
+        textOf(item['avatar']) ?? textOf(item['avatar_img']) ?? textOf(item['pic']) ?? textOf(item['cover']);
+    final checkedRaw = item['is_checked'];
+    final bool? checkedIn = checkedRaw is bool
+        ? checkedRaw
+        : (checkedRaw is num ? checkedRaw != 0 : null);
+    topics.add(SuperTopic(
+      name: name,
+      iconUrl: avatarRaw != null && avatarRaw.isNotEmpty ? _https(avatarRaw) : null,
+      containerId: (id != null && id.isNotEmpty) ? id : null,
+      followersLabel: followers,
+      desc: desc,
+      checkedIn: checkedIn,
+    ));
+  }
+  return topics;
 }
 
 /// Interprets the JSON envelope of `POST weibo.com/ajax_proxy/chaohua/page/checkin`.

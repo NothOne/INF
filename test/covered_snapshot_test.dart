@@ -4,8 +4,10 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'package:inf_flutter/core/liquid_glass.dart';
 import 'package:inf_flutter/core/look.dart';
+import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/widgets/covered_snapshot.dart';
+import 'package:inf_flutter/features/media/image_viewer_page.dart';
 
 class _LifecycleSpy extends StatefulWidget {
   const _LifecycleSpy({required this.label, required this.onInit, required this.onDispose});
@@ -294,5 +296,54 @@ void main() {
     expect(inits, 1);
     expect(disposes, 0);
     expect(tickerEnabled, isTrue);
+  });
+
+  testWidgets('pushing ImageViewerPage with Hero does not occlude the underlying page on offstage Frame 0',
+      (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    bool? tickerEnabled;
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: CoveredSnapshot(
+        child: Scaffold(
+          body: Builder(
+            builder: (context) {
+              tickerEnabled = TickerMode.valuesOf(context).enabled;
+              return const Center(
+                child: Hero(tag: 'img-offstage-0', child: SizedBox(width: 80, height: 80)),
+              );
+            },
+          ),
+        ),
+      ),
+    ));
+    expect(tickerEnabled, isTrue);
+
+    navigator.currentState!.push(PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (_, _, _) => const ImageViewerPage(
+        images: [Media.image('')],
+        initialIndex: 0,
+        heroTags: ['img-offstage-0'],
+      ),
+    ));
+
+    // Frame 0 lays out ImageViewerPage offstage for Hero measurement (animation temporarily reports
+    // completed); underlying page must NOT be occluded on Frame 0 or mid-flight.
+    await tester.pump();
+    expect(tickerEnabled, isTrue, reason: 'offstage Hero measurement must not occlude underlying page');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tickerEnabled, isTrue, reason: 'opening flight must keep underlying page visible');
+
+    // Once settled, opaque viewer occludes the underlying page.
+    await tester.pumpAndSettle();
+    expect(tickerEnabled, isFalse);
+
+    // Popping restores the underlying page immediately on reverse.
+    navigator.currentState!.pop();
+    await tester.pump();
+    expect(tickerEnabled, isTrue);
+    await tester.pumpAndSettle();
   });
 }

@@ -6,14 +6,52 @@ part of 'api.dart';
 /// caller already holds, while this file says which domain they belong to. The transport (`_get`,
 /// `_post`, `_dio`, `session`) stays in `api.dart`, because an extension cannot call another
 /// extension's private members.
+/// Detached parser for `m.weibo.cn/statuses/show` so `toStatus()` and the weibo.com supplement
+/// check run on the decoding isolate rather than returning the raw JSON tree to the UI isolate.
+({Status? status, bool needsSupplement}) parseMWeiboStatus(dynamic data) {
+  final parsed = toStatus(data);
+  if (parsed == null) return (status: null, needsSupplement: false);
+  final map = asMap(data);
+  return (status: parsed, needsSupplement: map != null && _needsWeiboComSupplement(map, parsed));
+}
+
+/// Detached parser for `weibo.com/ajax/statuses/show`.
+({Status? status}) parseWeiboComStatus(dynamic data) => (status: toStatus(asMap(data)));
+
+bool _needsWeiboComSupplement(Map<String, dynamic> raw, Status status) {
+  bool hasMixedOrExtra(Map<String, dynamic>? json) {
+    if (json == null) return false;
+    return (intOf(json['pic_num']) ?? 0) > 9 ||
+        asList(json['pic_ids']).length > 9 ||
+        asList(json['mix_media_ids']).isNotEmpty ||
+        boolOf(json['is_show_mixed']) ||
+        (intOf(json['mixed_count']) ?? 0) > 0;
+  }
+
+  bool hasInlinePicture(Status? s) =>
+      s != null && inlineSinaimgUrls(s.text).any((url) => (s.links[url]?.images.length ?? 0) <= 1);
+
+  bool needsVote(Status? s) => s != null && s.hasVote && s.vote == null;
+
+  return hasMixedOrExtra(raw) ||
+      hasMixedOrExtra(asMap(raw['retweeted_status'])) ||
+      hasInlinePicture(status) ||
+      hasInlinePicture(status.repostOf) ||
+      needsVote(status) ||
+      needsVote(status.repostOf);
+}
+
 extension WeiboApiStatuses on WeiboApi {
 
   Future<Status?> status(String id) async {
-    final data = await _get('statuses/show', query: {'id': id});
-    final parsed = toStatus(data);
+    final result = (await _get(
+      'statuses/show',
+      query: {'id': id},
+      parse: parseMWeiboStatus,
+    )) as ({Status? status, bool needsSupplement});
+    final parsed = result.status;
     if (parsed == null) return null;
-    final map = asMap(data);
-    if (map != null && _needsWeiboComSupplement(map, parsed)) {
+    if (result.needsSupplement) {
       final extra = await _weiboComStatus(id).catchError((Object _) => null);
       if (extra != null) return mergeStatusDetails(parsed, extra);
     }
@@ -25,14 +63,17 @@ extension WeiboApiStatuses on WeiboApi {
   /// 「查看图片」 links in repost chains to one URL. Uses the signed-in cookie when present so
   /// personal poll state (`parted`/`selected`) and non-public posts work too.
   Future<Status?> _weiboComStatus(String id) async {
-    final json = await _getWeiboComOrVisitor((cookie, xsrf) async => asMap(await _getPublic(
-          'https://weibo.com/ajax/statuses/show',
-          query: {'id': id, 'isGetLongText': 'true'},
-          cookie: cookie,
-          xsrf: xsrf,
-          whole: true,
-        )));
-    return toStatus(json);
+    final parsed = await _getWeiboComOrVisitor(
+      (cookie, xsrf) async => (await _getPublic(
+        'https://weibo.com/ajax/statuses/show',
+        query: {'id': id, 'isGetLongText': 'true'},
+        cookie: cookie,
+        xsrf: xsrf,
+        whole: true,
+        parse: parseWeiboComStatus,
+      )) as ({Status? status}),
+    );
+    return parsed.status;
   }
 
   /// Hydrates a poll card for an m.weibo.cn status stub that only carried `is_vote: 1`.
@@ -54,29 +95,6 @@ extension WeiboApiStatuses on WeiboApi {
       }
     }
     return const [];
-  }
-
-  static bool _needsWeiboComSupplement(Map<String, dynamic> raw, Status status) {
-    bool hasMixedOrExtra(Map<String, dynamic>? json) {
-      if (json == null) return false;
-      return (intOf(json['pic_num']) ?? 0) > 9 ||
-          asList(json['pic_ids']).length > 9 ||
-          asList(json['mix_media_ids']).isNotEmpty ||
-          boolOf(json['is_show_mixed']) ||
-          (intOf(json['mixed_count']) ?? 0) > 0;
-    }
-
-    bool hasInlinePicture(Status? s) =>
-        s != null && inlineSinaimgUrls(s.text).any((url) => (s.links[url]?.images.length ?? 0) <= 1);
-
-    bool needsVote(Status? s) => s != null && s.hasVote && s.vote == null;
-
-    return hasMixedOrExtra(raw) ||
-        hasMixedOrExtra(asMap(raw['retweeted_status'])) ||
-        hasInlinePicture(status) ||
-        hasInlinePicture(status.repostOf) ||
-        needsVote(status) ||
-        needsVote(status.repostOf);
   }
 
   Future<({String text, Map<String, WeiboLink> links})?> longText(String id) async {

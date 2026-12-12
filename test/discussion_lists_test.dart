@@ -331,7 +331,7 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
-  testWidgets('AppearIn skips SizeTransition and FadeTransition on liquid ultra', (tester) async {
+  testWidgets('AppearIn keeps SizeTransition without FadeTransition on liquid ultra', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
       home: const Scaffold(body: AppearIn(animate: true, child: Text('row'))),
@@ -339,7 +339,43 @@ void main() {
     await tester.pump();
 
     expect(find.text('row'), findsOneWidget);
-    expect(find.descendant(of: find.byType(AppearIn), matching: find.byType(SizeTransition)), findsNothing);
+    expect(find.descendant(of: find.byType(AppearIn), matching: find.byType(SizeTransition)), findsOneWidget);
     expect(find.descendant(of: find.byType(AppearIn), matching: find.byType(FadeTransition)), findsNothing);
+  });
+
+  testWidgets('StatusDetailPage defers DiscussionLists off Frame 0 even with cached comments', (tester) async {
+    final status = Status(
+      id: 'detail-frame0-1',
+      author: const User(id: 'u1', screenName: '甲'),
+      text: '正文内容',
+      createdAt: DateTime(2026),
+      commentsCount: 2,
+    );
+    final cached = PageResult<Comment>(
+      [
+        Comment(
+          id: 'c1',
+          statusId: status.id,
+          author: const User(id: 'u2', screenName: '乙'),
+          text: '首条缓存评论',
+          createdAt: DateTime(2026),
+        ),
+      ],
+      null,
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.classic)]),
+      home: StatusDetailPage(statusId: status.id, seed: status, cachedComments: cached),
+    ));
+
+    // Frame 0 draws the post header without building the discussion list yet.
+    expect(find.text('正文内容'), findsOneWidget);
+    expect(find.byType(DiscussionLists), findsNothing);
+
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(DiscussionLists), findsOneWidget);
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'cached_page.dart';
 import 'entities.dart';
 import 'failure.dart';
 import 'haptics.dart';
@@ -312,45 +313,54 @@ class StatusStore extends ChangeNotifier {
   }
 
   /// The whole text of a long post, fetched once per id while it is remembered (and persisted to
-  /// [PageCache] so repeat opens start with the full text on frame 0). A failure is not remembered,
-  /// so the next tap asks again; there is no retry loop, which Weibo reads as abuse.
+  /// [PageCache] so repeat opens avoid another network request without touching disk synchronously
+  /// on the UI thread). A failure is not remembered, so the next tap asks again; there is no retry
+  /// loop, which Weibo reads as abuse.
   Future<({String text, Map<String, WeiboLink> links})?> longText(String id, {int? editCount}) {
     final done = longTextNow(id, editCount: editCount);
     if (done != null) return Future.value(done);
     final pending = _longTextRequests[id];
     if (pending != null) return pending;
     final load = longTextLoader ?? WeiboApi.instance.longText;
-    return _longTextRequests[id] = load(id).then((value) {
+    return _longTextRequests[id] = _loadLongText(id, editCount: editCount, load: load).whenComplete(() {
       _longTextRequests.remove(id);
-      if (value != null) {
-        final effectiveEdit = editCount ?? Entities.instance.status(id)?.editCount;
-        _longTexts.remove(id);
-        _longTexts[id] = (text: value.text, links: value.links, editCount: effectiveEdit);
-        if (_longTexts.length > _longTextKept) _longTexts.remove(_longTexts.keys.first);
-        PageCache.instance.write(
-          _cacheScope,
-          'longtext-$id',
-          _encodeLongText(value.text, value.links, effectiveEdit),
-        );
-      }
-      return value;
-    }, onError: (Object error, StackTrace stack) {
-      _longTextRequests.remove(id);
-      Error.throwWithStackTrace(error, stack);
     });
   }
 
-  /// The whole text if it has already arrived (in memory or disk cache) for [editCount], so a page
-  /// can show it on its first frame.
-  ({String text, Map<String, WeiboLink> links})? longTextNow(String id, {int? editCount}) {
-    var entry = _longTexts[id];
-    if (entry == null) {
-      entry = _decodeLongText(PageCache.instance.read(_cacheScope, 'longtext-$id'));
-      if (entry != null) {
-        _longTexts[id] = entry;
-        if (_longTexts.length > _longTextKept) _longTexts.remove(_longTexts.keys.first);
-      }
+  Future<({String text, Map<String, WeiboLink> links})?> _loadLongText(
+    String id, {
+    required int? editCount,
+    required Future<({String text, Map<String, WeiboLink> links})?> Function(String id) load,
+  }) async {
+    final raw = await PageCache.instance.readText(_cacheScope, 'longtext-$id');
+    final cached = _decodeLongText(raw == null ? null : decodeStored(raw));
+    if (cached != null && (editCount == null || cached.editCount == null || cached.editCount == editCount)) {
+      _rememberLongText(id, cached);
+      return (text: cached.text, links: cached.links);
     }
+    final value = await load(id);
+    if (value != null) {
+      final effectiveEdit = editCount ?? Entities.instance.status(id)?.editCount;
+      _rememberLongText(id, (text: value.text, links: value.links, editCount: effectiveEdit));
+      PageCache.instance.write(
+        _cacheScope,
+        'longtext-$id',
+        _encodeLongText(value.text, value.links, effectiveEdit),
+      );
+    }
+    return value;
+  }
+
+  void _rememberLongText(String id, ({String text, Map<String, WeiboLink> links, int? editCount}) entry) {
+    _longTexts.remove(id);
+    _longTexts[id] = entry;
+    if (_longTexts.length > _longTextKept) _longTexts.remove(_longTexts.keys.first);
+  }
+
+  /// The whole text if it is already in memory for [editCount], so a page can show it on its first
+  /// frame without synchronous disk I/O or JSON decoding on the UI thread.
+  ({String text, Map<String, WeiboLink> links})? longTextNow(String id, {int? editCount}) {
+    final entry = _longTexts[id];
     if (entry == null) return null;
     if (editCount != null && entry.editCount != null && entry.editCount != editCount) return null;
     return (text: entry.text, links: entry.links);
