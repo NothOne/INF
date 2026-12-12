@@ -37,20 +37,78 @@ class CommentStore extends ChangeNotifier {
   /// top-level comment (`rootId`) they hang off.
   final Map<String, List<Comment>> _pendingReplies = {};
 
+  /// Comment ids deleted from this device during this session, filtered out of open lists until
+  /// the next refresh naturally omits them.
+  final Set<String> _deletedIds = {};
+
   /// Drops unsent/unconfirmed local comments on sign-out or account switch.
   void reset() {
-    if (_pending.isEmpty && _pendingReplies.isEmpty) return;
+    if (_pending.isEmpty && _pendingReplies.isEmpty && _deletedIds.isEmpty) return;
     _pending.clear();
     _pendingReplies.clear();
+    _deletedIds.clear();
     _changed();
   }
 
   /// Bumped when the whole set of pending comments changes, so a list can rebuild.
   final ValueNotifier<int> revision = ValueNotifier(0);
 
-  List<Comment> pendingFor(String statusId) => List.unmodifiable(_pending[statusId] ?? const []);
+  bool isDeleted(String commentId) => _deletedIds.contains(commentId);
 
-  List<Comment> pendingRepliesFor(String rootId) => List.unmodifiable(_pendingReplies[rootId] ?? const []);
+  List<Comment> pendingFor(String statusId) => List.unmodifiable([
+        for (final comment in _pending[statusId] ?? const <Comment>[])
+          if (!_deletedIds.contains(comment.id)) comment,
+      ]);
+
+  List<Comment> pendingRepliesFor(String rootId) => List.unmodifiable([
+        for (final reply in _pendingReplies[rootId] ?? const <Comment>[])
+          if (!_deletedIds.contains(reply.id)) reply,
+      ]);
+
+  /// Marks [commentId] deleted locally and removes any pending copy of it.
+  void markDeleted(String commentId, {String? statusId, String? rootId}) {
+    _deletedIds.add(commentId);
+    if (statusId != null) {
+      _pending[statusId]?.removeWhere((c) => c.id == commentId);
+      if (_pending[statusId]?.isEmpty ?? false) _pending.remove(statusId);
+    } else {
+      _pending.removeWhere((_, list) {
+        list.removeWhere((c) => c.id == commentId);
+        return list.isEmpty;
+      });
+    }
+    if (rootId != null) {
+      _pendingReplies[rootId]?.removeWhere((c) => c.id == commentId);
+      if (_pendingReplies[rootId]?.isEmpty ?? false) _pendingReplies.remove(rootId);
+    } else {
+      _pendingReplies.removeWhere((_, list) {
+        list.removeWhere((c) => c.id == commentId);
+        return list.isEmpty;
+      });
+    }
+    _changed();
+  }
+
+  /// Deletes [comment] on Weibo and hides it from open threads immediately on success.
+  /// Returns null on success or a friendly error message on failure.
+  Future<String?> delete({
+    required Comment comment,
+    required Status status,
+    String? rootId,
+  }) async {
+    try {
+      await WeiboApi.instance.deleteComment(comment.id, statusId: status.id);
+      markDeleted(comment.id, statusId: status.id, rootId: rootId);
+      if (rootId == null) {
+        StatusStore.instance.addComment(status, by: -1);
+      }
+      Haptic.success.play();
+      return null;
+    } catch (error) {
+      Haptic.error.play();
+      return Failure.from(error).message;
+    }
+  }
 
   /// Whether [comment] is a local placeholder without a server id yet.
   bool isPending(Comment comment) => comment.id.startsWith(_localPrefix);

@@ -21,6 +21,7 @@ import '../../core/touches.dart';
 import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/covered_snapshot.dart';
 import '../../core/widgets/smart_image.dart';
 import 'cast_sheet.dart';
 
@@ -52,6 +53,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       Uri.parse(clean),
       httpHeaders: weiboImageHeaders(clean),
       viewType: viewType,
+      videoPlayerOptions: videoAudioOptions(),
     );
   }
   bool _ready = false;
@@ -91,31 +93,36 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
 
   Duration? _resumedFrom;
   Timer? _resumeTimer;
+  ModalRoute<dynamic>? _route;
+  bool _occluding = false;
+  bool _startedInit = false;
+  Future<bool>? _earlyRefresh;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    Native.isPipAvailable().then((value) {
-      if (mounted) setState(() => _pipAvailable = value);
-    });
-    Native.brightness().then((value) => _brightness = value);
-    Native.volume().then((value) => _volume = value);
     final adopted = VideoSession.instance.takeForPage(_url);
     if (adopted != null) {
       // Already playing — the feed cell or the floating window had it. Carry on where it is.
       _controller = adopted..addListener(_onTick);
       _refreshed = true;
       _ready = true;
+      _startedInit = true;
       _wasPlaying = adopted.value.isPlaying;
       Native.keepScreenOn(_wasPlaying);
       if (_wasPlaying) {
         _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition());
         _scheduleHide();
       }
+      _loadDeviceControls();
     } else {
       _controller = _newController(preferredVideoView())..addListener(_onTick);
-      _initialize(resume: true);
+      // If a cached URL is already expired, run the pure async HTTP refresh in parallel with the
+      // opening fade so it finishes before ExoPlayer initializes.
+      if (signedUrlExpired(_url, DateTime.now())) {
+        _earlyRefresh = _refreshUrl();
+      }
     }
     Playback.instance.register(this, _pauseForOthers);
     // `takeForPage` released `VideoSession`'s ownership; claim it here when the adopted clip is
@@ -123,10 +130,68 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     if (adopted != null && _wasPlaying) Playback.instance.claim(this);
   }
 
+  void _loadDeviceControls() {
+    Native.isPipAvailable().then((value) {
+      if (mounted) setState(() => _pipAvailable = value);
+    });
+    Native.brightness().then((value) => _brightness = value);
+    Native.volume().then((value) => _volume = value);
+  }
+
+  void _beginColdStart() {
+    if (_startedInit || !mounted) return;
+    _startedInit = true;
+    _loadDeviceControls();
+    _initialize(resume: true);
+  }
+
   void _pauseForOthers() => _controller.pause();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (identical(route, _route)) return;
+    _route?.animation?.removeStatusListener(_onRouteStatus);
+    _clearOcclusion();
+    _route = route;
+    route?.animation?.addStatusListener(_onRouteStatus);
+    _syncOcclusion();
+    if (!_startedInit) {
+      final anim = route?.animation;
+      if (anim == null || anim.isCompleted) {
+        // Defer creating ExoPlayer / MediaCodec until after the first frame draws the cover.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _beginColdStart());
+      }
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    _syncOcclusion();
+    if (!_startedInit && status == AnimationStatus.completed) {
+      _beginColdStart();
+    }
+  }
+
+  void _syncOcclusion() {
+    final route = _route;
+    final anim = route?.animation;
+    final shouldOcclude =
+        route != null && !_pip && _dismissDy == 0 && (anim == null || anim.isCompleted);
+    if (shouldOcclude == _occluding) return;
+    _occluding = shouldOcclude;
+    if (route != null) CoveredSnapshot.setOccluded(route, shouldOcclude);
+  }
+
+  void _clearOcclusion() {
+    if (_occluding && _route != null) CoveredSnapshot.setOccluded(_route!, false);
+    _occluding = false;
+  }
+
+  @override
   void dispose() {
+    _route?.animation?.removeStatusListener(_onRouteStatus);
+    _clearOcclusion();
     WidgetsBinding.instance.removeObserver(this);
     Playback.instance.release(this);
     _hideTimer?.cancel();
@@ -170,7 +235,13 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   }
 
   Future<void> _initialize({bool resume = false}) async {
-    if (signedUrlExpired(_url, DateTime.now())) await _refreshUrl();
+    final early = _earlyRefresh;
+    if (early != null) {
+      _earlyRefresh = null;
+      await early;
+    } else if (signedUrlExpired(_url, DateTime.now())) {
+      await _refreshUrl();
+    }
     if (!mounted) return;
     final VideoPlayerController started;
     try {
@@ -184,7 +255,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       if (started != _controller) started.dispose();
       return;
     }
-    setState(() => _swapController(started));
+    _swapController(started);
     final saved = resume ? Prefs.instance.videoPosition(widget.url) : null;
     final duration = _controller.value.duration;
     if (saved != null && saved > const Duration(seconds: 3) && saved < duration - const Duration(seconds: 3)) {
@@ -197,6 +268,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     }
     setState(() => _ready = true);
     _controller.setLooping(false);
+    Playback.instance.claim(this);
     _controller.play();
     _scheduleHide();
   }
@@ -205,7 +277,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     final playing = _controller.value.isPlaying;
     if (playing == _wasPlaying) return;
     _wasPlaying = playing;
-    if (playing) Playback.instance.claim(this);
+    if (playing) {
+      Playback.instance.claim(this);
+    } else {
+      Playback.instance.paused(this);
+    }
     Native.keepScreenOn(playing);
     _saveTimer?.cancel();
     if (playing) {
@@ -254,6 +330,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
           _pip = false;
           _controls = true;
         });
+        _syncOcclusion();
       }
     } else if (_pip) {
       _controller.play();
@@ -311,6 +388,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (ok) {
       setState(() => _pip = true);
+      _syncOcclusion();
       _controller.play();
     } else {
       showMessage(context, '当前设备不支持小窗播放');
@@ -482,6 +560,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         }
       case _Drag.dismiss:
         setState(() => _dismissDy = (_dismissDy + details.delta.dy).clamp(0.0, double.infinity));
+        _syncOcclusion();
       default:
         break;
     }
@@ -496,6 +575,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       _drag = _Drag.none;
       _dismissDy = 0;
     });
+    _syncOcclusion();
     _scheduleHide();
   }
 
@@ -531,7 +611,6 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         label: '${_skipSeconds < 0 ? '−' : '+'}${_skipSeconds.abs()} 秒',
       );
     }
-    if (_boosting) return const _Hud(icon: Icons.fast_forward_rounded, label: '2× 倍速播放中');
     return null;
   }
 
@@ -620,6 +699,15 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                 ),
               ),
             if (hud != null) Positioned.fill(child: IgnorePointer(child: Center(child: hud))),
+            if (_boosting && !_pip && _dismissDy == 0)
+              Positioned(
+                top: padding.top + (barsVisible ? 52 : 12),
+                left: 0,
+                right: 0,
+                child: const IgnorePointer(
+                  child: Center(child: VideoSpeedBoostPill()),
+                ),
+              ),
             if (!_ready && !_error && !_pip)
               const Center(child: CircularProgressIndicator(color: Colors.white)),
             if (_error && !_pip)
@@ -829,6 +917,41 @@ class _Fade extends StatelessWidget {
         opacity: visible ? 1 : 0,
         duration: const Duration(milliseconds: 180),
         child: child,
+      ),
+    );
+  }
+}
+
+/// Compact top pill shown while holding down for 2× playback, kept small and away from the
+/// centre so the picture stays unobstructed.
+class VideoSpeedBoostPill extends StatelessWidget {
+  const VideoSpeedBoostPill({super.key, this.label = '2× 倍速播放中'});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.52),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.fast_forward_rounded, color: Colors.white, size: 14),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
       ),
     );
   }

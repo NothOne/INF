@@ -64,6 +64,14 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   /// 0 with the header open, 1 once only the bar and the tabs are left.
   final ValueNotifier<double> _folded = ValueNotifier(0);
 
+  /// True while the toolbar sits over the cover image (`folded < 0.6`); notifies once on crossing
+  /// instead of rebuilding the whole [SliverAppBar] and its liquid-glass actions on every pixel.
+  final ValueNotifier<bool> _overCover = ValueNotifier(true);
+
+  /// Cached local-cover existence check so `build()` never repeats synchronous `stat()` syscalls.
+  String? _checkedCoverPath;
+  bool _checkedCoverExists = false;
+
   /// Once folded away the header stays so while the posts scroll back; tapping the bar opens it.
   final ValueNotifier<bool> _locked = ValueNotifier(false);
   late final ScrollPhysics _outerPhysics = _HeaderLockPhysics(locked: () => _locked.value);
@@ -83,6 +91,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   void dispose() {
     _outer.dispose();
     _folded.dispose();
+    _overCover.dispose();
     _locked.dispose();
     _tabController.dispose();
     for (final pager in _pagers.values) {
@@ -137,8 +146,21 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     if (!_outer.hasClients) return;
     final position = _outer.position;
     final max = position.maxScrollExtent;
-    _folded.value = max <= 0 ? 0 : (position.pixels / max).clamp(0.0, 1.0);
+    final next = max <= 0 ? 0.0 : (position.pixels / max).clamp(0.0, 1.0);
+    if ((next - _folded.value).abs() > 0.001) {
+      _folded.value = next;
+      _overCover.value = next < 0.6;
+    }
     if (!_opening && !_locked.value && max > 0 && position.pixels >= max - 0.5) _locked.value = true;
+  }
+
+  String? _resolvedLocalCover(String? savedCover) {
+    if (savedCover == null) return null;
+    if (_checkedCoverPath != savedCover) {
+      _checkedCoverPath = savedCover;
+      _checkedCoverExists = File(savedCover).existsSync();
+    }
+    return _checkedCoverExists ? savedCover : null;
   }
 
   Future<void> _openHeader() async {
@@ -396,7 +418,8 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     final chrome = InfChrome.of(context);
     final top = MediaQuery.paddingOf(context).top;
     final savedCover = isSelf ? Prefs.instance.customCoverFor(profile.user.id) : null;
-    final localCover = savedCover != null && File(savedCover).existsSync() ? savedCover : null;
+    final localCover = _resolvedLocalCover(savedCover);
+    final bar = lookBarBackground(context) ?? ColoredBox(color: scheme.surface);
     final header = SizeReporter(
       onHeight: (height) {
         if (height != _headerHeight) setState(() => _headerHeight = height);
@@ -431,11 +454,37 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
         ),
       ),
     );
-    return ValueListenableBuilder<double>(
+    final title = ValueListenableBuilder<double>(
       valueListenable: _folded,
-      child: header,
-      builder: (context, folded, header) {
-        final overCover = hasCover && folded < 0.6;
+      builder: (context, folded, child) => Opacity(
+        opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
+        child: child,
+      ),
+      child: GestureDetector(
+        onTap: _openHeader,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _locked,
+          builder: (context, locked, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: Text(profile.user.screenName, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (locked) Icon(Icons.expand_more_rounded, size: 22, color: scheme.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
+    final flexibleSpace = _HeaderSpace(
+      header: header,
+      folded: _folded,
+      bar: bar,
+      barCanFade: chrome.panelsCanFade,
+      onTapBar: _openHeader,
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: _overCover,
+      builder: (context, over, _) {
+        final overCover = hasCover && over;
         final foreground = overCover ? Colors.white : scheme.onSurface;
         final icons = IconThemeData(color: foreground, shadows: overCover ? const [Shadow(color: Colors.black45, blurRadius: 6)] : null);
         return SliverAppBar(
@@ -450,22 +499,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           iconTheme: icons,
           actionsIconTheme: icons,
           systemOverlayStyle: overCover ? SystemUiOverlayStyle.light : null,
-          title: Opacity(
-            opacity: ((folded - 0.7) / 0.3).clamp(0.0, 1.0),
-            child: GestureDetector(
-              onTap: _openHeader,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _locked,
-                builder: (context, locked, _) => Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(child: Text(profile.user.screenName, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    if (locked) Icon(Icons.expand_more_rounded, size: 22, color: scheme.onSurfaceVariant),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          title: title,
           actions: chrome.barActions(context, [
             Builder(
               // The button's own context, so the menu anchors to it rather than to the page.
@@ -476,13 +510,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
               ),
             ),
           ]),
-          flexibleSpace: _HeaderSpace(
-            header: header!,
-            folded: folded,
-            bar: lookBarBackground(context) ?? ColoredBox(color: scheme.surface),
-            barCanFade: chrome.panelsCanFade,
-            onTapBar: _openHeader,
-          ),
+          flexibleSpace: flexibleSpace,
           bottom: PreferredSize(preferredSize: const Size.fromHeight(_stripHeight), child: tabs),
         );
       },
@@ -530,7 +558,7 @@ class _HeaderSpace extends StatelessWidget {
   });
 
   final Widget header;
-  final double folded;
+  final ValueListenable<double> folded;
   final Widget bar;
   final bool barCanFade;
   final VoidCallback onTapBar;
@@ -540,30 +568,36 @@ class _HeaderSpace extends StatelessWidget {
     final settings = context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>()!;
     final shift = settings.maxExtent - settings.currentExtent;
     final barHeight = settings.minExtent - _stripHeight;
-    final barShown = ((folded - 0.75) / 0.25).clamp(0.0, 1.0);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned(top: -shift, left: 0, right: 0, child: header),
-        if (barShown > 0)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: barHeight,
-            child: IgnorePointer(
-              child: barCanFade ? Opacity(opacity: barShown, child: bar) : (barShown == 1 ? bar : const SizedBox()),
-            ),
-          ),
-        if (folded > 0.95)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: barHeight,
-            child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: onTapBar),
-          ),
-      ],
+    return ValueListenableBuilder<double>(
+      valueListenable: folded,
+      child: header,
+      builder: (context, value, child) {
+        final barShown = ((value - 0.75) / 0.25).clamp(0.0, 1.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(top: -shift, left: 0, right: 0, child: child!),
+            if (barShown > 0)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: barHeight,
+                child: IgnorePointer(
+                  child: barCanFade ? Opacity(opacity: barShown, child: bar) : (barShown == 1 ? bar : const SizedBox()),
+                ),
+              ),
+            if (value > 0.95)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: barHeight,
+                child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: onTapBar),
+              ),
+          ],
+        );
+      },
     );
   }
 }

@@ -30,8 +30,8 @@ class WeiboComSession {
     Session.instance.registerAccountReset(() => _cachedCookie = '');
   }
 
-  /// Whether [cookie] carries a signed-in weibo.com session (non-empty `SUB=`).
-  static bool hasAuth(String cookie) => RegExp(r'(?:^|;\s*)SUB=[^;\s]+').hasMatch(cookie);
+  /// Whether [cookie] carries a signed-in weibo.com session (non-empty, non-visitor `SUB=`).
+  static bool hasAuth(String cookie) => RegExp(r'(?:^|;\s*)SUB=(?!_2AkM)[^;\s]+').hasMatch(cookie);
 
   /// The cookie header and its XSRF token.
   ///

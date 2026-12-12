@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -14,6 +16,7 @@ import 'core/session.dart';
 import 'core/system_bars.dart';
 import 'core/theme.dart';
 import 'core/unread_monitor.dart';
+import 'core/update_check.dart';
 import 'core/widgets/covered_snapshot.dart';
 import 'core/widgets/video_mini_window.dart';
 import 'features/login/silent_login.dart';
@@ -79,6 +82,7 @@ class _InfAppState extends State<InfApp> {
       await Session.instance.refresh();
       await SilentLogin.instance.recover();
       UnreadMonitor.instance.start();
+      UpdateChecker.instance.checkIfDue().ignore();
     });
   }
 
@@ -124,6 +128,7 @@ class _InfAppState extends State<InfApp> {
       navigatorKey: rootNavigatorKey,
       title: 'INF',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const InfScrollBehavior(),
       theme: infTheme(Brightness.light, appearance.accent, look),
       darkTheme: infTheme(Brightness.dark, appearance.accent, look),
       themeMode: appearance.mode,

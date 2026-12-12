@@ -204,7 +204,7 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
   }
 
   Widget _body(BuildContext context, List<GroupMember> shown, bool searching, double gutter) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const Center(child: LoadingFooter());
     if (_error != null) {
       return Center(child: ErrorView(error: _error, onRetry: _load));
     }

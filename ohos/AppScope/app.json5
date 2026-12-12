@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "app.inf.flutter",
     "vendor": "inf",
-    "versionCode": 90,
-    "versionName": "1.9.0",
+    "versionCode": 93,
+    "versionName": "1.9.3",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

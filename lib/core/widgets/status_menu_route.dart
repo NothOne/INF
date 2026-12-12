@@ -61,12 +61,13 @@ Future<void> showStatusMenu(
   required BuildContext anchor,
   Rect? origin,
   VoidCallback? onLongImage,
+  VoidCallback? onDeleted,
   double originRadius = 16,
   StatusMenuPlacement placement = StatusMenuPlacement.centred,
 }) {
   return showGlassActions(
     context,
-    actions: statusActions(context, status, onLongImage: onLongImage),
+    actions: statusActions(context, status, onLongImage: onLongImage, onDeleted: onDeleted),
     anchor: anchor,
     origin: origin,
     originRadius: originRadius,

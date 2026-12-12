@@ -279,7 +279,7 @@ class _GroupInfoPageState extends State<GroupInfoPage> {
                   createdAt: info?.createdAt,
                 ),
                 if (_loading)
-                  const Padding(padding: EdgeInsets.symmetric(vertical: 28), child: Center(child: CircularProgressIndicator()))
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LoadingFooter())
                 else if (_error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),

@@ -1021,6 +1021,17 @@ class _TimelineState extends State<_Timeline> {
   bool _userScrolling = false;
   final ValueNotifier<double> _resumeOpacity = ValueNotifier<double>(1.0);
 
+  /// The capsules over the list. The count drops as the reader scrolls down through new posts, so
+  /// they rebuild on their own rather than taking every row with them.
+  final ValueNotifier<_Pills> _pills = ValueNotifier((unread: 0, open: false, resume: false, resuming: false));
+
+  /// What the rows were last built from; see [_contentOf].
+  Object? _content;
+
+  /// Each row as last built, under what it was built from. A list rebuild — a page appended, a post
+  /// hidden — hands an unchanged row back as the same widget, which Flutter does not rebuild.
+  final Map<String, (Object, Widget)> _built = {};
+
   PagingController<Status>? _listening;
   final Map<String, BuildContext> _rows = {};
   DateTime _measuredAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -1036,24 +1047,56 @@ class _TimelineState extends State<_Timeline> {
     _saveTimer?.cancel();
     _savePosition();
     _resumeOpacity.dispose();
+    _pills.dispose();
     super.dispose();
   }
 
+  /// Called from build, which is about to draw whatever the new pager holds.
   void _listen(PagingController<Status>? current) {
     if (identical(current, _listening)) return;
     _listening?.removeListener(_onPager);
     _listening = current;
-    current?.addListener(_onPager);
-    _onPager();
+    _built.clear();
+    if (current == null) return;
+    current.addListener(_onPager);
+    _reading.update(current.items, current.refreshedAt, onRecenter: _recenter);
+    _syncPills();
   }
 
-  /// Hands the list to the reading position, which decides whether the centre has to move.
+  /// Hands the list to the reading position, which decides whether the centre has to move, and
+  /// rebuilds the rows only when what they show changed. A page starting to load or failing is the
+  /// footer's business, and [PagerTail] listens for that itself.
   void _onPager() {
     final current = _listening;
     if (current == null || !mounted) return;
     final moved = _reading.update(current.items, current.refreshedAt, onRecenter: _recenter);
+    _syncPills();
+    if (moved || _contentOf(current) != _content) setState(() {});
+  }
+
+  /// Everything about the pager the rows and the page's state (skeleton, error, empty) are drawn
+  /// from. A refresh that lands always moves [PagingController.refreshedAt], so a list replaced
+  /// with one of the same length still counts as changed.
+  static Object _contentOf(PagingController<Status> pager) {
+    final items = pager.items;
+    return (
+      items.length,
+      items.isEmpty ? null : items.first.id,
+      pager.refreshedAt,
+      pager.fresh,
+      items.isEmpty && pager.loading,
+      items.isEmpty ? pager.error : null,
+    );
+  }
+
+  void _syncPills() {
+    _pills.value = (
+      unread: _reading.unread,
+      open: _reading.unreadOpen,
+      resume: _reading.canResume,
+      resuming: _resuming,
+    );
     _resumeOpacity.value = _reading.resumeOpacity;
-    if (moved) setState(() {});
   }
 
   /// Scrolls so [id]'s top sits under the bar, then measures what is actually there.
@@ -1093,7 +1136,7 @@ class _TimelineState extends State<_Timeline> {
     });
     final found = id;
     if (found == null) return;
-    if (_reading.record(id: found, index: index, dy: dy)) setState(() {});
+    if (_reading.record(id: found, index: index, dy: dy)) _syncPills();
     _scheduleSave();
   }
 
@@ -1125,7 +1168,8 @@ class _TimelineState extends State<_Timeline> {
     final target = Prefs.instance.feedPosition(_sourceKey);
     if (current == null || target == null || _resuming) return;
     Haptic.selection.play();
-    setState(() => _resuming = true);
+    _resuming = true;
+    _syncPills();
     for (var page = 0; page < 10 && !current.items.any((s) => s.id == target.id); page++) {
       if (!current.hasMore) break;
       await current.loadMore();
@@ -1134,15 +1178,14 @@ class _TimelineState extends State<_Timeline> {
     }
     if (!mounted) return;
     final found = current.items.any((s) => s.id == target.id);
-    setState(() {
-      _resuming = false;
-      if (found) {
-        _reading.resumeAt(target.id, target.dy);
-      } else {
-        _reading.canResume = false;
-      }
-    });
-    _resumeOpacity.value = _reading.resumeOpacity;
+    _resuming = false;
+    if (found) {
+      // The list is laid out from another post now.
+      setState(() => _reading.resumeAt(target.id, target.dy));
+    } else {
+      _reading.canResume = false;
+    }
+    _syncPills();
     if (found) {
       _recenter(target.id, target.dy);
     } else {
@@ -1157,7 +1200,7 @@ class _TimelineState extends State<_Timeline> {
     if (ok && current.items.isNotEmpty) {
       final topId = current.items.first.id;
       setState(() => _reading.toTop(topId));
-      _resumeOpacity.value = _reading.resumeOpacity;
+      _syncPills();
       _recenter(topId, 0);
     }
     return ok;
@@ -1178,13 +1221,20 @@ class _TimelineState extends State<_Timeline> {
 
   @override
   Widget build(BuildContext context) {
+    // The pager itself is not listened to here: [_onPager] rebuilds this when the rows change, and
+    // the refresh bar below follows its loading state on its own.
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.controller, pager, Prefs.instance.blockedNotifier]),
+      animation: Listenable.merge([
+        widget.controller,
+        Prefs.instance.blockedNotifier,
+        StatusStore.instance.deletedRevision,
+      ]),
       builder: (context, _) {
         final current = pager;
         _listen(current);
-        return RefreshingBar(
-          active: current?.backgroundRefreshing ?? false,
+        return ListenableBuilder(
+          listenable: Listenable.merge([current]),
+          builder: (context, child) => RefreshingBar(active: current?.backgroundRefreshing ?? false, child: child!),
           child: StateSwitcher(child: _body(context, current)),
         );
       },
@@ -1193,7 +1243,12 @@ class _TimelineState extends State<_Timeline> {
 
   Widget _body(BuildContext context, PagingController<Status>? current) {
     if (current == null) return const StatusListSkeleton(key: ValueKey('skeleton'));
+    _content = _contentOf(current);
     final items = current.items;
+    if (_built.length > items.length + 40) {
+      final ids = {for (final status in items) status.id};
+      _built.removeWhere((id, _) => !ids.contains(id));
+    }
     if (current.loading && items.isEmpty) {
       return const StatusListSkeleton(key: ValueKey('skeleton'));
     }
@@ -1240,47 +1295,6 @@ class _TimelineState extends State<_Timeline> {
       return index == null || index < center ? null : index - center;
     }
 
-    // Two capsules at most, side by side: what arrived on top, and — when the posts being read
-    // could not be kept through the refresh — the way back down to them. The second one used to
-    // share the first one's place and was never reachable while new posts were counted.
-    final pills = <Widget>[
-      if (_reading.unread > 0)
-        _FeedPill(
-          icon: Icons.arrow_upward_rounded,
-          label: _reading.unreadOpen ? '${_reading.unread}+ 条新微博' : '${_reading.unread} 条新微博',
-          onTap: _toNewest,
-        ),
-      if (_reading.canResume)
-        ValueListenableBuilder<double>(
-          valueListenable: _resumeOpacity,
-          builder: (context, opacity, child) => Opacity(
-            opacity: _resuming ? 1.0 : opacity,
-            child: child,
-          ),
-          child: _FeedPill(
-            icon: Icons.arrow_downward_rounded,
-            label: _resuming ? '正在找…' : '上次读到',
-            onTap: _resume,
-            busy: _resuming,
-          ),
-        ),
-    ];
-    final pill = pills.isEmpty
-        ? null
-        : FittedBox(
-            key: ValueKey<String>(pills.length == 1 ? 'one' : 'two'),
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var index = 0; index < pills.length; index++) ...[
-                  if (index > 0) const SizedBox(width: 8),
-                  pills[index],
-                ],
-              ],
-            ),
-          );
-
     return Stack(
       key: const ValueKey('list'),
       children: [
@@ -1293,9 +1307,8 @@ class _TimelineState extends State<_Timeline> {
               } else if (notification is ScrollUpdateNotification) {
                 _measure();
                 if (_userScrolling && !_resuming && _reading.canResume && notification.scrollDelta != null) {
-                  final dismissed = _reading.trackResumeScroll(notification.scrollDelta!);
-                  _resumeOpacity.value = _reading.resumeOpacity;
-                  if (dismissed) setState(() {});
+                  _reading.trackResumeScroll(notification.scrollDelta!);
+                  _syncPills();
                 }
               } else if (notification is ScrollEndNotification) {
                 _userScrolling = false;
@@ -1346,18 +1359,21 @@ class _TimelineState extends State<_Timeline> {
           left: 0,
           right: 0,
           child: Center(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: SlideTransition(
-                  position: Tween<Offset>(begin: const Offset(0, -0.4), end: Offset.zero).animate(animation),
-                  child: child,
+            child: ValueListenableBuilder<_Pills>(
+              valueListenable: _pills,
+              builder: (context, pills, _) => AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: const Offset(0, -0.4), end: Offset.zero).animate(animation),
+                    child: child,
+                  ),
                 ),
+                child: _pillRow(pills) ?? const SizedBox.shrink(),
               ),
-              child: pill ?? const SizedBox.shrink(),
             ),
           ),
         ),
@@ -1365,35 +1381,90 @@ class _TimelineState extends State<_Timeline> {
     );
   }
 
-  Widget _row(BuildContext context, PagingController<Status> current, int index) {
-    final status = current.items[index];
-    if (hiddenByBlock(status)) {
-      return SizedBox.shrink(key: ValueKey(status.id));
-    }
-    return _Tracked(
-      key: ValueKey(status.id),
-      id: status.id,
-      rows: _rows,
-      child: AppearIn(
-        animate: current.fresh.contains(status.id),
-        child: Column(
-          children: [
-            if (status.id == _reading.markerId && index > 0)
-              _ReadMarker(
-                refreshing: _markerRefreshing,
-                onTap: () => _refreshFromMarker(current),
-              ),
-            PaneSelected(
-              ids: ['status:${status.id}', if (status.repostOf != null) 'status:${status.repostOf!.id}'],
-              child: buildStatusCard(context, status, heroScope: '${status.id}-$index'),
-            ),
-            const Divider(),
-          ],
+  /// Two capsules at most, side by side: what arrived on top, and — when the posts being read could
+  /// not be kept through the refresh — the way back down to them. The second one used to share the
+  /// first one's place and was never reachable while new posts were counted.
+  Widget? _pillRow(_Pills state) {
+    final pills = <Widget>[
+      if (state.unread > 0)
+        _FeedPill(
+          icon: Icons.arrow_upward_rounded,
+          label: state.open ? '${state.unread}+ 条新微博' : '${state.unread} 条新微博',
+          onTap: _toNewest,
         ),
+      if (state.resume)
+        ValueListenableBuilder<double>(
+          valueListenable: _resumeOpacity,
+          builder: (context, opacity, child) => Opacity(
+            opacity: state.resuming ? 1.0 : opacity,
+            child: child,
+          ),
+          child: _FeedPill(
+            icon: Icons.arrow_downward_rounded,
+            label: state.resuming ? '正在找…' : '上次读到',
+            onTap: _resume,
+            busy: state.resuming,
+          ),
+        ),
+    ];
+    if (pills.isEmpty) return null;
+    return FittedBox(
+      key: ValueKey<String>(pills.length == 1 ? 'one' : 'two'),
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < pills.length; index++) ...[
+            if (index > 0) const SizedBox(width: 8),
+            pills[index],
+          ],
+        ],
       ),
     );
   }
+
+  Widget _row(BuildContext context, PagingController<Status> current, int index) {
+    final status = current.items[index];
+    final hidden = StatusStore.instance.isDeleted(status.id) || hiddenByBlock(status);
+    final marker = status.id == _reading.markerId && index > 0;
+    // [context] is the sliver the row sits in: the card's taps open pages from it, so a row that
+    // moved to the other side of the centre, or into a rebuilt list, is built afresh.
+    final from = (context, status, index, hidden, marker ? _markerRefreshing : null, current.fresh.contains(status.id));
+    final cached = _built[status.id];
+    if (cached != null && cached.$1 == from) return cached.$2;
+    final Widget row;
+    if (hidden) {
+      row = SizedBox.shrink(key: ValueKey(status.id));
+    } else {
+      row = _Tracked(
+        key: ValueKey(status.id),
+        id: status.id,
+        rows: _rows,
+        child: AppearIn(
+          animate: current.fresh.contains(status.id),
+          child: Column(
+            children: [
+              if (marker)
+                _ReadMarker(
+                  refreshing: _markerRefreshing,
+                  onTap: () => _refreshFromMarker(current),
+                ),
+              PaneSelected(
+                ids: ['status:${status.id}', if (status.repostOf != null) 'status:${status.repostOf!.id}'],
+                child: buildStatusCard(context, status, heroScope: '${status.id}-$index'),
+              ),
+              const Divider(),
+            ],
+          ),
+        ),
+      );
+    }
+    _built[status.id] = (from, row);
+    return row;
+  }
 }
+
+typedef _Pills = ({int unread, bool open, bool resume, bool resuming});
 
 /// Registers its row while mounted, so the list can tell which posts are on screen.
 class _Tracked extends StatefulWidget {

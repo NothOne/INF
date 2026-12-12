@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/cached_page.dart';
@@ -84,6 +85,39 @@ void main() {
       final cache = CachedPage<int>(key: 'list', parse: parseInts);
       final page = cache.accept({'data': [9]}, isFirstPage: false);
       expect(page.items, [9]);
+    });
+  });
+
+  group('off the UI isolate', () {
+    test('a detached accept parses and stores what accept would have', () async {
+      final cache = CachedPage<int>(key: 'list', parse: parseInts);
+      final job = cache.detacher(isFirstPage: true);
+      final accepted = await Isolate.run(() => job({'data': [1, 2, 3]}));
+
+      expect(cache.attach(accepted).items, [1, 2, 3]);
+      expect(cache.read()?.items, [1, 2, 3]);
+    });
+
+    test('a large page is read back through a background isolate', () async {
+      final cache = CachedPage<int>(key: 'comments-big-0', parse: parseInts);
+      final rows = List.generate(6000, (i) => i);
+      cache.accept({'data': rows}, isFirstPage: true);
+
+      expect((await cache.readDetached())?.items, rows);
+    });
+
+    test('a comments page not in memory is read from disk without blocking', () async {
+      final cache = CachedPage<int>(key: 'comments-disk-0', parse: parseInts);
+      cache.accept({'data': [4, 5, 6]}, isFirstPage: true);
+      await PageCache.instance.flush();
+      // A fresh start: the page is on disk and nowhere else.
+      await PageCache.instance.init();
+
+      expect((await cache.readDetached())?.items, [4, 5, 6]);
+    });
+
+    test('a page nobody wrote reads back as nothing', () async {
+      expect(await CachedPage<int>(key: 'comments-none-0', parse: parseInts).readDetached(), isNull);
     });
   });
 

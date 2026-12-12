@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:crypto/crypto.dart';
@@ -7,6 +8,7 @@ import 'package:dio/dio.dart';
 
 import 'emoji.dart';
 import 'cached_page.dart';
+import 'links.dart';
 import 'models.dart';
 import 'native.dart';
 import 'parse.dart';
@@ -149,27 +151,17 @@ class WeiboApi {
 
   // ---- feeds --------------------------------------------------------------------------------
 
-  PageResult<Status> _parseFeed(FeedKind kind, dynamic data, int page) => switch (kind) {
-        FeedKind.all ||
-        FeedKind.followingAll ||
-        FeedKind.special ||
-        FeedKind.group ||
-        FeedKind.circle ||
-        FeedKind.private =>
-          parseFriendsFeed(data),
-        _ => parseContainerStatuses(data, page),
-      };
+  Future<dynamic> _listFeed(String path, String? cursor, Map<String, dynamic>? params, _BodyParser parse) =>
+      _get(path, query: {...?params, 'max_id': cursor}, emptyIsOk: true, parse: parse);
 
-  Future<dynamic> _listFeed(String path, String? cursor, [Map<String, dynamic>? params]) =>
-      _get(path, query: {...?params, 'max_id': cursor}, emptyIsOk: true);
-
-  Future<dynamic> _cardFeed(String containerId, int page) => _get(
+  Future<dynamic> _cardFeed(String containerId, int page, _BodyParser parse) => _get(
         'api/container/getIndex',
         query: {
           'containerid': containerId,
           if (page > 1) 'page': page.toString(),
         },
         emptyIsOk: true,
+        parse: parse,
       );
 
   // ---- statuses -----------------------------------------------------------------------------
@@ -256,12 +248,15 @@ class WeiboApi {
 
   // ---- notifications and messages -----------------------------------------------------------
 
+  /// [parse], when given, turns the answer's payload into what the call returns, on the same
+  /// isolate that decoded it; see [_readBody].
   Future<dynamic> _get(
     String path, {
     Map<String, dynamic>? query,
     bool emptyIsOk = false,
     String? referer,
     bool returnRoot = false,
+    _BodyParser? parse,
   }) async {
     try {
       final params = <String, String>{};
@@ -273,7 +268,7 @@ class WeiboApi {
         queryParameters: params.isEmpty ? null : params,
         options: Options(headers: referer == null ? null : {'Referer': referer}),
       );
-      return _decodeEnvelope(response, emptyIsOk, returnRoot: returnRoot);
+      return await _decodeEnvelope(response, emptyIsOk, returnRoot: returnRoot, parse: parse);
     } on DioException catch (error) {
       throw _dioError(error);
     }
@@ -289,6 +284,7 @@ class WeiboApi {
     String? cookie,
     String? xsrf,
     bool whole = false,
+    _BodyParser? parse,
   }) async {
     try {
       final response = await _publicDio.get(
@@ -300,22 +296,29 @@ class WeiboApi {
           'X-XSRF-TOKEN': ?xsrf,
         }),
       );
-      return _publicEnvelope(response, whole);
+      return await _publicEnvelope(response, whole, parse: parse);
     } on DioException catch (error) {
       throw _dioError(error);
     }
   }
 
-  dynamic _publicEnvelope(Response response, bool whole) {
+  Future<dynamic> _publicEnvelope(
+    Response response,
+    bool whole, {
+    bool allowMissingOk = false,
+    _BodyParser? parse,
+  }) async {
     final status = response.statusCode ?? 0;
-    final body = response.data;
-    final Map<String, dynamic>? map;
-    try {
-      map = asMap(body is String ? jsonDecode(body) : body);
-    } on FormatException {
+    final read = await _read(
+      response.data as String,
+      parse: parse == null || status >= 400 ? null : _publicPayload(parse, whole),
+    );
+    if (read.unparsable) {
       if (status >= 400) throw ApiException('HTTP $status');
       throw ApiException('接口返回格式错误', kind: FailureKind.parse);
     }
+    if (read.parsed != null) return read.parsed;
+    final map = asMap(read.root);
     // weibo.com refuses with the sentence in the body even when the status is 400 — the edit check
     // answers `{"ok":0,"message":"not your own weibo!"}` that way — so read the body first.
     if (status >= 400) {
@@ -323,18 +326,16 @@ class WeiboApi {
         textOf(map?['message']) ?? textOf(map?['msg']) ?? textOf(map?['error']) ?? 'HTTP $status',
       );
     }
-    // weibo.com answers {ok: 1}, m.s.weibo.com {code: "100000"}; passport's {retcode} is read
-    // by its parser, since a QR code still waiting for its scan is an answer too.
     if (map != null && intOf(map['ok']) == -100) {
       throw LoginRequiredException(textOf(map['url']));
     }
-    final passport = map != null && map.containsKey('retcode');
-    if (map == null || (!passport && intOf(map['ok']) != 1 && textOf(map['code']) != '100000')) {
+    if (map == null || !_publicOk(map, allowMissingOk: allowMissingOk)) {
       throw ApiException(
         textOf(map?['msg']) ?? textOf(map?['message']) ?? textOf(map?['error']) ?? '接口返回格式错误',
       );
     }
-    return whole ? map : map['data'];
+    final data = whole ? map : map['data'];
+    return parse == null ? data : parse(data);
   }
 
   /// weibo.com as the signed-in account: the WebView's weibo.com cookies, which the passport
@@ -344,6 +345,7 @@ class WeiboApi {
     Map<String, String> query, {
     required String referer,
     bool whole = false,
+    _BodyParser? parse,
   }) async {
     final (cookie, xsrf) = await WeiboComSession.instance.cookie();
     return _getPublic(
@@ -353,6 +355,7 @@ class WeiboApi {
       cookie: cookie,
       xsrf: xsrf,
       whole: whole,
+      parse: parse,
     );
   }
 
@@ -372,7 +375,12 @@ class WeiboApi {
   }
 
   /// weibo.com's JSON writes check `X-XSRF-TOKEN` against the `XSRF-TOKEN` cookie.
-  Future<dynamic> _postWeiboCom(String path, Map<String, Object> body, {required String referer}) async {
+  Future<dynamic> _postWeiboCom(
+    String path,
+    Map<String, Object> body, {
+    required String referer,
+    bool allowMissingOk = false,
+  }) async {
     final (cookie, xsrf) = await WeiboComSession.instance.cookie();
     try {
       final response = await _publicDio.post(
@@ -389,7 +397,7 @@ class WeiboApi {
           },
         ),
       );
-      return _publicEnvelope(response, true);
+      return await _publicEnvelope(response, true, allowMissingOk: allowMissingOk);
     } on DioException catch (error) {
       throw _dioError(error);
     }
@@ -417,7 +425,7 @@ class WeiboApi {
           },
         ),
       );
-      return _publicEnvelope(response, true);
+      return await _publicEnvelope(response, true);
     } on DioException catch (error) {
       throw _dioError(error);
     }
@@ -446,6 +454,101 @@ class WeiboApi {
       } on FormatException {
         throw ApiException('接口返回格式错误', kind: FailureKind.parse);
       }
+    } on DioException catch (error) {
+      throw _dioError(error);
+    }
+  }
+
+  /// GET against weibo.com's `ajax_proxy/*` super-topic endpoints.
+  ///
+  /// Works both signed in (attaching the weibo.com cookie + XSRF for personalised follow/check-in
+  /// state) and anonymously. Responses do not use the `{ok: 1, data: ...}` envelope: `chaohua/page`
+  /// returns `{items, header, channelInfo, moreInfo}` directly, while `chaohua/page/extend` returns
+  /// `{code: 10000, ...}`. Large pages are decoded and parsed off the UI isolate via [_read].
+  Future<dynamic> _getChaohua(
+    String path,
+    Map<String, String> query, {
+    required String referer,
+    _BodyParser? parse,
+  }) async {
+    final (cookie, xsrf) = await WeiboComSession.instance.cookie();
+    final authed = WeiboComSession.hasAuth(cookie);
+    try {
+      final response = await _publicDio.get(
+        'https://weibo.com/ajax_proxy/$path',
+        queryParameters: query,
+        options: Options(headers: {
+          'Referer': referer,
+          'X-Requested-With': 'XMLHttpRequest',
+          'client-version': 'v2.47.42',
+          if (authed) 'Cookie': cookie,
+          if (authed && xsrf.isNotEmpty) 'X-XSRF-TOKEN': xsrf,
+        }),
+      );
+      final status = response.statusCode ?? 0;
+      final read = await _read(
+        response.data as String,
+        parse: parse == null || status >= 400 ? null : _chaohuaPayload(parse),
+      );
+      if (read.unparsable) {
+        if (status >= 400) throw ApiException('HTTP $status');
+        throw ApiException('接口返回格式错误', kind: FailureKind.parse);
+      }
+      if (read.parsed != null) return read.parsed;
+      final map = asMap(read.root);
+      if (status >= 400) {
+        throw ApiException(textOf(map?['msg']) ?? textOf(map?['message']) ?? 'HTTP $status');
+      }
+      final code = intOf(map?['code']);
+      if (code == 100003) throw LoginRequiredException(null);
+      if (code != null && code != 10000 && code != 100000) {
+        throw ApiException(textOf(map?['msg']) ?? textOf(map?['message']) ?? '超话接口错误（$code）', code: code);
+      }
+      return parse == null ? map : parse(map);
+    } on DioException catch (error) {
+      throw _dioError(error);
+    }
+  }
+
+  /// Form-encoded POST against weibo.com's `ajax_proxy/*` super-topic write endpoints (check-in,
+  /// follow, unfollow). Returns the raw JSON map so callers can inspect `code` (`100000`, `10000`,
+  /// `382004`, `100003`).
+  Future<Map<String, dynamic>?> _postChaohua(
+    String path,
+    Map<String, String> fields, {
+    required String referer,
+  }) async {
+    final (cookie, xsrf) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) {
+      throw ApiException('该操作需要 weibo.com 登录态，请在「我的」重新登录一次微博');
+    }
+    try {
+      final response = await _publicDio.post(
+        'https://weibo.com/ajax_proxy/$path',
+        data: fields,
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            'Referer': referer,
+            'Origin': 'https://weibo.com',
+            'X-Requested-With': 'XMLHttpRequest',
+            'client-version': 'v2.47.42',
+            'Cookie': cookie,
+            if (xsrf.isNotEmpty) 'X-XSRF-TOKEN': xsrf,
+          },
+        ),
+      );
+      final status = response.statusCode ?? 0;
+      final read = await _read(response.data as String);
+      if (read.unparsable) {
+        if (status >= 400) throw ApiException('HTTP $status');
+        throw ApiException('接口返回格式错误', kind: FailureKind.parse);
+      }
+      final map = asMap(read.root);
+      if (status >= 400) {
+        throw ApiException(textOf(map?['msg']) ?? textOf(map?['message']) ?? 'HTTP $status');
+      }
+      return map;
     } on DioException catch (error) {
       throw _dioError(error);
     }
@@ -505,7 +608,7 @@ class WeiboApi {
           },
         ),
       );
-      return _decodeEnvelope(response, false);
+      return await _decodeEnvelope(response, false);
     } on DioException catch (error) {
       throw _dioError(error);
     }
@@ -537,33 +640,37 @@ class WeiboApi {
           'Referer': ?referer,
         }),
       );
-      return _decodeEnvelope(response, false);
+      return await _decodeEnvelope(response, false);
     } on DioException catch (error) {
       throw _dioError(error);
     }
   }
 
-  dynamic _decodeEnvelope(Response response, bool emptyIsOk, {bool returnRoot = false}) {
+  Future<dynamic> _decodeEnvelope(
+    Response response,
+    bool emptyIsOk, {
+    bool returnRoot = false,
+    _BodyParser? parse,
+  }) async {
     final status = response.statusCode ?? 0;
     if (status >= 400) {
       throw ApiException('HTTP $status');
     }
-    final body = response.data;
-    dynamic root;
-    if (body is String) {
-      try {
-        root = jsonDecode(body);
-      } catch (_) {
-        throw LoginRequiredException(null, true);
-      }
-    } else {
-      root = body;
-    }
-    final map = asMap(root);
+    final read = await _read(
+      response.data as String,
+      emoji: true,
+      parse: parse == null ? null : _weiboPayload(parse, returnRoot),
+    );
+    if (read.unparsable) throw LoginRequiredException(null, true);
+    EmojiStore.instance.learn(read.emoji);
+    if (read.parsed != null) return read.parsed;
+    final map = asMap(read.root);
     if (map == null) throw ApiException('接口返回格式错误', kind: FailureKind.parse);
-    EmojiStore.instance.learn(collectEmoji(map));
     final envelope = parseWeiboResult(map);
-    if (envelope.isOk) return returnRoot ? map : envelope.data;
+    if (envelope.isOk) {
+      final data = returnRoot ? map : envelope.data;
+      return parse == null ? data : parse(data);
+    }
     if (envelope.needsLogin) {
       session.onLoginRequired();
       throw LoginRequiredException(envelope.loginUrl);
@@ -573,7 +680,7 @@ class WeiboApi {
       throw CaptchaRequiredException(envelope.message ?? '需要完成安全验证', captchaId: captchaId);
     }
     final code = envelope.errno ?? envelope.ok;
-    if (emptyIsOk && (code == 0 || code == 100011)) return null;
+    if (emptyIsOk && (code == 0 || code == 100011)) return parse?.call(null);
     throw ApiException(envelope.message ?? '微博接口错误（$code）', code: code);
   }
 
@@ -647,6 +754,84 @@ class WeiboApi {
     final items = await fetch(page.toString());
     return PageResult(items, items.isEmpty ? null : (page + 1).toString());
   }
+}
+
+/// What a caller makes of an answer's payload. It runs on whichever isolate decoded the body, so it
+/// has to be built where it captures only plain data — a top-level function or a [CachedPage]
+/// method. A closure written inside a [WeiboApi] method can share a context with one that holds the
+/// api, and the api's Dio cannot cross to another isolate.
+typedef _BodyParser = Object? Function(dynamic data);
+
+/// Below this a body is read where it arrived: starting an isolate costs more than it saves. A page
+/// of posts or comments runs 30–300 KB; a write's answer, a few hundred bytes.
+const _detachedBodyLength = 16 * 1024;
+
+/// A body off the wire. [parsed] is the caller's parser's result for a successful answer, and then
+/// [root] is left out, so a page coming back from the background isolate does not drag the whole
+/// JSON tree with it. A refusal or a login wall comes back as [root] for the UI isolate to read.
+typedef _Read = ({Object? root, Object? parsed, Map<String, String> emoji, bool unparsable});
+
+typedef _ReadJob = ({String body, bool emoji, Object? Function(Object? root)? parse});
+
+/// Decoding a page, walking it for emoji, parsing it and encoding it for the cache add up to tens
+/// of milliseconds on a phone. On the UI isolate they land on whatever frame the answer arrives in:
+/// mid-scroll for the next page of a feed, mid-push for a post's comments.
+Future<_Read> _read(String body, {bool emoji = false, Object? Function(Object? root)? parse}) {
+  final job = (body: body, emoji: emoji, parse: parse);
+  if (body.length < _detachedBodyLength) return Future.value(_readBody(job));
+  return Isolate.run(() => _readBody(job), debugName: 'read');
+}
+
+_Read _readBody(_ReadJob job) {
+  final Object? root;
+  try {
+    root = jsonDecode(job.body);
+  } on FormatException {
+    return (root: null, parsed: null, emoji: const {}, unparsable: true);
+  }
+  final parsed = job.parse?.call(root);
+  return (
+    root: parsed == null ? root : null,
+    parsed: parsed,
+    emoji: job.emoji ? collectEmoji(root) : const {},
+    unparsable: false,
+  );
+}
+
+/// [parse] for an m.weibo.cn answer, run only on an `ok: 1` envelope so that anything else reaches
+/// [WeiboApi._decodeEnvelope] whole.
+Object? Function(Object? root) _weiboPayload(_BodyParser parse, bool returnRoot) => (root) {
+      final envelope = parseWeiboResult(root);
+      if (!envelope.isOk) return null;
+      return parse(returnRoot ? asMap(root) : envelope.data);
+    };
+
+/// [parse] for a weibo.com answer, run only on one [_publicOk] accepts.
+Object? Function(Object? root) _publicPayload(_BodyParser parse, bool whole) => (root) {
+      final map = asMap(root);
+      if (map == null || !_publicOk(map)) return null;
+      return parse(whole ? map : map['data']);
+    };
+
+/// [parse] for an `ajax_proxy/chaohua/*` answer, run only when there is no error `code`.
+Object? Function(Object? root) _chaohuaPayload(_BodyParser parse) => (root) {
+      final map = asMap(root);
+      if (map == null) return null;
+      final code = intOf(map['code']);
+      if (code != null && code != 10000 && code != 100000) return null;
+      return parse(map);
+    };
+
+/// weibo.com answers {ok: 1}, m.s.weibo.com {code: "100000"}; passport's {retcode} is read by its
+/// parser, since a QR code still waiting for its scan is an answer too.
+bool _publicOk(Map<String, dynamic> map, {bool allowMissingOk = false}) {
+  if (intOf(map['ok']) == -100) return false;
+  if (map.containsKey('retcode')) return true;
+  // `statuses/destroy` on weibo.com may return HTTP 200 with the deleted status object and omit `ok`.
+  if (allowMissingOk && !map.containsKey('ok') && (map.containsKey('id') || map.containsKey('idstr'))) {
+    return true;
+  }
+  return intOf(map['ok']) == 1 || textOf(map['code']) == '100000';
 }
 
 /// The containerid for a topic search. A blank keyword asks for the hashtag stream; a keyword

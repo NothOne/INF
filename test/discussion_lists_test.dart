@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/paging.dart';
 import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/widgets/comment_sheet.dart';
 import 'package:inf_flutter/core/widgets/comment_tile.dart';
+import 'package:inf_flutter/core/widgets/common.dart';
 import 'package:inf_flutter/core/widgets/detail_bottom_bar.dart';
 import 'package:inf_flutter/core/widgets/status_card_host.dart';
+import 'package:inf_flutter/core/widgets/transitions.dart';
 import 'package:inf_flutter/features/detail/discussion_lists.dart';
 import 'package:inf_flutter/features/detail/status_detail_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -232,5 +237,109 @@ void main() {
     expect(find.byType(CommentSheet), findsNothing);
     final page = tester.widget<StatusDetailPage>(find.byType(StatusDetailPage));
     expect(page.jumpToComments, isTrue);
+  });
+
+  testWidgets('liquid style uses calm text instead of a 120Hz spinner while initial comments load', (tester) async {
+    final gate = Completer<PageResult<Comment>>();
+    final pager = PagingController<Comment>(
+      fetch: (_) => gate.future,
+      id: (item) => item.id,
+    )..refresh();
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: Scaffold(
+        body: DiscussionLists(
+          status: post(),
+          comments: pager,
+          reposts: PagingController<Status>(
+            fetch: (_) async => const PageResult([], null),
+            id: (status) => status.id,
+          ),
+          byTime: false,
+          onSort: (_) {},
+          showingReposts: false,
+          onShowReposts: () {},
+          onShowComments: () {},
+          onComment: (_) {},
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('正在加载评论…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    gate.complete(const PageResult([], null));
+    await tester.pump();
+    pager.dispose();
+  });
+
+  testWidgets('multi-image StatusCard on detail page omits the inline 保存全部 button', (tester) async {
+    final multi = Status(
+      id: '202',
+      author: const User(id: 'u1', screenName: '甲'),
+      text: '多图正文',
+      createdAt: DateTime(2026),
+      media: const [Media.image(''), Media.image(''), Media.image('')],
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Builder(
+            builder: (context) => buildStatusCard(context, multi, heroScope: 'multi', detail: true),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.textContaining('保存全部'), findsNothing);
+  });
+
+  testWidgets('SkeletonPulse and LoadingFooter avoid 120Hz body animations under liquid glass', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: const Scaffold(
+        body: Column(
+          children: [
+            SkeletonPulse(child: Text('skeleton')),
+            LoadingFooter(),
+          ],
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.descendant(of: find.byType(SkeletonPulse), matching: find.byType(FadeTransition)), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('加载中…'), findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.classic)]),
+      home: const Scaffold(
+        body: Column(
+          children: [
+            SkeletonPulse(child: Text('skeleton')),
+            LoadingFooter(),
+          ],
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.descendant(of: find.byType(SkeletonPulse), matching: find.byType(FadeTransition)), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('AppearIn skips SizeTransition and FadeTransition on liquid ultra', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: const Scaffold(body: AppearIn(animate: true, child: Text('row'))),
+    ));
+    await tester.pump();
+
+    expect(find.text('row'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AppearIn), matching: find.byType(SizeTransition)), findsNothing);
+    expect(find.descendant(of: find.byType(AppearIn), matching: find.byType(FadeTransition)), findsNothing);
   });
 }

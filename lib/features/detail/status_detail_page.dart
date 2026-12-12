@@ -35,11 +35,16 @@ class StatusDetailPage extends StatefulWidget {
     super.key,
     required this.statusId,
     this.seed,
+    this.cachedComments,
     this.jumpToComments = false,
   });
 
   final String statusId;
   final Status? seed;
+
+  /// The first page of hot comments from last time, read before the push (see `openStatus`) so the
+  /// page opens on the discussion without touching the disk or parsing on its first frame.
+  final PageResult<Comment>? cachedComments;
 
   /// When opened from a feed card's comment button on a post that already has comments, scroll
   /// straight to the comment header so the discussion shows first.
@@ -93,8 +98,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       return page;
     },
     id: (comment) => comment.id,
-    // The first page from last time, so the page opens on the discussion instead of a skeleton.
-  )..seed(WeiboApi.instance.cachedComments(widget.statusId, byTime: sort == CommentSort.time));
+  );
 
   @override
   void initState() {
@@ -111,7 +115,8 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
         if (_long != null) _status = _withLongText(seed);
       }
     }
-    _comments = _commentsPager(_sort);
+    // The first page from last time, so the page opens on the discussion instead of a skeleton.
+    _comments = _commentsPager(_sort)..seed(widget.cachedComments);
     _reposts = PagingController<Status>(
       fetch: (cursor) => WeiboApi.instance.reposts(widget.statusId, cursor),
       id: (status) => status.id,
@@ -185,7 +190,19 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       if (status != AnimationStatus.completed && status != AnimationStatus.dismissed) return;
       animation.removeStatusListener(listener);
       _waiting.removeWhere((entry) => entry.$2 == listener);
-      if (mounted && status == AnimationStatus.completed) apply();
+      if (mounted && status == AnimationStatus.completed) {
+        // The frame the push settles in gives the glass its frost back, and the one after it builds
+        // the comments that waited on RouteTransitionGate; the post and its counts go a frame
+        // later still, so no two of these share a frame.
+        final binding = WidgetsBinding.instance;
+        binding.addPostFrameCallback((_) {
+          binding
+            ..addPostFrameCallback((_) {
+              if (mounted) apply();
+            })
+            ..scheduleFrame();
+        });
+      }
     };
     animation.addStatusListener(listener);
     _waiting.add((animation, listener));
@@ -203,6 +220,11 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
     });
     next.refresh();
     previous.disposeDeferred();
+    // Seeding is a no-op once the refresh has landed, and the pager is gone if the order changed
+    // again before the cache was read.
+    WeiboApi.instance.cachedComments(widget.statusId, byTime: sort == CommentSort.time).then((page) {
+      if (mounted && identical(_comments, next)) next.seed(page);
+    });
   }
 
   void _showReposts(bool value) {
@@ -228,17 +250,14 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       final status = await WeiboApi.instance.status(widget.statusId);
       if (status == null) throw ApiException('这条微博不存在或已被删除');
       if (!mounted) return;
-      // Filed with a notification: the card this page grew out of reads [Entities] for its counts,
-      // so filing silently left it showing the numbers it was tapped with until something else
-      // rebuilt it. `_withLongText` below cannot wake it: by then the post is already stored and
-      // `remember` sees an identical copy.
-      StatusStore.instance.remember(status, notify: true);
-      StatusStore.instance.recordViewed(status, enabled: Prefs.instance.recordHistory);
-      // A skeleton has to be replaced at once; only text changing on a page that already has some
-      // waits, as that is what makes the copy jump while it is still growing out of the card.
+      // Hold Entities notification, viewed-history persistence and setState until the push
+      // transition settles: waking StatusStore mid-flight rebuilds both this page (including its
+      // liquid-glass bottom bar) and the feed card underneath while they are still animating.
       _whenSettled(() {
+        final settled = _withLongText(status, notify: true);
+        StatusStore.instance.recordViewed(status, enabled: Prefs.instance.recordHistory);
         setState(() {
-          _status = _withLongText(status, notify: true);
+          _status = settled;
           _loading = false;
           _error = null;
         });
@@ -339,6 +358,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
                       applied ?? status,
                       anchor: buttonContext,
                       onLongImage: () => openLongImage(context, status),
+                      onDeleted: () => Navigator.of(context).maybePop(),
                       originRadius: 20,
                       // A bar's `⋯` opens its menu against its own corner, not in the middle of
                       // the page: the button is where the finger is.
@@ -425,10 +445,10 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
                     status,
                     heroScope: status.id,
                     detail: true,
-                    saveAllButton: true,
                     detailStatusId: status.id,
                     onToggleLike: _toggleLike,
                     onLongImage: () => openLongImage(context, status),
+                    onDeleted: () => Navigator.of(context).maybePop(),
                   ),
                 ),
               ),

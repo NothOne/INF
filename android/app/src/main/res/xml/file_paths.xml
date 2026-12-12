@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Matches TempFiles.folder (`getTemporaryDirectory()/inf-temp`) for APK installs. -->
+    <cache-path name="inf-temp" path="inf-temp/" />
+</paths>

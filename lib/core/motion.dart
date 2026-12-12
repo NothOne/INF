@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'look.dart';
 import 'prefs.dart' show MotionSpeed;
@@ -108,6 +109,43 @@ Future<T?> showActionSheet<T>({
   );
 }
 
+/// The app's scrolling: Material's, with a fling that carries a little further on the platforms
+/// that clamp (Android, HarmonyOS). iOS keeps its own bouncing physics.
+class InfScrollBehavior extends MaterialScrollBehavior {
+  const InfScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    final physics = super.getScrollPhysics(context);
+    return physics is ClampingScrollPhysics
+        ? const InfFlingPhysics(parent: RangeMaintainingScrollPhysics())
+        : physics;
+  }
+}
+
+/// [ClampingScrollPhysics] with less friction on the fling. Android's 0.015 stops a feed fling
+/// sooner than reading a long list wants; 0.0125 runs about 14% further, and as much longer.
+class InfFlingPhysics extends ClampingScrollPhysics {
+  const InfFlingPhysics({super.parent});
+
+  static const double friction = 0.0125;
+
+  @override
+  InfFlingPhysics applyTo(ScrollPhysics? ancestor) => InfFlingPhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    final simulation = super.createBallisticSimulation(position, velocity);
+    if (simulation is! ClampingScrollSimulation) return simulation;
+    return ClampingScrollSimulation(
+      position: simulation.position,
+      velocity: simulation.velocity,
+      friction: friction,
+      tolerance: simulation.tolerance,
+    );
+  }
+}
+
 /// Runs [action] once the route is on screen; used by the shared-element pages.
 void afterFrame(VoidCallback action) {
   WidgetsBinding.instance.addPostFrameCallback((_) => action());
@@ -124,6 +162,9 @@ abstract final class RouteTransitionGate {
   static final Set<Object> _active = {};
   static Completer<void>? _idle;
 
+  /// The last transition has settled and the frame it settled in has not finished yet.
+  static bool _settling = false;
+
   /// Upper bound on how long a data commit will wait for a route transition to settle, so an
   /// interrupted or held interactive back gesture can never stall a load.
   static const Duration _maxWait = Duration(milliseconds: 550);
@@ -132,18 +173,25 @@ abstract final class RouteTransitionGate {
 
   static void mark(Object token, bool moving) {
     final changed = moving ? _active.add(token) : _active.remove(token);
-    if (!changed) return;
-    if (_active.isEmpty) {
-      final completer = _idle;
-      _idle = null;
-      if (completer != null && !completer.isCompleted) completer.complete();
-    }
+    if (!changed || _active.isNotEmpty || _settling) return;
+    // The frame a transition settles in is the one CoveredSnapshot gives the glass its frost back
+    // in; what waited for the transition is built on the frame after it rather than on top of it.
+    _settling = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        _settling = false;
+        if (_active.isNotEmpty) return;
+        final completer = _idle;
+        _idle = null;
+        if (completer != null && !completer.isCompleted) completer.complete();
+      })
+      ..ensureVisualUpdate();
   }
 
-  /// Returns `null` synchronously when idle; otherwise a bounded [Future] that completes as soon
-  /// as all active route transitions settle.
+  /// Returns `null` synchronously when idle; otherwise a bounded [Future] that completes once all
+  /// active route transitions have settled and the frame they settled in is over.
   static Future<void>? waitUntilIdle() {
-    if (_active.isEmpty) return null;
+    if (_active.isEmpty && !_settling) return null;
     final completer = _idle ??= Completer<void>();
     return completer.future.timeout(_maxWait, onTimeout: () {});
   }
@@ -151,6 +199,7 @@ abstract final class RouteTransitionGate {
   @visibleForTesting
   static void reset() {
     _active.clear();
+    _settling = false;
     final completer = _idle;
     _idle = null;
     if (completer != null && !completer.isCompleted) completer.complete();

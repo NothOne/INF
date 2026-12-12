@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -7,24 +8,32 @@ import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart' show DownloadProgress, FileInfo;
 import 'package:video_player/video_player.dart';
 
+import '../../core/api.dart';
 import '../../core/haptics.dart';
 import '../../core/image_cache.dart';
 import '../../core/image_url.dart';
+export '../../core/image_url.dart' show viewerDecodeWidth;
 import '../../core/media_save.dart';
 import '../../core/models.dart';
 import '../../core/native.dart';
+import '../../core/navigation.dart';
+import '../../core/playback.dart';
+import '../../core/prefs.dart';
 import '../../core/share.dart';
 import '../../core/system_bars.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
+import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/covered_snapshot.dart';
 import '../../core/widgets/image_actions.dart';
 import '../../core/widgets/image_grid.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/viewer_hero.dart';
+import 'video_page.dart' show VideoSpeedBoostPill;
 
 class ImageViewerPage extends StatefulWidget {
   const ImageViewerPage({
@@ -34,8 +43,10 @@ class ImageViewerPage extends StatefulWidget {
     required this.heroTags,
     this.moreImages,
     this.barLock,
+    this.statusId,
   });
 
+  /// All media pages in the post's order (pictures and videos alike).
   final List<Media> images;
   final int initialIndex;
 
@@ -49,6 +60,9 @@ class ImageViewerPage extends StatefulWidget {
   /// Token returned by [SystemBars.lockFor] so a delayed release never unlocks a newer viewer.
   final int? barLock;
 
+  /// Post id used to refresh expired video CDN signatures inside mixed image/video posts.
+  final String? statusId;
+
   @override
   State<ImageViewerPage> createState() => _ImageViewerPageState();
 }
@@ -58,32 +72,38 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   late List<String?> _heroTags = widget.heroTags;
   late final PageController _pages = PageController(initialPage: widget.initialIndex);
   late int _index = widget.initialIndex;
+  late final ValueNotifier<int> _pageIndex = ValueNotifier<int>(widget.initialIndex);
   bool _saving = false;
   bool _sharing = false;
   bool _pagingLocked = false;
-
-  /// Share and download hide on a short tap and come back on the next one.
-  bool _tools = true;
 
   /// Pages switched to the original upload, by index.
   final Map<int, String> _originals = {};
   int? _loadingOriginal;
   double? _originalProgress;
 
-  /// 1 at rest, falling toward 0 as the picture is dragged away; only the backdrop and chrome
+  /// 1 at rest, falling toward 0 as the picture is dragged away; only the backdrop and overlays
   /// listen, so a drag does not rebuild the pager.
   final ValueNotifier<double> _backdrop = ValueNotifier<double>(1);
+
+  /// Shown briefly while swiping between pages and hidden automatically once settled, so opening
+  /// a picture starts completely unobstructed.
+  final ValueNotifier<bool> _counterVisible = ValueNotifier<bool>(false);
+  Timer? _counterHideTimer;
 
   /// Bumped by the 实况 chip; the visible live page plays its clip again.
   final ValueNotifier<int> _liveReplay = ValueNotifier<int>(0);
   final ValueNotifier<bool> _livePlaying = ValueNotifier<bool>(false);
 
+  ModalRoute<dynamic>? _modalRoute;
   Animation<double>? _route;
   bool _systemBarsRestored = false;
+  bool _occluding = false;
 
   @override
   void initState() {
     super.initState();
+    _backdrop.addListener(_syncOcclusion);
     // A viewer is the whole screen: the bars would only take a strip off the picture, exactly as
     // on the video page. `openImage` locked the app's padding before pushing this route, so the
     // pages behind do not re-lay-out as the bars go away.
@@ -106,10 +126,14 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final route = ModalRoute.of(context)?.animation;
-    if (route == _route) return;
+    final modalRoute = ModalRoute.of(context);
+    final route = modalRoute?.animation;
+    if (identical(modalRoute, _modalRoute) && route == _route) return;
     _route?.removeStatusListener(_onRouteStatus);
+    _clearOcclusion();
+    _modalRoute = modalRoute;
     _route = route?..addStatusListener(_onRouteStatus);
+    _syncOcclusion();
   }
 
   /// Cleared on the frame the closing flight lands: [dispose] comes a frame later, with the tree
@@ -119,6 +143,22 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     // locked is released only once they are back, and the page underneath never moves.
     if (status == AnimationStatus.reverse) _restoreSystemBars();
     if (status == AnimationStatus.dismissed) ViewerHero.showing.value = null;
+    _syncOcclusion();
+  }
+
+  void _syncOcclusion() {
+    final route = _modalRoute;
+    final anim = _route;
+    final shouldOcclude =
+        route != null && _backdrop.value >= 0.999 && (anim == null || anim.isCompleted);
+    if (shouldOcclude == _occluding) return;
+    _occluding = shouldOcclude;
+    if (route != null) CoveredSnapshot.setOccluded(route, shouldOcclude);
+  }
+
+  void _clearOcclusion() {
+    if (_occluding && _modalRoute != null) CoveredSnapshot.setOccluded(_modalRoute!, false);
+    _occluding = false;
   }
 
   void _restoreSystemBars() {
@@ -127,28 +167,73 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
+  void _showCounterTemporarily({bool autoHide = true}) {
+    if (_images.length <= 1) return;
+    _counterHideTimer?.cancel();
+    if (!_counterVisible.value) _counterVisible.value = true;
+    if (autoHide) {
+      _counterHideTimer = Timer(const Duration(milliseconds: 950), () {
+        if (mounted) _counterVisible.value = false;
+      });
+    }
+  }
+
+  bool _onPagerScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.horizontal) return false;
+    if (_images.length <= 1) return false;
+    if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
+      _showCounterTemporarily(autoHide: false);
+    } else if (notification is ScrollEndNotification) {
+      _showCounterTemporarily(autoHide: true);
+      // Decode neighbours once the swipe fling settles so decoding never contends with paging.
+      _precacheAround(_index);
+    }
+    return false;
+  }
+
   @override
   void dispose() {
+    _counterHideTimer?.cancel();
+    _backdrop.removeListener(_syncOcclusion);
+    _route?.removeStatusListener(_onRouteStatus);
+    _clearOcclusion();
     _restoreSystemBars();
     // The platform reports the bars back a frame or two after the request; releasing the lock
     // before then would let the pages underneath drop once more on the way out.
     final barLock = widget.barLock;
     WidgetsBinding.instance.addPostFrameCallback((_) => SystemBars.instance.release(barLock));
-    _route?.removeStatusListener(_onRouteStatus);
     _pages.dispose();
+    _pageIndex.dispose();
     _backdrop.dispose();
+    _counterVisible.dispose();
     _liveReplay.dispose();
     _livePlaying.dispose();
     super.dispose();
   }
 
-  /// Decodes the pictures either side of [index], so a swipe lands on a sharp picture.
+  int? _decodeWidthFor(int index) {
+    final item = _images[index];
+    if (item.kind != MediaKind.image) return null;
+    return viewerDecodeWidth(
+      width: item.width,
+      height: item.height,
+      original: _originals.containsKey(index),
+      maxTexture: Native.isOhos ? 8192 : 16384,
+    );
+  }
+
+  /// Decodes the pictures either side of [index] at the exact display cache width so a swipe hits
+  /// the in-memory image cache on the first frame without double-decoding tall pictures.
   void _precacheAround(int index) {
     for (final neighbour in [index + 1, index - 1]) {
       if (neighbour < 0 || neighbour >= _images.length) continue;
-      final image = _images[neighbour];
-      if (image.url.isEmpty) continue;
-      precacheImage(weiboImageProvider(image.url), context, onError: (_, _) {});
+      final item = _images[neighbour];
+      if (item.kind != MediaKind.image || item.url.isEmpty) continue;
+      precacheImage(
+        weiboImageProvider(_urlAt(neighbour), cacheWidth: _decodeWidthFor(neighbour)),
+        context,
+        onError: (_, _) {},
+      );
     }
   }
 
@@ -157,6 +242,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
 
   /// sinaimg's `large` is the upload itself; the API hands out at most `mw2000`.
   String? _originalOf(int index) {
+    if (_images[index].kind != MediaKind.image) return null;
     if (_originals.containsKey(index)) return null;
     final current = sanitizeImageUrl(_images[index].url);
     final original = sinaimgSized(current, 'large');
@@ -191,13 +277,19 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   /// The picture as a file other apps can take; a bare sinaimg link is useless outside the app.
   Future<({String path, String name, String mime})> _exportFile(int index) => exportImage(_urlAt(index));
 
+  List<Media> get _pictures => [
+        for (final item in _images)
+          if (item.kind == MediaKind.image) item,
+      ];
+
   Future<void> _saveAll() async {
-    if (_saving) return;
+    final pictures = _pictures;
+    if (_saving || pictures.isEmpty) return;
     setState(() => _saving = true);
-    final total = _images.length;
+    final total = pictures.length;
     showMessage(context, '正在保存 $total 张图片…');
     try {
-      final result = await saveImagesToGallery(_images);
+      final result = await saveImagesToGallery(pictures);
       if (!mounted) return;
       (result.saved == total ? Haptic.success : Haptic.error).play();
       showMessage(context, saveAllMessage(result, total));
@@ -278,7 +370,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     final original = _originalOf(index);
     final loading = _loadingOriginal == index;
     final live = _images[index].isLive;
-    final count = _images.length;
+    final pictures = _pictures;
 
     // The rows a live photo offers: saving it as a Motion Photo, or one half of it.
     final save = live
@@ -316,7 +408,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       originRadius: 12,
       actions: imageActions(
         save: save,
-        saveAll: count > 1 ? (label: saveAllLabel(_images), run: _saveAll) : null,
+        saveAll: pictures.length > 1 ? (label: saveAllLabel(pictures), run: _saveAll) : null,
         onShare: () => _shareImage(index),
         // Always a row: what varies is whether it can be used. Dropping it when there is no larger
         // file would move the rows above it, and the finger is still on one of them.
@@ -334,6 +426,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     final routeAnimation = ModalRoute.of(context)?.animation ?? const AlwaysStoppedAnimation<double>(1);
     final fade = Listenable.merge([routeAnimation, _backdrop]);
     double opacity() => (routeAnimation.value * _backdrop.value).clamp(0.0, 1.0);
+    final topInset = MediaQuery.paddingOf(context).top;
     return Material(
       color: Colors.transparent,
       child: Stack(
@@ -344,108 +437,104 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
               builder: (context, _) => ColoredBox(color: Colors.black.withValues(alpha: opacity())),
             ),
           ),
-          PageView.builder(
-            controller: _pages,
-            physics: _pagingLocked ? const NeverScrollableScrollPhysics() : null,
-            itemCount: _images.length,
-            onPageChanged: (index) {
-              setState(() => _index = index);
-              ViewerHero.showing.value = _heroTags[index];
-              _livePlaying.value = false;
-              _precacheAround(index);
-            },
-            itemBuilder: (context, index) {
-              final image = _images[index];
-              return _ZoomableImage(
-                image: image,
-                url: _urlAt(index),
-                active: index == _index,
-                liveReplay: _liveReplay,
-                onLivePlaying: (playing) => _livePlaying.value = playing,
-                // Only the visible page may fly home; a neighbour the pager keeps alive would
-                // otherwise launch from off screen.
-                heroTag: index == _index ? _heroTags[index] : null,
-                // The menu grows out of the finger, the way a post's does.
-                onLongPress: (point) => _showActions(index, origin: menuOriginAt(point)),
-                onToggleTools: () {
-                  setState(() => _tools = !_tools);
-                  Haptic.selection.play();
-                },
-                onDismiss: () => Navigator.of(context).maybePop(),
-                onBackdrop: (value) => _backdrop.value = value,
-                onLockPaging: (locked) {
-                  if (locked != _pagingLocked) setState(() => _pagingLocked = locked);
-                },
-              );
-            },
+          NotificationListener<ScrollNotification>(
+            onNotification: _onPagerScroll,
+            child: PageView.builder(
+              controller: _pages,
+              physics: _pagingLocked ? const NeverScrollableScrollPhysics() : null,
+              itemCount: _images.length,
+              onPageChanged: (index) {
+                setState(() => _index = index);
+                _pageIndex.value = index;
+                ViewerHero.showing.value = _heroTags[index];
+                _livePlaying.value = false;
+              },
+              itemBuilder: (context, index) {
+                final item = _images[index];
+                final tag = index == _index ? _heroTags[index] : null;
+                if (item.kind == MediaKind.video) {
+                  return _VideoSlide(
+                    media: item,
+                    statusId: widget.statusId,
+                    active: index == _index,
+                    heroTag: tag,
+                    onDismiss: () => Navigator.of(context).maybePop(),
+                    onBackdrop: (value) => _backdrop.value = value,
+                  );
+                }
+                return _ZoomableImage(
+                  image: item,
+                  url: _urlAt(index),
+                  active: index == _index,
+                  liveReplay: _liveReplay,
+                  onLivePlaying: (playing) => _livePlaying.value = playing,
+                  // Only the visible page may fly home; a neighbour the pager keeps alive would
+                  // otherwise launch from off screen.
+                  heroTag: tag,
+                  // The menu grows out of the finger, the way a post's does.
+                  onLongPress: (point) => _showActions(index, origin: menuOriginAt(point)),
+                  onDismiss: () => Navigator.of(context).maybePop(),
+                  onBackdrop: (value) => _backdrop.value = value,
+                  onLockPaging: (locked) {
+                    if (locked != _pagingLocked) setState(() => _pagingLocked = locked);
+                  },
+                );
+              },
+            ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: IgnorePointer(
-              ignoring: !_tools,
-              child: AnimatedOpacity(
-                opacity: _tools ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: AnimatedBuilder(
-                  animation: fade,
-                  builder: (context, child) => Opacity(opacity: opacity(), child: child),
-                  child: Container(
-                    padding: EdgeInsets.only(
-                      top: MediaQuery.paddingOf(context).top + 4,
-                      left: 4,
-                      right: 4,
-                      bottom: 18,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black.withValues(alpha: 0.55), Colors.transparent],
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          icon: const Icon(Icons.close_rounded, color: Colors.white),
-                        ),
-                        if (_images[_index].isLive)
-                          _LiveChip(
-                            playing: _livePlaying,
-                            onTap: () {
-                              Haptic.selection.play();
-                              _liveReplay.value++;
-                            },
-                          ),
-                        const Spacer(),
-                        if (_images.length > 1)
-                          Text(
-                            '${_index + 1} / ${_images.length}',
-                            style: const TextStyle(color: Colors.white, fontSize: 13),
-                          ),
-                        const Spacer(),
-                        IconButton(
-                          onPressed: _sharing ? null : () => _shareImage(_index),
-                          icon: _sharing
-                              ? const _BusyIcon()
-                              : const Icon(Icons.ios_share_rounded, color: Colors.white),
-                        ),
-                        IconButton(
-                          onPressed: _saving ? null : () => _saveImage(_index),
-                          icon: _saving
-                              ? const _BusyIcon()
-                              : const Icon(Icons.download_rounded, color: Colors.white),
-                        ),
-                      ],
-                    ),
-                  ),
+          if (_images[_index].isLive)
+            Positioned(
+              left: 14,
+              top: topInset + 10,
+              child: AnimatedBuilder(
+                animation: fade,
+                builder: (context, child) => Opacity(opacity: opacity(), child: child),
+                child: _LiveChip(
+                  playing: _livePlaying,
+                  onTap: () {
+                    Haptic.selection.play();
+                    _liveReplay.value++;
+                  },
                 ),
               ),
             ),
-          ),
+          if (_images.length > 1)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: topInset + 12,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([fade, _counterVisible, _pageIndex]),
+                  builder: (context, _) {
+                    final visible = _counterVisible.value;
+                    return AnimatedOpacity(
+                      opacity: visible ? opacity() : 0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${_pageIndex.value + 1} / ${_images.length}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           Positioned(
             left: 0,
             right: 0,
@@ -481,23 +570,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   return (long: false, box: fitWidth.height > screen.height ? Size(screen.height * ratio, screen.height) : fitWidth);
 }
 
-/// The width to decode a [width]×[height] picture at, or null for its own size. Impeller clamps a
-/// decode to the GPU's largest texture ([maxTexture]; 8192 on HarmonyOS tablets) one side at a
-/// time, which squashes a long picture rather than scaling it, so a picture taller than that is
-/// asked for narrower, keeping its shape. An [original] can be tens of megapixels; past 4096 wide
-/// the extra decode buys no visible detail even at full zoom, only memory.
-int? viewerDecodeWidth({required int width, required int height, required bool original, required int maxTexture}) {
-  if (width <= 0 || height <= 0) return null;
-  var decode = width;
-  if (original) decode = math.min(decode, 4096);
-  // Headroom: the API's size can be off by a few pixels from the file's.
-  final fit = maxTexture * 0.95;
-  if (decode * height / width > fit) decode = (fit * width / height).floor();
-  return decode < width ? decode : null;
-}
-
-/// One page of the viewer. The Hero wraps exactly the picture's on-screen box and every drag or
-/// zoom transform sits above it, so closing always flies from where the picture is right now.
+/// One picture page of the viewer. The Hero wraps exactly the picture's on-screen box and every
+/// drag or zoom transform sits above it, so closing always flies from where the picture is right
+/// now.
 class _ZoomableImage extends StatefulWidget {
   const _ZoomableImage({
     required this.image,
@@ -507,7 +582,6 @@ class _ZoomableImage extends StatefulWidget {
     required this.onLivePlaying,
     required this.heroTag,
     required this.onLongPress,
-    required this.onToggleTools,
     required this.onDismiss,
     required this.onBackdrop,
     required this.onLockPaging,
@@ -523,10 +597,10 @@ class _ZoomableImage extends StatefulWidget {
   final ValueListenable<int> liveReplay;
   final ValueChanged<bool> onLivePlaying;
   final String? heroTag;
+
   /// Called with the point the press landed on, in global coordinates, so the menu grows out of the
   /// picture where the finger is rather than out of the page.
   final ValueChanged<Offset> onLongPress;
-  final VoidCallback onToggleTools;
   final VoidCallback onDismiss;
   final ValueChanged<double> onBackdrop;
   final ValueChanged<bool> onLockPaging;
@@ -537,6 +611,11 @@ class _ZoomableImage extends StatefulWidget {
 
 class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderStateMixin {
   static const double _maxScale = 4;
+
+  /// Unique non-matching Hero tag used while this page is not the active page, keeping the widget
+  /// tree shape constant (`Hero -> Material -> picture`) so crossing the page midpoint never
+  /// unmounts and remounts [SmartImage] or [_LiveOverlay] mid-swipe.
+  final Object _inactiveHeroTag = Object();
 
   final TransformationController _transform = TransformationController();
   final ScrollController _scroll = ScrollController();
@@ -820,10 +899,8 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   /// it lands exactly on the cropped thumbnail; contain when the shape is still unknown.
   /// [flightAlignment] is the vertical alignment the copy starts from (the thumbnail is -1, top).
   Widget _hero(Widget child, {required BoxFit fit, double Function()? flightAlignment}) {
-    final tag = widget.heroTag;
-    if (tag == null) return child;
     return Hero(
-      tag: tag,
+      tag: widget.heroTag ?? _inactiveHeroTag,
       transitionOnUserGestures: true,
       flightShuttleBuilder: (context, animation, direction, fromContext, toContext) {
         final start = flightAlignment?.call() ?? -1.0;
@@ -903,7 +980,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
     final page = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onLongPress: _multiTouch ? null : _onLongPress,
-      onTap: _multiTouch ? null : widget.onToggleTools,
+      onTap: _multiTouch ? null : widget.onDismiss,
       onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
       onDoubleTap: onDoubleTap,
       onVerticalDragStart: canDrag ? _onDragStart : null,
@@ -929,16 +1006,557 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   }
 }
 
-class _BusyIcon extends StatelessWidget {
-  const _BusyIcon();
+/// One video page inside a mixed image/video (or multi-video) viewer.
+///
+/// Leaves horizontal drags unhandled so [PageView] swipes smoothly between adjacent pictures and
+/// videos; vertical drags dismiss the viewer just like a picture page, long-press boosts to 2×,
+/// and tapping toggles a minimal bottom playback bar with a hand-off to the full [VideoPage].
+class _VideoSlide extends StatefulWidget {
+  const _VideoSlide({
+    required this.media,
+    required this.statusId,
+    required this.active,
+    required this.heroTag,
+    required this.onDismiss,
+    required this.onBackdrop,
+  });
+
+  final Media media;
+  final String? statusId;
+  final bool active;
+  final String? heroTag;
+  final VoidCallback onDismiss;
+  final ValueChanged<double> onBackdrop;
+
+  @override
+  State<_VideoSlide> createState() => _VideoSlideState();
+}
+
+class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderStateMixin {
+  final Object _inactiveHeroTag = Object();
+  late String _url = widget.media.url;
+  VideoPlayerController? _controller;
+  bool _ready = false;
+  bool _initializing = false;
+  bool _error = false;
+  bool _refreshed = false;
+  bool _controls = false;
+  bool _boosting = false;
+  bool _wasPlaying = false;
+  bool _screenHeld = false;
+  bool _handedOff = false;
+  Timer? _hideTimer;
+  Timer? _saveTimer;
+
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Animation<double>? _dragBack;
+  final HapticThreshold _dismiss = HapticThreshold(release: 0.85);
+  double _drag = 0;
+  bool _dismissed = false;
+  ModalRoute<dynamic>? _route;
+  bool _waitingTransition = false;
+
+  void _setScreenHeld(bool held) {
+    if (_screenHeld == held) return;
+    _screenHeld = held;
+    Native.keepScreenOn(held);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _settle.addListener(() {
+      final back = _dragBack;
+      if (back != null) _setDrag(back.value);
+    });
+    Playback.instance.register(this, _pauseForOthers);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (!identical(route, _route)) {
+      _route?.animation?.removeStatusListener(_onRouteStatus);
+      _route = route;
+      route?.animation?.addStatusListener(_onRouteStatus);
+    }
+    if (widget.active && !_ready && !_initializing && !_waitingTransition) {
+      final anim = route?.animation;
+      if (anim != null && !anim.isCompleted) {
+        _waitingTransition = true;
+      } else {
+        _activate();
+      }
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (_waitingTransition && status == AnimationStatus.completed) {
+      _waitingTransition = false;
+      if (mounted && widget.active) _activate();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_VideoSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      _waitingTransition = false;
+      _activate();
+    } else if (!widget.active && oldWidget.active) {
+      _waitingTransition = false;
+      _deactivate();
+    }
+  }
+
+  @override
+  void dispose() {
+    _route?.animation?.removeStatusListener(_onRouteStatus);
+    Playback.instance.release(this);
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    _settle.dispose();
+    if (!_handedOff) {
+      _savePosition();
+      _controller?.removeListener(_onTick);
+      _controller?.dispose();
+    }
+    _setScreenHeld(false);
+    super.dispose();
+  }
+
+  VideoPlayerController _newController(VideoViewType viewType) {
+    final clean = secureUrl(_url);
+    return VideoPlayerController.networkUrl(
+      Uri.parse(clean),
+      httpHeaders: weiboImageHeaders(clean),
+      viewType: viewType,
+      videoPlayerOptions: videoAudioOptions(),
+    );
+  }
+
+  void _pauseForOthers() => _controller?.pause();
+
+  void _activate() {
+    final existing = _controller;
+    if (existing != null && _ready) {
+      if (existing.value.isCompleted) existing.seekTo(Duration.zero);
+      Playback.instance.claim(this);
+      existing.play();
+      return;
+    }
+    if (_initializing) return;
+    final adopted = VideoSession.instance.takeForPage(_url);
+    if (adopted != null) {
+      _controller = adopted..addListener(_onTick);
+      _refreshed = true;
+      _ready = true;
+      _wasPlaying = adopted.value.isPlaying;
+      _setScreenHeld(_wasPlaying);
+      if (_wasPlaying) {
+        Playback.instance.claim(this);
+        _startSaving();
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+    _initialize();
+  }
+
+  void _deactivate() {
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    if (_boosting) {
+      _boosting = false;
+      _controller?.setPlaybackSpeed(1);
+    }
+    _savePosition();
+    _controller?.pause();
+    _setScreenHeld(false);
+  }
+
+  void _startSaving() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition());
+  }
+
+  void _savePosition() {
+    final controller = _controller;
+    if (!_ready || controller == null || !controller.value.isInitialized) return;
+    Prefs.instance.setVideoPosition(_url, resumePointOf(controller.value));
+  }
+
+  void _onTick() {
+    final controller = _controller;
+    if (controller == null) return;
+    final playing = controller.value.isPlaying;
+    if (playing == _wasPlaying) return;
+    _wasPlaying = playing;
+    if (playing) {
+      Playback.instance.claim(this);
+      _setScreenHeld(true);
+      _startSaving();
+      _scheduleHide();
+    } else {
+      Playback.instance.paused(this);
+      _setScreenHeld(false);
+      _saveTimer?.cancel();
+      _savePosition();
+      _hideTimer?.cancel();
+    }
+  }
+
+  Future<bool> _refreshUrl() async {
+    final id = widget.statusId;
+    if (_refreshed || id == null) return false;
+    _refreshed = true;
+    final status = await WeiboApi.instance.status(id).catchError((Object _) => null);
+    final videos = [...?status?.media, ...?status?.repostOf?.media].where((m) => m.kind == MediaKind.video);
+    final fresh = videos.where((m) => m.previewUrl == widget.media.previewUrl).firstOrNull ?? videos.firstOrNull;
+    if (!mounted || fresh == null || fresh.url == _url) return false;
+    _url = fresh.url;
+    return true;
+  }
+
+  Future<void> _initialize() async {
+    if (_initializing) return;
+    _initializing = true;
+    if (mounted && _error) setState(() => _error = false);
+    if (signedUrlExpired(_url, DateTime.now())) await _refreshUrl();
+    if (!mounted || !widget.active) {
+      _initializing = false;
+      return;
+    }
+    final first = _newController(preferredVideoView());
+    final VideoPlayerController started;
+    try {
+      started = await startVideo(first, _newController);
+    } catch (_) {
+      first.dispose();
+      _initializing = false;
+      if (await _refreshUrl()) return _initialize();
+      if (mounted) setState(() => _error = true);
+      return;
+    }
+    if (!identical(started, first)) first.dispose();
+    if (!mounted) {
+      started.dispose();
+      return;
+    }
+    _controller?.removeListener(_onTick);
+    _controller?.dispose();
+    _controller = started..addListener(_onTick);
+    _initializing = false;
+    final saved = Prefs.instance.videoPosition(_url);
+    final duration = started.value.duration;
+    if (saved != null && saved > const Duration(seconds: 3) && saved < duration - const Duration(seconds: 3)) {
+      await started.seekTo(saved);
+      if (!mounted) return;
+    }
+    await started.setLooping(false);
+    if (!mounted) return;
+    setState(() => _ready = true);
+    if (widget.active) {
+      Playback.instance.claim(this);
+      started.play();
+    }
+  }
+
+  void _togglePlay() {
+    final controller = _controller;
+    if (!_ready || controller == null) return;
+    setState(() {
+      if (controller.value.isPlaying) {
+        controller.pause();
+      } else {
+        if (controller.value.isCompleted) controller.seekTo(Duration.zero);
+        Playback.instance.claim(this);
+        controller.play();
+      }
+    });
+  }
+
+  void _toggleControls() {
+    setState(() => _controls = !_controls);
+    if (_controls) {
+      _scheduleHide();
+    } else {
+      _hideTimer?.cancel();
+    }
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (!(_controller?.value.isPlaying ?? false)) return;
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && (_controller?.value.isPlaying ?? false) && _controls) {
+        setState(() => _controls = false);
+      }
+    });
+  }
+
+  /// Hands the running player to the dedicated [VideoPage] (PiP / cast / download / landscape)
+  /// so playback continues without restarting, then resumes cleanly if the user comes back.
+  Future<void> _openFullPlayer() async {
+    final controller = _controller;
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
+    if (controller != null && _ready) {
+      _savePosition();
+      _handedOff = true;
+      Playback.instance.release(this);
+      controller.removeListener(_onTick);
+      VideoSession.instance.adopt(
+        controller,
+        VideoClip(url: _url, coverUrl: widget.media.previewUrl, statusId: widget.statusId),
+      );
+      _controller = null;
+      _ready = false;
+      _wasPlaying = false;
+    }
+    await openVideo(context, _url, coverUrl: widget.media.previewUrl, statusId: widget.statusId);
+    if (!mounted) return;
+    _handedOff = false;
+    Playback.instance.register(this, _pauseForOthers);
+    if (widget.active) _activate();
+  }
+
+  void _setDrag(double value) {
+    setState(() => _drag = value);
+    final height = MediaQuery.sizeOf(context).height;
+    widget.onBackdrop((1 - value.abs() / (height * 0.35)).clamp(0.0, 1.0));
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _settle.stop();
+    _dismiss.reset();
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, double height) {
+    _setDrag(_drag + details.delta.dy);
+    _dismiss.update(_drag.abs() / (height * 0.12));
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (!_dismissed && (_dismiss.armed || velocity.abs() > 700)) {
+      _dismissed = true;
+      widget.onDismiss();
+    } else {
+      _animateDragBack();
+    }
+  }
+
+  void _animateDragBack() {
+    if (_drag == 0) return;
+    _dragBack = Tween<double>(begin: _drag, end: 0).animate(
+      CurvedAnimation(parent: _settle, curve: Curves.easeOutCubic),
+    );
+    _settle.forward(from: 0);
+  }
+
+  String _format(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
-      width: 19,
-      height: 19,
-      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+    final screen = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final routeAnimation = ModalRoute.of(context)?.animation ?? const AlwaysStoppedAnimation<double>(1);
+    final controller = _controller;
+
+    final cover = widget.media.previewUrl.isNotEmpty
+        ? SmartImage(url: widget.media.previewUrl, fit: BoxFit.contain, placeholderColor: Colors.black)
+        : const SizedBox.shrink();
+
+    final content = Hero(
+      tag: widget.heroTag ?? _inactiveHeroTag,
+      transitionOnUserGestures: true,
+      // Fly the cover image instead of a live VideoPlayer surface so SurfaceView / texture views
+      // never glitch or clip during the opening/closing Hero flight.
+      flightShuttleBuilder: (context, animation, direction, fromContext, toContext) => AnimatedBuilder(
+        animation: animation,
+        builder: (context, _) => ClipRRect(
+          borderRadius: BorderRadius.circular(9 * (1 - animation.value)),
+          child: widget.media.previewUrl.isNotEmpty
+              ? SmartImage(
+                  url: widget.media.previewUrl,
+                  fit: BoxFit.cover,
+                  placeholderColor: Colors.black,
+                )
+              : const ColoredBox(color: Colors.black),
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: _ready && controller != null
+              ? AspectRatio(
+                  aspectRatio: controller.value.aspectRatio,
+                  child: VideoPlayer(controller),
+                )
+              : cover,
+        ),
+      ),
     );
+
+    final page = Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggleControls,
+            onDoubleTap: _togglePlay,
+            onLongPressStart: (_) {
+              if (Touches.multiTouch || !_ready || controller == null) return;
+              Haptic.longPress.play();
+              controller.setPlaybackSpeed(2);
+              setState(() => _boosting = true);
+            },
+            onLongPressEnd: (_) {
+              if (!_boosting) return;
+              controller?.setPlaybackSpeed(1);
+              setState(() => _boosting = false);
+            },
+            onVerticalDragStart: _onDragStart,
+            onVerticalDragUpdate: (details) => _onDragUpdate(details, screen.height),
+            onVerticalDragEnd: _onDragEnd,
+            onVerticalDragCancel: _animateDragBack,
+            child: Transform.translate(
+              offset: Offset(0, _drag),
+              child: Transform.scale(
+                scale: (1 - _drag.abs() / 1200).clamp(0.82, 1.0),
+                child: content,
+              ),
+            ),
+          ),
+        ),
+        if (!_ready && !_error && widget.active && _drag == 0)
+          const IgnorePointer(
+            child: Center(child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.4)),
+          ),
+        if (_ready && controller != null && _drag == 0)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => value.isBuffering && value.isPlaying
+                    ? const Center(child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.4))
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        if (_error && _drag == 0)
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('视频加载失败', style: TextStyle(color: Colors.white)),
+                TextButton(
+                  onPressed: _initialize,
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
+        if (_boosting && _drag == 0)
+          Positioned(
+            top: padding.top + 12,
+            left: 0,
+            right: 0,
+            child: const IgnorePointer(
+              child: Center(child: VideoSpeedBoostPill()),
+            ),
+          ),
+        if (_ready && controller != null && _drag == 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !_controls,
+              child: AnimatedOpacity(
+                opacity: _controls ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: Container(
+                  padding: EdgeInsets.only(
+                    left: padding.left + 8,
+                    right: padding.right + 8,
+                    bottom: padding.bottom + 8,
+                    top: 18,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black.withValues(alpha: 0.62)],
+                    ),
+                  ),
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) {
+                      final duration = value.duration.inMilliseconds.toDouble();
+                      final position = value.position.inMilliseconds.toDouble().clamp(0.0, duration).toDouble();
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 2.5,
+                              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                            ),
+                            child: Slider(
+                              value: duration <= 0 ? 0.0 : position,
+                              max: duration <= 0 ? 1.0 : duration,
+                              onChangeStart: (_) => _hideTimer?.cancel(),
+                              onChanged: (ms) => controller.seekTo(Duration(milliseconds: ms.round())),
+                              onChangeEnd: (_) => _scheduleHide(),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              IconButton(
+                                onPressed: _togglePlay,
+                                icon: Icon(
+                                  value.isCompleted
+                                      ? Icons.replay_rounded
+                                      : (value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                                  color: Colors.white,
+                                  size: 25,
+                                ),
+                              ),
+                              Text(
+                                '${_format(value.position)} / ${_format(value.duration)}',
+                                style: const TextStyle(color: Colors.white, fontSize: 12),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                onPressed: _openFullPlayer,
+                                tooltip: '更多播放选项',
+                                icon: const Icon(Icons.open_in_full_rounded, color: Colors.white, size: 20),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    return FadeTransition(opacity: routeAnimation, child: page);
   }
 }
 
@@ -1073,8 +1691,19 @@ class _LiveOverlayState extends State<_LiveOverlay> {
           headers: weiboImageHeaders(clean),
         );
         if (!mounted) return;
-        final first = controller = VideoPlayerController.file(file, viewType: preferredVideoView());
-        controller = await startVideo(first, (viewType) => VideoPlayerController.file(file, viewType: viewType));
+        final first = controller = VideoPlayerController.file(
+          file,
+          viewType: preferredVideoView(),
+          videoPlayerOptions: videoAudioOptions(mix: true),
+        );
+        controller = await startVideo(
+          first,
+          (viewType) => VideoPlayerController.file(
+            file,
+            viewType: viewType,
+            videoPlayerOptions: videoAudioOptions(mix: true),
+          ),
+        );
         if (controller != first) first.dispose();
         if (!mounted) {
           controller.dispose();
@@ -1126,7 +1755,7 @@ class _LiveOverlayState extends State<_LiveOverlay> {
   }
 }
 
-/// Marks a live photo in the viewer's top bar; a tap plays the motion again.
+/// Marks a live photo in the viewer; a tap plays the motion again.
 class _LiveChip extends StatelessWidget {
   const _LiveChip({required this.playing, required this.onTap});
 
@@ -1139,7 +1768,7 @@ class _LiveChip extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: ValueListenableBuilder<bool>(
           valueListenable: playing,
           builder: (context, playing, _) => AnimatedContainer(

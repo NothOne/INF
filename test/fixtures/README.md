@@ -32,6 +32,10 @@ service allows it (weibo.com and passport) and with an anonymous visitor cookie 
 | `topic_trend.json` | `m.s.weibo.com/ajax_topic/trend` | 24 hourly `read` points |
 | `qrcode_image.json` | `passport.weibo.com/sso/v2/qrcode/image` | `retcode`, `qrid`, and the `data` parameter of the image address |
 | `qrcode_check.json` | `passport.weibo.com/sso/v2/qrcode/check` | `retcode` 50114001, still waiting to be scanned |
+| `chaohua_page.json` | `weibo.com/ajax_proxy/chaohua/page` | Super-topic header, dynamic channels, `card_type: 121` sub-sort pills, feed posts, `moreInfo.params` cursor |
+| `chaohua_extend.json` | `weibo.com/ajax_proxy/chaohua/page/extend` | `PCBgImg` banner cover and `recommend_topics` |
+| `stopic_cates.json` | `weibo.com/ajax/stopic/cates` | Super-topic discovery categories |
+| `stopic_list.json` | `weibo.com/ajax/stopic/list` | Paginated category/search super-topic list with `page_id` and `description` |
 
 Endpoints that need a signed-in account answer `{ok: -100, url: …}` to anyone else, so they have no
 fixture: the feed, notifications, messages, a person's timeline, search results, the post's own

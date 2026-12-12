@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show BoxHitTestResult, PaintingContext, RenderProxyBox;
 import 'package:flutter/widgets.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassBackdropGroup, GlassFrostBudget;
@@ -22,12 +23,23 @@ import '../motion.dart' show RouteTransitionGate;
 ///   frost blur (substituting the cheap shared regular blur) without changing [GlassQuality], so
 ///   `RenderLiquidGlassLayer`s and `GlassMerge` bars are never torn down or rebuilt at the start
 ///   and end of a transition.
+/// - While a fullscreen non-opaque overlay (such as the image viewer or video player) is resting at
+///   full black opacity over the screen, it marks itself via [CoveredSnapshot.setOccluded] so every
+///   covered page skips painting and ticking completely without altering layout or remounting state.
 class CoveredSnapshot extends StatefulWidget {
   const CoveredSnapshot({
     super.key,
     this.groupBackdrop = true,
     required this.child,
   });
+
+  /// Marks [token] (typically the overlay's [ModalRoute]) as fully covering every page beneath it.
+  ///
+  /// Fullscreen media routes are pushed with `opaque: false` so drag-to-dismiss can reveal the page
+  /// underneath, which otherwise forces Flutter to paint live liquid-glass shaders behind solid
+  /// black on every swipe frame. Calling `setOccluded(route, true)` once settled — and `false` as
+  /// soon as a drag or pop begins — eliminates that invisible GPU work without any layout jump.
+  static void setOccluded(Object token, bool occluded) => _occluded.mark(token, occluded);
 
   /// Whether this page owns a page-level [GlassBackdropGroup]. Set false on [RootShell], which
   /// manages its own group so offstage tabs are excluded.
@@ -51,7 +63,19 @@ class _Moving extends ChangeNotifier {
   }
 }
 
+/// Fullscreen non-opaque routes currently resting at 100% solid coverage over the pages beneath.
+class _Occluded extends ChangeNotifier {
+  final Set<Object> tokens = {};
+
+  void mark(Object token, bool occluded) {
+    if (occluded ? tokens.add(token) : tokens.remove(token)) {
+      notifyListeners();
+    }
+  }
+}
+
 final _moving = _Moving();
+final _occluded = _Occluded();
 
 class _CoveredSnapshotState extends State<CoveredSnapshot> {
   final _controller = SnapshotController(allowSnapshotting: false);
@@ -60,12 +84,14 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
   bool _liquid = false;
   bool _isMoving = false;
   bool _covered = false;
+  bool _hidden = false;
   bool _snapshotting = false;
 
   @override
   void initState() {
     super.initState();
     _moving.addListener(_sync);
+    _occluded.addListener(_syncOccluded);
   }
 
   @override
@@ -79,6 +105,7 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
         _sync(allowSetState: false);
       }
       _updateAnimation(allowSetState: false);
+      _syncOccluded(allowSetState: false);
       return;
     }
     _liquid = liquid;
@@ -90,6 +117,7 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
       ..addListener(_onValue);
     _updateAnimation(allowSetState: false);
     _sync(allowSetState: false);
+    _syncOccluded(allowSetState: false);
   }
 
   void _onStatus(AnimationStatus _) => _updateAnimation(allowSetState: true);
@@ -130,6 +158,14 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
     }
   }
 
+  void _syncOccluded({bool allowSetState = true}) {
+    final hidden = _occluded.tokens.isNotEmpty && !_occluded.tokens.contains(_route);
+    if (hidden != _hidden) {
+      _hidden = hidden;
+      if (allowSetState && mounted) setState(() {});
+    }
+  }
+
   void _forget() {
     _animation?.removeStatusListener(_onStatus);
     _animation?.removeListener(_onValue);
@@ -140,6 +176,7 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
   @override
   void dispose() {
     _moving.removeListener(_sync);
+    _occluded.removeListener(_syncOccluded);
     _forget();
     _controller.dispose();
     super.dispose();
@@ -149,18 +186,65 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
   Widget build(BuildContext context) {
     final parentFrost = GlassFrostBudget.frostEnabledOf(context);
     final frostEnabled = parentFrost && !(_liquid && (_covered || _isMoving));
-    // Fixed widget tree shape (SnapshotWidget -> GlassFrostBudget -> GlassBackdropGroup -> child)
-    // across every transition and style change so the page's State is never disposed or remounted.
-    return SnapshotWidget(
-      controller: _controller,
-      mode: SnapshotMode.permissive,
-      child: GlassFrostBudget(
-        frostEnabled: frostEnabled,
-        child: GlassBackdropGroup(
-          enabled: _liquid && widget.groupBackdrop,
-          child: widget.child,
+      final parentTicker = TickerMode.valuesOf(context).enabled;
+    // Fixed widget tree shape across every transition, occlusion and style change so the page's
+    // State is never disposed or remounted, and no RenderOpacity sits above GlassBackdropGroup.
+    return _PaintGate(
+      paintChild: !_hidden,
+      child: TickerMode(
+        enabled: parentTicker && !_hidden,
+        child: SnapshotWidget(
+          controller: _controller,
+          mode: SnapshotMode.permissive,
+          child: GlassFrostBudget(
+            frostEnabled: frostEnabled,
+            child: GlassBackdropGroup(
+              enabled: _liquid && widget.groupBackdrop,
+              child: widget.child,
+            ),
+          ),
         ),
       ),
     );
+  }
+}
+
+/// Skips painting and hit-testing [child] when [paintChild] is false while keeping layout and
+/// render-object state intact — and without introducing a [RenderOpacity] that would break
+/// [GlassBackdropGroup] sharing.
+class _PaintGate extends SingleChildRenderObjectWidget {
+  const _PaintGate({required this.paintChild, required super.child});
+
+  final bool paintChild;
+
+  @override
+  _RenderPaintGate createRenderObject(BuildContext context) => _RenderPaintGate(paintChild);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPaintGate renderObject) {
+    renderObject.paintChild = paintChild;
+  }
+}
+
+class _RenderPaintGate extends RenderProxyBox {
+  _RenderPaintGate(this._paintChild);
+
+  bool _paintChild;
+  set paintChild(bool value) {
+    if (_paintChild == value) return;
+    _paintChild = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_paintChild) return;
+    super.paint(context, offset);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!_paintChild) return false;
+    return super.hitTest(result, position: position);
   }
 }

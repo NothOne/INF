@@ -24,12 +24,30 @@ String? nextCrossdomainUrl(String? failedUrl) {
   return Uri.tryParse(resolved)?.scheme == 'https' ? resolved : null;
 }
 
+/// Whether `passport.weibo.com` holds an auto-login ticket (`ALC` or `SRT`) that its SSO gateway
+/// can exchange for a fresh `.weibo.cn` SUB even if `.weibo.cn`'s `ALF` has already expired.
+bool hasPassportAutoLoginCookie(String cookie) =>
+    RegExp(r'(?:^|;\s*)(?:ALC|SRT)=[^;\s]+').hasMatch(cookie);
+
+/// Whether an SSO gateway attempt has already definitively failed — either it returned `retcode=6102`
+/// (no auto-login ticket on that host) or fell back to an interactive sign-in page — so waiting out
+/// the rest of the 10-second polling budget cannot produce a SUB.
+bool isSilentLoginRejectedUrl(String? rawUrl) {
+  final uri = Uri.tryParse(rawUrl ?? '');
+  if (uri == null) return false;
+  if (uri.queryParameters['retcode'] == '6102') return true;
+  if (uri.host == 'passport.weibo.com' && uri.path == '/sso/signin') return true;
+  if (uri.host == 'login.sina.com.cn' && uri.path == '/signup/signin.php') return true;
+  return false;
+}
+
 /// Puts a lost login back without asking for the password.
 ///
-/// Weibo periodically invalidates or deletes `.weibo.cn`'s SUB/SUBP (roughly weekly) while leaving
-/// `ALF` (30 days) and `.weibo.com`'s year-long SSO cookie behind. A browser silently signs in
-/// again in that case; this walks the same SSO hop in a one-pixel WebView so passport writes a
-/// fresh `.weibo.cn` SUB into the shared CookieManager.
+/// Weibo invalidates or deletes `.weibo.cn`'s SUB/SUBP roughly every 7 days while leaving
+/// `.passport.weibo.com`'s `ALC`/`SRT`, `.weibo.com`'s year-long `SUB`, and `.weibo.cn`'s 30-day
+/// `ALF` behind. A browser hitting `m.weibo.cn` is 302'd through the SSO gateway to mint a fresh
+/// `.weibo.cn` SUB; API calls only get `login: false`, so this walks the same gateway hop in a
+/// one-pixel WebView.
 ///
 /// One attempt per logout episode: if the ticket itself expired or an SMS second check is asked,
 /// this stops and drops the app cleanly back to the logged-out screen. Once signed in again,
@@ -44,6 +62,7 @@ class SilentLogin {
   WebViewController? _web;
   bool _running = false;
   bool _attempted = false;
+  bool _entryRejected = false;
   final Set<String> _skipped = {};
 
   bool get running => _running;
@@ -53,22 +72,21 @@ class SilentLogin {
   /// can still self-heal the next time Weibo drops the `.weibo.cn` SUB.
   void reset() => _attempted = false;
 
-  /// `login.sina.com.cn/sso/login.php` is a pure redirect chain (fastest when the SSO ticket is
-  /// valid); `passport.weibo.com/sso/signin` is the fallback that runs the JS auto-login flow.
-  static const _entryPoints = [
-    'https://login.sina.com.cn/sso/login.php?url=https%3A%2F%2Fm.weibo.cn%2F',
-    Session.loginUrl,
+  /// `passport.weibo.com/sso/login.php` with `m.weibo.cn`'s gateway parameters is primary: modern
+  /// QR/passport sign-in writes `ALC`/`SRT` on `.passport.weibo.com` and `SUB`/`ALF` on `.weibo.com`
+  /// while often leaving `.sina.com.cn` completely empty (e.g. when `login.sina.com.cn/sso/v2/crossdomain`
+  /// returns 403). `login.sina.com.cn/sso/login.php` stays as fallback for older sessions that hold
+  /// their SSO ticket on `.sina.com.cn`.
+  static const entryPoints = [
+    'https://passport.weibo.com/sso/login.php?url=https%3A%2F%2Fm.weibo.cn%2F&gateway=1&service=sinawap&entry=sinawap&useticket=1&returntype=META',
+    'https://login.sina.com.cn/sso/login.php?url=https%3A%2F%2Fm.weibo.cn%2F&gateway=1&service=sinawap&entry=sinawap&useticket=1&returntype=META',
   ];
 
   Future<bool> recover() async {
     if (_running || _attempted) return false;
     final session = Session.instance;
     if (session.state == SessionState.loggedIn) return false;
-    if (!session.hasAutoLoginCookie) {
-      // `.weibo.com`'s SSO cookie is a second ticket, valid for a year and in its own jar.
-      final (cookie, _) = await WeiboComSession.instance.cookie();
-      if (!WeiboComSession.hasAuth(cookie)) return false;
-    }
+    if (!await _hasAnyTicket(session)) return false;
 
     _running = true;
     _attempted = true;
@@ -88,7 +106,8 @@ class SilentLogin {
       visible.value = true;
       await WidgetsBinding.instance.endOfFrame;
       await _acceptThirdPartyCookies(web);
-      for (final entry in _entryPoints) {
+      for (final entry in entryPoints) {
+        _entryRejected = false;
         await web.loadRequest(Uri.parse(entry));
         if (await _waitForSub(session, staleSub: staleSub)) return true;
       }
@@ -100,6 +119,14 @@ class SilentLogin {
       _running = false;
       if (session.state == SessionState.checking) session.markLoggedOut();
     }
+  }
+
+  Future<bool> _hasAnyTicket(Session session) async {
+    if (session.hasAutoLoginCookie) return true;
+    final (weiboCookie, _) = await WeiboComSession.instance.cookie();
+    if (WeiboComSession.hasAuth(weiboCookie)) return true;
+    final passportCookie = await Native.getCookies('https://passport.weibo.com/') ?? '';
+    return hasPassportAutoLoginCookie(passportCookie);
   }
 
   Future<void> _expireStaleSub() async {
@@ -116,7 +143,11 @@ class SilentLogin {
       ..setBackgroundColor(const Color(0x00000000))
       ..setUserAgent(Session.loginUserAgent)
       ..setNavigationDelegate(NavigationDelegate(
+        onUrlChange: (change) {
+          if (isSilentLoginRejectedUrl(change.url)) _entryRejected = true;
+        },
         onPageFinished: (url) {
+          if (isSilentLoginRejectedUrl(url)) _entryRejected = true;
           if (Native.isOhos) _skipFailedCrossdomain(web, url);
         },
         onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(web, error.request?.uri.toString()),
@@ -150,15 +181,17 @@ class SilentLogin {
     } catch (_) {}
   }
 
-  /// CookieManager lags the last redirect, so the jar is read until a fresh signed-in SUB shows up
-  /// or this entry point's budget (10s) is spent.
+  /// CookieManager lags the last redirect, so the jar is read until a fresh signed-in SUB shows up,
+  /// the gateway explicitly rejects the attempt, or this entry point's budget (10s) is spent.
   Future<bool> _waitForSub(Session session, {String? staleSub}) async {
+    var rejectedPolls = 0;
     for (var attempt = 0; attempt < 20; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await session.reloadCookies();
-      if (!session.hasSignedInCookie) continue;
-      if (staleSub != null && session.cookies['SUB'] == staleSub) continue;
-      if (await session.refresh() == SessionState.loggedIn) return true;
+      if (session.hasSignedInCookie && (staleSub == null || session.cookies['SUB'] != staleSub)) {
+        if (await session.refresh() == SessionState.loggedIn) return true;
+      }
+      if (_entryRejected && ++rejectedPolls >= 2) return false;
     }
     return false;
   }

@@ -705,6 +705,16 @@ class Prefs extends ChangeNotifier {
     await _prefs.setBool('welcome', true);
   }
 
+  /// When GitHub Releases was last checked; not a user-facing setting, so it does not notify.
+  DateTime? get lastUpdateCheckAt {
+    final ms = _prefs.getInt('last_update_check_at');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  Future<void> setLastUpdateCheckAt(DateTime at) async {
+    await _prefs.setInt('last_update_check_at', at.millisecondsSinceEpoch);
+  }
+
   /// Local-only custom profile cover paths keyed by uid, so switching accounts keeps each
   /// account's own cover.
   Map<String, String> get customCovers {

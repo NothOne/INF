@@ -27,7 +27,8 @@ extension WeiboApiComments on WeiboApi {
     final parts = cursor?.split(':');
     final maxId = (parts != null && parts.length == 2) ? parts[0] : null;
     final maxIdType = (parts != null && parts.length == 2) ? parts[1] : (byTime ? '1' : '0');
-    final data = await _get(
+    final cache = commentsCache(statusId, byTime: byTime, maxIdType: maxIdType);
+    final accepted = await _get(
       'comments/hotflow',
       query: {
         'id': statusId,
@@ -36,19 +37,14 @@ extension WeiboApiComments on WeiboApi {
         'max_id_type': maxIdType,
       },
       emptyIsOk: true,
+      parse: cache.detacher(isFirstPage: maxId == null),
     );
-    return _commentsPage(statusId, byTime: byTime, maxIdType: maxIdType)
-        .accept(data, isFirstPage: maxId == null);
+    return cache.attach(accepted as Accepted<Comment>);
   }
 
-  /// The cache the comments list is kept under: one per post and sort order.
-  CachedPage<Comment> _commentsPage(String statusId, {required bool byTime, String? maxIdType}) => CachedPage<Comment>(
-        key: 'comments-$statusId-${byTime ? 1 : 0}',
-        parse: (data) => parseCommentPage(asMap(data), statusId, maxIdType: maxIdType ?? (byTime ? '1' : '0')),
-      );
-
-  PageResult<Comment>? cachedComments(String statusId, {bool byTime = false}) =>
-      _commentsPage(statusId, byTime: byTime).read();
+  /// The first page last seen of a post's comments, read and parsed off the UI isolate.
+  Future<PageResult<Comment>?> cachedComments(String statusId, {bool byTime = false}) =>
+      commentsCache(statusId, byTime: byTime).readDetached();
 
   Future<PageResult<Comment>> replies(String statusId, String commentId, String? cursor) async =>
       (await replyThread(statusId, commentId, cursor)).$1;
@@ -74,3 +70,10 @@ extension WeiboApiComments on WeiboApi {
 
   // ---- writes -------------------------------------------------------------------------------
 }
+
+/// The cache a post's comments are kept under: one per post and sort order. Top-level, like
+/// [feedCache], so its parser captures nothing of [WeiboApi] and can run off the UI isolate.
+CachedPage<Comment> commentsCache(String statusId, {required bool byTime, String? maxIdType}) => CachedPage<Comment>(
+      key: 'comments-$statusId-${byTime ? 1 : 0}',
+      parse: (data) => parseCommentPage(asMap(data), statusId, maxIdType: maxIdType ?? (byTime ? '1' : '0')),
+    );

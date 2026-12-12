@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+/// Outcome of handing a downloaded APK to the system package installer.
+enum ApkInstallResult { started, permissionRequired, unsupported, failed }
+
 /// Bridge to the tiny native layer in MainActivity (on HarmonyOS, `NativePlugin.ets`): the WebView
 /// cookie store, its user agent, and the display's peak refresh rate.
 class Native {
@@ -226,5 +229,39 @@ class Native {
     try {
       await _channel.invokeMethod<double>('peakRefreshRate').timeout(const Duration(seconds: 2), onTimeout: () => null);
     } catch (_) {}
+  }
+
+  /// Acquires or releases transient Android audio focus (`AUDIOFOCUS_GAIN_TRANSIENT`) so background
+  /// music pauses during video/audio playback and automatically resumes when playback stops.
+  static Future<bool> setAudioFocus(bool active) async {
+    if (isOhos) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('setAudioFocus', {'active': active})
+              .timeout(const Duration(seconds: 2), onTimeout: () => false) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens the system package installer for a downloaded APK inside `TempFiles`.
+  /// On Android 8+ when「安装未知应用」is not yet granted, opens that settings page and returns
+  /// [ApkInstallResult.permissionRequired] so the caller can keep the APK and prompt a second tap.
+  static Future<ApkInstallResult> installApk(String path) async {
+    if (isOhos) return ApkInstallResult.unsupported;
+    try {
+      final outcome = await _channel
+          .invokeMethod<String>('installApk', {'path': path})
+          .timeout(const Duration(seconds: 5), onTimeout: () => 'failed');
+      return switch (outcome) {
+        'started' => ApkInstallResult.started,
+        'permission' => ApkInstallResult.permissionRequired,
+        'unsupported' => ApkInstallResult.unsupported,
+        _ => ApkInstallResult.failed,
+      };
+    } catch (_) {
+      return ApkInstallResult.failed;
+    }
   }
 }

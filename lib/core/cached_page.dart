@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
@@ -95,7 +96,43 @@ class CachedPage<T> {
     write(data, isFirstPage: isFirstPage);
     return parse(data);
   }
+
+  /// [accept]'s parsing and encoding, as a function the transport can run on the isolate that
+  /// decoded the answer; [attach] then files the encoded first page on the UI isolate. Everything it
+  /// captures is this page's own key and parsers, so it can be sent.
+  Accepted<T> Function(dynamic data) detacher({required bool isFirstPage}) => (data) => (
+        page: parse(data),
+        stored: policy == CachePolicy.networkOnly || !isFirstPage || data == null
+            ? null
+            : jsonEncode(wrap == null ? data : wrap!(data)),
+      );
+
+  PageResult<T> attach(Accepted<T> accepted) {
+    final stored = accepted.stored;
+    if (stored != null) PageCache.instance.writeText(Session.instance.cacheScope, key, stored);
+    return accepted.page;
+  }
+
+  /// [read] without the UI isolate: the file is read asynchronously, and a large page is decoded and
+  /// parsed on a background isolate.
+  Future<PageResult<T>?> readDetached() async {
+    if (policy == CachePolicy.networkOnly) return null;
+    final text = await PageCache.instance.readText(Session.instance.cacheScope, key);
+    if (text == null) return null;
+    if (text.length < _detachedTextLength) return decode(decodeStored(text));
+    return Isolate.run(_decoder(text), debugName: 'cache');
+  }
+
+  /// Built in a method of its own so the closure sent to the isolate captures only this page and
+  /// the text.
+  PageResult<T>? Function() _decoder(String text) => () => decode(decodeStored(text));
 }
+
+/// A page parsed off the UI isolate, and its stored form when it is the first page.
+typedef Accepted<T> = ({PageResult<T> page, String? stored});
+
+/// The same threshold as the transport's: below it, an isolate costs more than the decode.
+const _detachedTextLength = 16 * 1024;
 
 /// A single cached object (non-list) such as the signed-in user's own profile, sharing the same
 /// account scope and corrupt-cache tolerance as [CachedPage].

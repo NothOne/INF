@@ -210,6 +210,71 @@ class LinkCard {
   });
 }
 
+/// One option inside a Weibo poll (`vote_object.vote_list`).
+class VoteOption {
+  final String id;
+  final String label;
+  final int votes;
+  final double ratio;
+  final bool selected;
+  final String? picUrl;
+
+  const VoteOption({
+    required this.id,
+    required this.label,
+    this.votes = 0,
+    this.ratio = 0,
+    this.selected = false,
+    this.picUrl,
+  });
+}
+
+/// A Weibo interactive poll (`page_info.card_info.vote_object`).
+class Vote {
+  final String id;
+  final String title;
+  final String? targetUrl;
+  final String? creatorName;
+  final int voteType;
+  final int state;
+  final DateTime? expireAt;
+  final bool multiSelect;
+  final int minChoices;
+  final int maxChoices;
+  final String? choiceHint;
+  final String unit;
+  final int participants;
+  final bool voted;
+  final int initialShown;
+  final List<VoteOption> options;
+  final String? errorMessage;
+
+  const Vote({
+    required this.id,
+    this.title = '',
+    this.targetUrl,
+    this.creatorName,
+    this.voteType = 0,
+    this.state = 1,
+    this.expireAt,
+    this.multiSelect = false,
+    this.minChoices = 1,
+    this.maxChoices = 1,
+    this.choiceHint,
+    this.unit = '票',
+    this.participants = 0,
+    this.voted = false,
+    this.initialShown = 4,
+    this.options = const [],
+    this.errorMessage,
+  });
+
+  bool isEndedAt(DateTime now) => state == 0 || (expireAt != null && !expireAt!.isAfter(now));
+  bool get isEnded => isEndedAt(DateTime.now());
+  bool get showResults => voted || isEnded;
+  bool get isPictureVote => voteType == 1 || options.any((o) => o.picUrl != null && o.picUrl!.isNotEmpty);
+}
+
 class Status {
   final String id;
   final User author;
@@ -228,6 +293,11 @@ class Status {
   final Article? article;
   final LinkCard? card;
   final AudioClip? audio;
+  final Vote? vote;
+
+  /// True when the post carries a poll even if the m.weibo.cn feed only sent `is_vote: 1` without
+  /// `vote_object`, so the card knows to hydrate the poll from weibo.com.
+  final bool hasVote;
 
   /// The links in [text], by address.
   final Map<String, WeiboLink> links;
@@ -261,6 +331,8 @@ class Status {
     this.article,
     this.card,
     this.audio,
+    this.vote,
+    this.hasVote = false,
     this.links = const {},
     this.isLongText = false,
     this.region,
@@ -288,6 +360,8 @@ class Status {
     bool? isLongText,
     String? source,
     Map<String, WeiboLink>? links,
+    Vote? vote,
+    bool? hasVote,
     int? editCount,
     int? visibleType,
   }) =>
@@ -309,6 +383,8 @@ class Status {
         article: article,
         card: card,
         audio: audio,
+        vote: vote ?? this.vote,
+        hasVote: hasVote ?? this.hasVote,
         links: links ?? this.links,
         isLongText: isLongText ?? this.isLongText,
         region: region,
@@ -1110,19 +1186,37 @@ class AiSearchResult {
 
 /// Who may see a published post or repost, using weibo.com's `visible` integer codes.
 enum PostVisibility {
-  public('公开', '所有人可见', 0),
-  fans('粉丝可见', '仅粉丝可见', 10),
-  friends('好友圈', '仅好友圈可见', 6),
-  self('仅自己可见', '仅自己可见', 1);
+  public('公开', '所有人可见', 0, '0'),
+  fans('粉丝可见', '仅粉丝可见', 10, '10'),
+  friends('好友圈', '仅好友圈可见', 6, '2'),
+  self('仅自己可见', '仅自己可见', 1, '1');
 
   final String label;
   final String description;
   final int code;
-  const PostVisibility(this.label, this.description, this.code);
 
-  static PostVisibility fromCode(int? code) =>
-      values.where((v) => v.code == code).firstOrNull ?? public;
+  /// Value sent to `weibo.com/ajax/statuses/modifyVisible`: Weibo maps 好友圈 (`visible.type == 6`)
+  /// to `'2'` there instead of `'6'`.
+  final String modifyCode;
+
+  const PostVisibility(this.label, this.description, this.code, this.modifyCode);
+
+  static PostVisibility fromCode(int? code) => tryFromCode(code) ?? public;
+
+  static PostVisibility? tryFromCode(int? code) =>
+      code == null ? null : values.where((v) => v.code == code).firstOrNull;
 }
+
+/// Human-readable label for a status's `visible.type`, including read-only special audiences.
+String? visibilityLabelOf(int? visibleType) => switch (visibleType) {
+      0 => '公开',
+      1 => '仅自己可见',
+      3 => '指定分组可见',
+      6 => '好友圈',
+      9 => '仅会员可见',
+      10 => '粉丝可见',
+      _ => null,
+    };
 
 /// Content declaration (`mblog_statement`) attached to an original post on weibo.com.
 enum ContentStatement {
@@ -1411,14 +1505,196 @@ class SuperTopic {
   final String? iconUrl;
   final String? containerId;
   final String? followersLabel;
+  final String? desc;
+  final String? level;
   final bool followed;
+  final bool? checkedIn;
+
   const SuperTopic({
     required this.name,
     this.iconUrl,
     this.containerId,
     this.followersLabel,
+    this.desc,
+    this.level,
     this.followed = false,
+    this.checkedIn,
   });
+
+  SuperTopic copyWith({
+    String? name,
+    String? iconUrl,
+    String? containerId,
+    String? followersLabel,
+    String? desc,
+    String? level,
+    bool? followed,
+    bool? checkedIn,
+  }) =>
+      SuperTopic(
+        name: name ?? this.name,
+        iconUrl: iconUrl ?? this.iconUrl,
+        containerId: containerId ?? this.containerId,
+        followersLabel: followersLabel ?? this.followersLabel,
+        desc: desc ?? this.desc,
+        level: level ?? this.level,
+        followed: followed ?? this.followed,
+        checkedIn: checkedIn ?? this.checkedIn,
+      );
+}
+
+/// One headline counter on a super topic's header, e.g. `54万 帖子`, `34万 涵迷`, or a `7.3` rating.
+class SuperTopicStat {
+  final String value;
+  final String label;
+  final bool isRating;
+
+  const SuperTopicStat({required this.value, required this.label, this.isRating = false});
+}
+
+/// One tab / section inside a super topic (`热门`, `最新`, `精华`, or a custom sub-board).
+class SuperTopicChannel {
+  final String title;
+  final String flowId;
+  final String? channelId;
+
+  const SuperTopicChannel({required this.title, required this.flowId, this.channelId});
+}
+
+/// Sub-sort option inside a super-topic channel (`最新评论` vs `最新发帖`).
+class SuperTopicSortOption {
+  final String label;
+  final String flowId;
+
+  const SuperTopicSortOption({required this.label, required this.flowId});
+}
+
+/// Everything Weibo says about a super topic across `ajax_proxy/chaohua/page` and `/page/extend`.
+class SuperTopicDetail {
+  final String containerId;
+  final String oid;
+  final String name;
+  final String? avatarUrl;
+  final String? coverUrl;
+  final String? desc;
+  final List<SuperTopicStat> stats;
+  final List<String> labels;
+  final List<SuperTopicChannel> channels;
+  final bool? followed;
+  final String? followLabel;
+  final bool? checkedIn;
+  final bool isEmcee;
+  final List<SuperTopic> recommendTopics;
+  final String? shareUrl;
+
+  const SuperTopicDetail({
+    required this.containerId,
+    required this.oid,
+    required this.name,
+    this.avatarUrl,
+    this.coverUrl,
+    this.desc,
+    this.stats = const [],
+    this.labels = const [],
+    this.channels = const [],
+    this.followed,
+    this.followLabel,
+    this.checkedIn,
+    this.isEmcee = false,
+    this.recommendTopics = const [],
+    this.shareUrl,
+  });
+
+  SuperTopicDetail copyWith({
+    String? name,
+    String? avatarUrl,
+    String? coverUrl,
+    String? desc,
+    List<SuperTopicStat>? stats,
+    List<String>? labels,
+    List<SuperTopicChannel>? channels,
+    bool? followed,
+    String? followLabel,
+    bool? checkedIn,
+    bool? isEmcee,
+    List<SuperTopic>? recommendTopics,
+    String? shareUrl,
+  }) =>
+      SuperTopicDetail(
+        containerId: containerId,
+        oid: oid,
+        name: name ?? this.name,
+        avatarUrl: avatarUrl ?? this.avatarUrl,
+        coverUrl: coverUrl ?? this.coverUrl,
+        desc: desc ?? this.desc,
+        stats: stats ?? this.stats,
+        labels: labels ?? this.labels,
+        channels: channels ?? this.channels,
+        followed: followed ?? this.followed,
+        followLabel: followLabel ?? this.followLabel,
+        checkedIn: checkedIn ?? this.checkedIn,
+        isEmcee: isEmcee ?? this.isEmcee,
+        recommendTopics: recommendTopics ?? this.recommendTopics,
+        shareUrl: shareUrl ?? this.shareUrl,
+      );
+
+  /// Combines two partial snapshots (e.g. `page` header + `page/extend`), preferring non-empty
+  /// values from `this` and falling back to [other].
+  SuperTopicDetail merge(SuperTopicDetail? other) => other == null
+      ? this
+      : SuperTopicDetail(
+          containerId: containerId.isNotEmpty ? containerId : other.containerId,
+          oid: oid.isNotEmpty ? oid : other.oid,
+          name: name.isNotEmpty ? name : other.name,
+          avatarUrl: (avatarUrl?.isNotEmpty ?? false) ? avatarUrl : other.avatarUrl,
+          coverUrl: (coverUrl?.isNotEmpty ?? false) ? coverUrl : other.coverUrl,
+          desc: (desc?.isNotEmpty ?? false) ? desc : other.desc,
+          stats: stats.isNotEmpty ? stats : other.stats,
+          labels: labels.isNotEmpty ? labels : other.labels,
+          channels: channels.isNotEmpty ? channels : other.channels,
+          followed: followed ?? other.followed,
+          followLabel: (followLabel?.isNotEmpty ?? false) ? followLabel : other.followLabel,
+          checkedIn: checkedIn ?? other.checkedIn,
+          isEmcee: isEmcee || other.isEmcee,
+          recommendTopics: recommendTopics.isNotEmpty ? recommendTopics : other.recommendTopics,
+          shareUrl: (shareUrl?.isNotEmpty ?? false) ? shareUrl : other.shareUrl,
+        );
+}
+
+/// One fetched page of a super topic channel (`ajax_proxy/chaohua/page`).
+class SuperTopicPageData {
+  final PageResult<Status> posts;
+  final SuperTopicDetail? detail;
+  final List<SuperTopicSortOption> sortOptions;
+  final String? pinnedNotice;
+
+  const SuperTopicPageData({
+    required this.posts,
+    this.detail,
+    this.sortOptions = const [],
+    this.pinnedNotice,
+  });
+}
+
+/// Result of `POST weibo.com/ajax_proxy/chaohua/page/checkin`.
+class SuperTopicCheckinResult {
+  final bool alreadyChecked;
+  final String title;
+  final String? subtitle;
+
+  const SuperTopicCheckinResult({
+    this.alreadyChecked = false,
+    required this.title,
+    this.subtitle,
+  });
+}
+
+/// One category in Weibo's super-topic discovery directory (`weibo.com/ajax/stopic/cates`).
+class SuperTopicCategory {
+  final int id;
+  final String name;
+
+  const SuperTopicCategory({required this.id, required this.name});
 }
 
 class UserProfile {

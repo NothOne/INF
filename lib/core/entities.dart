@@ -14,9 +14,11 @@ import 'session.dart';
 /// rather than replaces; a row reads the merged copy back out. The delta layer stays on top of it,
 /// unchanged, because "this device liked it" is still not something an answer can say.
 ///
-/// **Scope: statuses only.** Users and comments get their own stores when they have the same
-/// problem; adding them before there is a case to check against would be guessing at the merge
-/// rules. `NEXT.md` keeps the staging.
+/// **Scope: statuses only.** Users and comments are deliberately left out. A follow is "what this
+/// session changed" and [RelationStore] already owns that, and a comment's three mutable fields
+/// (liked, deleted, reply count) each already have an owner; nothing about them is ever answered
+/// in a poorer form the way a truncated post is, so a second merge layer would add a table and an
+/// eviction policy without changing anything on screen.
 class Entities {
   Entities._() {
     Session.instance.registerAccountReset(clear);
@@ -69,6 +71,8 @@ class Entities {
     return incoming;
   }
 
+  void remove(String id) => _statuses.remove(id);
+
   void clear() => _statuses.clear();
 
   /// How many posts are being held, for tests that check the bound is real.
@@ -102,6 +106,8 @@ class Entities {
     final article = incoming.article ?? existing.article;
     final card = incoming.card ?? existing.card;
     final audio = incoming.audio ?? existing.audio;
+    final vote = incoming.vote ?? existing.vote;
+    final hasVote = incoming.hasVote || existing.hasVote;
     final repostOf = (existing.repostOf != null &&
             incoming.repostOf != null &&
             existing.repostOf!.id == incoming.repostOf!.id)
@@ -122,6 +128,8 @@ class Entities {
         article?.url == existing.article?.url &&
         card?.url == existing.card?.url &&
         audio?.url == existing.audio?.url &&
+        _sameVote(vote, existing.vote) &&
+        hasVote == existing.hasVote &&
         identical(repostOf, existing.repostOf) &&
         _sameTopics(topics, existing.topics) &&
         incoming.repostsCount == existing.repostsCount &&
@@ -157,6 +165,8 @@ class Entities {
       article: article,
       card: card,
       audio: audio,
+      vote: vote,
+      hasVote: hasVote,
       links: links,
       // While either copy is still truncated, the post is still a long one: the flag is what makes
       // the card offer 全文, and losing it would hide the way to the text that is stored.
@@ -233,6 +243,26 @@ class Entities {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].name != b[i].name) return false;
+    }
+    return true;
+  }
+
+  static bool _sameVote(Vote? a, Vote? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    if (a.id != b.id ||
+        a.voted != b.voted ||
+        a.state != b.state ||
+        a.participants != b.participants ||
+        a.options.length != b.options.length) {
+      return false;
+    }
+    for (var i = 0; i < a.options.length; i++) {
+      if (a.options[i].id != b.options[i].id ||
+          a.options[i].votes != b.options[i].votes ||
+          a.options[i].selected != b.options[i].selected) {
+        return false;
+      }
     }
     return true;
   }

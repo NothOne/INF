@@ -4,6 +4,7 @@ import 'package:video_player/video_player.dart';
 import '../../core/image_prefetch.dart';
 import '../../core/image_url.dart';
 import '../../core/models.dart';
+import '../../core/native.dart';
 import '../../core/prefs.dart';
 import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
@@ -115,6 +116,7 @@ class StatusImageGrid extends StatelessWidget {
                         single: false,
                         width: cell,
                         height: cell,
+                        heroTag: (enabled && heroEnabled) ? _tag(index) : null,
                         onOpen: enabled ? () => onOpen(media, index, _tag(index)) : null,
                       );
                     }
@@ -217,9 +219,22 @@ class _Cell extends StatelessWidget {
     if (onTap != null) {
       cell = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        // Starts decoding the full picture ~100ms before the tap is even recognised.
+        // Starts decoding the full picture ~100ms before the tap is even recognised, using the
+        // exact display cacheWidth so ImageViewerPage hits the decoded cache without double-decoding.
         onTapDown: media.kind == MediaKind.image
-            ? (_) => precacheImage(weiboImageProvider(media.url), context, onError: (_, _) {})
+            ? (_) => precacheImage(
+                  weiboImageProvider(
+                    media.url,
+                    cacheWidth: viewerDecodeWidth(
+                      width: media.width,
+                      height: media.height,
+                      original: false,
+                      maxTexture: Native.isOhos ? 8192 : 16384,
+                    ),
+                  ),
+                  context,
+                  onError: (_, _) {},
+                )
             : null,
         onTap: onTap,
         child: cell,
@@ -280,6 +295,7 @@ class _InlineVideoCell extends StatefulWidget {
     required this.height,
     required this.onOpen,
     this.single = true,
+    this.heroTag,
   });
 
   final Media media;
@@ -287,6 +303,7 @@ class _InlineVideoCell extends StatefulWidget {
   final bool single;
   final double width;
   final double height;
+  final String? heroTag;
 
   /// The full page; null when this grid is a preview and nothing may be opened.
   final VoidCallback? onOpen;
@@ -336,7 +353,7 @@ class _InlineVideoCellState extends State<_InlineVideoCell> {
             single: widget.single,
             width: widget.width,
             height: widget.height,
-            heroTag: null,
+            heroTag: widget.heroTag,
             onTap: widget.onOpen == null ? null : _tap,
           );
         }

@@ -44,8 +44,10 @@ extension WeiboApiFeeds on WeiboApi {
 
   Future<PageResult<Status>> feed(FeedSource source, String uid, String? cursor) async {
     final page = int.tryParse(cursor ?? '') ?? 1;
-    final data = await switch (source.kind) {
-      FeedKind.all => _get('feed/friends', query: {'max_id': cursor}),
+    final cache = feedCache(source, page);
+    final parse = cache.detacher(isFirstPage: cursor == null);
+    final accepted = await switch (source.kind) {
+      FeedKind.all => _get('feed/friends', query: {'max_id': cursor}, parse: parse),
       FeedKind.followingAll => _getWeiboCom(
           'feed/unreadfriendstimeline',
           {
@@ -57,9 +59,10 @@ extension WeiboApiFeeds on WeiboApi {
           },
           referer: 'https://weibo.com/',
           whole: true,
+          parse: parse,
         ),
       FeedKind.special => source.id.isEmpty
-          ? Future<dynamic>.value(const {'statuses': <Object>[], 'max_id': 0})
+          ? Future<dynamic>.value(parse(const {'statuses': <Object>[], 'max_id': 0}))
           : _getWeiboCom(
               'feed/groupstimeline',
               {
@@ -71,25 +74,17 @@ extension WeiboApiFeeds on WeiboApi {
               },
               referer: 'https://weibo.com/mygroups?gid=${source.id}',
               whole: true,
+              parse: parse,
             ),
-      FeedKind.group => _listFeed('feed/group', cursor, {'gid': source.id}),
-      FeedKind.circle => _listFeed('feed/circle', cursor),
-      FeedKind.private => _listFeed('feed/private', cursor),
-      FeedKind.liked => _cardFeed(likedContainer(uid), page),
-      FeedKind.favorites => _cardFeed('230259', page),
-      FeedKind.card => _cardFeed(source.id.isEmpty ? '102803' : source.id, page),
+      FeedKind.group => _listFeed('feed/group', cursor, {'gid': source.id}, parse),
+      FeedKind.circle => _listFeed('feed/circle', cursor, null, parse),
+      FeedKind.private => _listFeed('feed/private', cursor, null, parse),
+      FeedKind.liked => _cardFeed(likedContainer(uid), page, parse),
+      FeedKind.favorites => _cardFeed('230259', page, parse),
+      FeedKind.card => _cardFeed(source.id.isEmpty ? '102803' : source.id, page, parse),
     };
-    return _feedPage(source, page).accept(data, isFirstPage: cursor == null);
+    return cache.attach(accepted as Accepted<Status>);
   }
-
-  /// The feed's cache: the first page, and which source it came from — a cached feed is only worth
-  /// opening on the list it was last read on.
-  CachedPage<Status> _feedPage(FeedSource source, [int page = 1]) => CachedPage<Status>(
-        key: 'feed',
-        wrap: (data) => {'source': source.key, 'name': source.name, 'data': data},
-        unwrap: (stored) => asMap(stored)?['data'],
-        parse: (data) => _parseFeed(source.kind, data, page),
-      );
 
   /// The first page of the feed last shown, and the source it came from.
   (FeedSource, PageResult<Status>)? cachedFeed() {
@@ -100,10 +95,20 @@ extension WeiboApiFeeds on WeiboApi {
     final kind = parts.length == 2 ? FeedKind.values.where((k) => k.name == parts[0]).firstOrNull : null;
     if (kind == null) return null;
     final source = FeedSource(kind, textOf(cached['name']) ?? '', parts[1] == kind.name ? '' : parts[1]);
-    final page = _feedPage(source).decode(cached);
+    final page = feedCache(source).decode(cached);
     return page == null ? null : (source, page);
   }
 }
+
+/// The feed's cache: the first page, and which source it came from — a cached feed is only worth
+/// opening on the list it was last read on. Top-level so its parsers capture nothing of [WeiboApi]
+/// and can run off the UI isolate.
+CachedPage<Status> feedCache(FeedSource source, [int page = 1]) => CachedPage<Status>(
+      key: 'feed',
+      wrap: (data) => {'source': source.key, 'name': source.name, 'data': data},
+      unwrap: (stored) => asMap(stored)?['data'],
+      parse: (data) => parseFeed(source.kind, data, page),
+    );
 
 /// The home feed's sources in weibo.com's own order, with each source once.
 ///

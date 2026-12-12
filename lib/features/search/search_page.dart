@@ -399,8 +399,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
               );
             } else if (hot == null) {
               rows = const Padding(
-                padding: EdgeInsets.all(28),
-                child: Center(child: CircularProgressIndicator()),
+                padding: EdgeInsets.all(8),
+                child: LoadingFooter(),
               );
             } else if (hot.isEmpty) {
               // 同城 with no city is the one empty board the reader can do something about.

@@ -126,7 +126,7 @@ extension WeiboApiWeiboCom on WeiboApi {
   Future<PageResult<Status>> recommendFeed(RecommendChannel channel, String? cursor) async {
     if (channel.personal && session.uid != null) {
       final page = int.tryParse(cursor ?? '') ?? 1;
-      return _parseFeed(FeedKind.card, await _cardFeed(channel.containerId, page), page);
+      return await _cardFeed(channel.containerId, page, _cardsParser(page)) as PageResult<Status>;
     }
     // 同城 is the one channel weibo.com draws for a place rather than for everyone.
     final local = channel.gid == '1028032222' || channel.containerId == '102803_2222';
@@ -146,7 +146,7 @@ extension WeiboApiWeiboCom on WeiboApi {
       query['lat'] = city.lat!.toStringAsFixed(6);
     }
     if (city != null && city.code.isNotEmpty) query['citycode'] = city.code;
-    final raw = await _getWeiboComOrVisitor(
+    final (items, next) = await _getWeiboComOrVisitor(
       (cookie, xsrf) async => await _getPublic(
         'https://weibo.com/ajax/feed/hottimeline',
         query: query,
@@ -154,14 +154,13 @@ extension WeiboApiWeiboCom on WeiboApi {
         cookie: cookie,
         xsrf: xsrf,
         whole: true,
-      ),
-      accept: (raw) => parseHotTimeline(raw).isNotEmpty,
+        parse: _hotTimelinePage,
+      ) as (List<Status>, String?),
+      accept: (page) => page.$1.isNotEmpty,
     );
-    final items = parseHotTimeline(raw);
     if (local) {
       // 同城's `max_id` is the whole query state (`2_-_m_-_116.41_39.90_-_…`), not a number: it is
       // handed back as it came, and `0` means there is no next page.
-      final next = textOf(asMap(raw)?['max_id'])?.trim();
       return PageResult(items, items.isEmpty || next == null || next.isEmpty || next == '0' ? null : next);
     }
     return PageResult(items, items.isEmpty || page >= 30 ? null : '${page + 1}');
@@ -244,3 +243,9 @@ extension WeiboApiWeiboCom on WeiboApi {
     return records;
   }
 }
+
+_BodyParser _cardsParser(int page) => (data) => parseContainerStatuses(data, page);
+
+/// weibo.com's hot timeline: its posts, and the `max_id` 同城 pages by.
+(List<Status>, String?) _hotTimelinePage(dynamic raw) =>
+    (parseHotTimeline(raw), textOf(asMap(raw)?['max_id'])?.trim());

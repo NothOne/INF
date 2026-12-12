@@ -117,7 +117,7 @@ class _TopicTimelinePageState extends State<TopicTimelinePage> {
                 children: [
                   const SizedBox(height: 160),
                   _loading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const LoadingFooter()
                       : const EmptyHint(text: '这个话题还整理不出时间线', icon: Icons.timeline_rounded),
                 ],
               )

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'session.dart';
 import 'weibo_com_session.dart';
 
@@ -67,3 +69,18 @@ final RegExp _avatarSize = RegExp(r'(sinaimg\.cn)/(orj|thumb|mw)\d+/');
 String avatarLarge(String url) => _avatarCrop.hasMatch(url)
     ? url.replaceFirstMapped(_avatarCrop, (m) => '${m[1]}.1024/')
     : url.replaceFirstMapped(_avatarSize, (m) => '${m[1]}/large/');
+
+/// The width to decode a [width]×[height] picture at, or null for its own size. Impeller clamps a
+/// decode to the GPU's largest texture ([maxTexture]; 8192 on HarmonyOS tablets) one side at a
+/// time, which squashes a long picture rather than scaling it, so a picture taller than that is
+/// asked for narrower, keeping its shape. An [original] can be tens of megapixels; past 4096 wide
+/// the extra decode buys no visible detail even at full zoom, only memory.
+int? viewerDecodeWidth({required int width, required int height, required bool original, required int maxTexture}) {
+  if (width <= 0 || height <= 0) return null;
+  var decode = width;
+  if (original) decode = math.min(decode, 4096);
+  // Headroom: the API's size can be off by a few pixels from the file's.
+  final fit = maxTexture * 0.95;
+  if (decode * height / width > fit) decode = (fit * width / height).floor();
+  return decode < width ? decode : null;
+}

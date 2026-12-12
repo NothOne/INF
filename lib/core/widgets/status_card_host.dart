@@ -4,6 +4,7 @@ import '../api.dart';
 import '../comment_store.dart';
 import '../container_route.dart';
 import '../entities.dart';
+import '../links.dart';
 import '../models.dart';
 import '../navigation.dart';
 import '../parse.dart';
@@ -33,7 +34,7 @@ Widget buildStatusCard(
   String? detailStatusId,
   VoidCallback? onToggleLike,
   VoidCallback? onLongImage,
-  bool saveAllButton = false,
+  VoidCallback? onDeleted,
   bool enableImageHeroes = true,
 }) {
   if (!interactive) {
@@ -41,7 +42,6 @@ Widget buildStatusCard(
       status: status,
       detail: detail,
       interactive: false,
-      saveAllButton: saveAllButton,
       enableImageHeroes: enableImageHeroes,
       heroScope: heroScope,
       onOpenStatus: (_) {},
@@ -54,22 +54,41 @@ Widget buildStatusCard(
   return StatusCard(
     status: status,
     detail: detail,
-    saveAllButton: saveAllButton,
     enableImageHeroes: enableImageHeroes,
     heroScope: heroScope,
     onOpenStatus: (id) => openStatus(context, statusId: id, seed: status),
     onOpenUser: (uid) => openUser(context, uid),
-    onOpenTopic: (name) => openTopic(context, name),
+    onOpenTopic: (name) {
+      if (name.endsWith('[超话]')) {
+        final clean = name.substring(0, name.length - 4).trim();
+        for (final link in status.links.values) {
+          final target = linkTargetOf(link.url);
+          if (target is SuperTopicTarget) {
+            openSuperTopic(context, containerId: target.containerId, name: clean.isEmpty ? target.name : clean);
+            return;
+          }
+        }
+      }
+      openTopic(context, name);
+    },
     onOpenUrl: (url) => openLink(context, url),
     onOpenMedia: (media, index, heroTag) {
-      if (media[index].kind == MediaKind.video) {
-        // The post the video came with, so a signature that has expired can be replaced.
+      if (media.length == 1 && media[index].kind == MediaKind.video) {
+        // Lone video post: open the dedicated full-featured video player directly.
         openVideo(context, media[index].url, coverUrl: media[index].previewUrl, statusId: detailStatusId ?? status.id);
       } else {
+        // Images, mixed image/video posts, and multi-video posts open in the swipeable viewer.
         final more = (media.length == 1 && heroTag != null && heroTag.startsWith('link-img-'))
             ? _resolveInlineImages(status, media.first.url)
             : null;
-        openImage(context, media: media, index: index, heroTag: heroTag, moreImages: more);
+        openImage(
+          context,
+          media: media,
+          index: index,
+          heroTag: heroTag,
+          moreImages: more,
+          statusId: detailStatusId ?? status.id,
+        );
       }
     },
     onToggleLike: onToggleLike,
@@ -90,6 +109,7 @@ Widget buildStatusCard(
       }
     },
     onLongImage: onLongImage,
+    onDeleted: onDeleted,
   );
 }
 

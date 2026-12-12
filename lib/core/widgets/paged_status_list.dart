@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../core/paging.dart';
 import '../../core/pane.dart';
 import '../../core/prefs.dart';
+import '../../core/status_store.dart';
 import 'common.dart';
 import 'pager_tail.dart';
 import 'refresh.dart';
@@ -54,7 +55,7 @@ class PagedStatusList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([pager, Prefs.instance.blockedNotifier]),
+      animation: Listenable.merge([pager, Prefs.instance.blockedNotifier, StatusStore.instance.deletedRevision]),
       // Cross-fading two copies of the same header would dim it halfway through.
       builder: (context, _) => header == null ? StateSwitcher(child: _body(context)) : _body(context),
     );
@@ -145,7 +146,7 @@ class PagedStatusList extends StatelessWidget {
                     return PagerTail(pager, gap: 24);
                   }
                   final status = pager.items[itemIndex];
-                  if (hideBlocked && hiddenByBlock(status)) {
+                  if (StatusStore.instance.isDeleted(status.id) || (hideBlocked && hiddenByBlock(status))) {
                     return SizedBox.shrink(key: ValueKey(status.id));
                   }
                   return AppearIn(

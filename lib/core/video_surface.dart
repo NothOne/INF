@@ -11,6 +11,21 @@ bool get _canFallBack => defaultTargetPlatform == TargetPlatform.android && !Nat
 VideoViewType preferredVideoView() =>
     _canFallBack && Prefs.instance.videoSurfaceView ? VideoViewType.platformView : VideoViewType.textureView;
 
+/// Audio-focus policy for every [VideoPlayerController] in INF.
+///
+/// `video_player` stores `mixWithOthers` in a plugin-wide shared option, so every controller must
+/// pass an explicit [VideoPlayerOptions] instead of leaving it null.
+///
+/// - When [mix] is true (Live Photos, metadata probes): always mix so short clips never pause
+///   background music.
+/// - On Android normal videos/audio: pass `mixWithOthers: true` so Media3 ExoPlayer does not
+///   request permanent `AUDIOFOCUS_GAIN` (which kills background music permanently). [Playback]
+///   instead acquires `AUDIOFOCUS_GAIN_TRANSIENT` via [Native.setAudioFocus], allowing music apps
+///   to resume automatically once playback pauses or ends.
+/// - On HarmonyOS NEXT normal videos/audio: pass `mixWithOthers: false` (`INDEPENDENT_MODE`).
+VideoPlayerOptions videoAudioOptions({bool mix = false}) =>
+    VideoPlayerOptions(mixWithOthers: mix || !Native.isOhos);
+
 /// Initializes [first]; if it cannot start on the texture path, builds the player again on a
 /// SurfaceView with [rebuild] and returns that one instead. Huawei's OMX.hisi decoders fail to
 /// allocate buffers on the texture path's ImageReader (`setBufferCount ... Invalid argument`) while

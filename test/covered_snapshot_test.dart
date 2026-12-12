@@ -258,4 +258,41 @@ void main() {
     expect(snapshotted(tester, 'home'), isFalse);
     await tester.pumpAndSettle();
   });
+
+  testWidgets('setOccluded pauses tickers and skips paint without remounting state', (tester) async {
+    var inits = 0;
+    var disposes = 0;
+    bool? tickerEnabled;
+    final token = Object();
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra)]),
+      home: CoveredSnapshot(
+        child: Builder(
+          builder: (context) {
+            tickerEnabled = TickerMode.valuesOf(context).enabled;
+            return _LifecycleSpy(
+              label: 'home',
+              onInit: () => inits++,
+              onDispose: () => disposes++,
+            );
+          },
+        ),
+      ),
+    ));
+    expect(inits, 1);
+    expect(disposes, 0);
+    expect(tickerEnabled, isTrue);
+
+    CoveredSnapshot.setOccluded(token, true);
+    await tester.pump();
+    expect(inits, 1);
+    expect(disposes, 0);
+    expect(tickerEnabled, isFalse);
+
+    CoveredSnapshot.setOccluded(token, false);
+    await tester.pump();
+    expect(inits, 1);
+    expect(disposes, 0);
+    expect(tickerEnabled, isTrue);
+  });
 }

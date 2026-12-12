@@ -82,6 +82,20 @@ final _bid = RegExp(r'^[0-9A-Za-z]{8,10}$');
 /// The super-topic containers: `100808` plus a hex id.
 bool isSuperTopicContainer(String? containerId) => containerId != null && containerId.startsWith('100808');
 
+/// Strips `1022:` prefixes and channel/sort suffixes (`_-_feed`, `__<channelId>...`) from a super
+/// topic container or flow id, leaving the bare `100808<hex>` page id.
+String canonicalSuperTopicId(String raw) {
+  var id = raw.trim();
+  if (id.startsWith('1022:')) id = id.substring(5);
+  final match = RegExp(r'100808[0-9a-zA-Z]+').firstMatch(id);
+  if (match != null) return match.group(0)!;
+  final dash = id.indexOf('_-_');
+  if (dash > 0) id = id.substring(0, dash);
+  final doubleUnderscore = id.indexOf('__');
+  if (doubleUnderscore > 0) id = id.substring(0, doubleUnderscore);
+  return id;
+}
+
 LinkTarget linkTargetOf(String raw) {
   final url = unwrapWeiboRedirect(raw.trim());
   final uri = Uri.tryParse(url);
@@ -109,9 +123,11 @@ LinkTarget linkTargetOf(String raw) {
       return StatusTarget(parts[1]);
     }
   }
-  if (first == 'p') {
+  if (first == 'p' || first == 'page') {
     final container = parts.length >= 2 && parts[1] != 'index' ? parts[1] : uri.queryParameters['containerid'];
-    if (isSuperTopicContainer(container)) return SuperTopicTarget(container!, _superTopicName(uri));
+    if (isSuperTopicContainer(container)) {
+      return SuperTopicTarget(canonicalSuperTopicId(container!), _superTopicName(uri));
+    }
   }
   if (first == 'search' || first == 'searchs') {
     final topic = _topicOf(uri);
@@ -134,8 +150,10 @@ LinkTarget _appSchemeTarget(Uri uri, String url) {
       final topic = _topicOf(uri);
       if (topic != null) return TopicTarget(topic);
     case 'pageinfo' || 'cardlist':
-      final container = query['containerid'];
-      if (isSuperTopicContainer(container)) return SuperTopicTarget(container!, _superTopicName(uri));
+      final container = query['containerid'] ?? query['pageid'];
+      if (isSuperTopicContainer(container)) {
+        return SuperTopicTarget(canonicalSuperTopicId(container!), _superTopicName(uri));
+      }
       if (container != null && container.isNotEmpty) {
         return WebTarget('https://m.weibo.cn/p/index?containerid=${Uri.encodeQueryComponent(container)}');
       }
