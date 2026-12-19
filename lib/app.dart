@@ -17,9 +17,11 @@ import 'core/system_bars.dart';
 import 'core/theme.dart';
 import 'core/unread_monitor.dart';
 import 'core/update_check.dart';
+import 'core/version.dart';
 import 'core/widgets/covered_snapshot.dart';
 import 'core/widgets/video_mini_window.dart';
 import 'features/login/silent_login.dart';
+import 'features/settings/update_sheet.dart';
 import 'features/shell/root_shell.dart';
 
 class InfApp extends StatefulWidget {
@@ -59,7 +61,7 @@ _Appearance _appearanceOf(Prefs prefs) => (
       layout: prefs.deviceLayout,
     );
 
-class _InfAppState extends State<InfApp> {
+class _InfAppState extends State<InfApp> with WidgetsBindingObserver {
   // Only the appearance preferences rebuild the shell. Anything else Prefs stores (the viewed
   // history, written as a post opens; drafts; search history) would otherwise rebuild the whole
   // MaterialApp, and a fresh ThemeData runs the theme animation across every page for its full
@@ -69,9 +71,13 @@ class _InfAppState extends State<InfApp> {
   /// Whether the step-down question has already been put this run.
   bool _askedAboutDowngrade = false;
 
+  /// Whether the daily update dialog has already been shown this run.
+  bool _askedAboutUpdate = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     InfMotion.speedFactor = Prefs.instance.motionSpeed.factor;
     Prefs.instance.addListener(_onPrefs);
     Session.instance.addListener(_onSession);
@@ -79,18 +85,61 @@ class _InfAppState extends State<InfApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       Native.requestPeakRefreshRate();
       await Session.instance.init();
+      await Session.instance.maintainIfDue(beforeRefresh: true);
       await Session.instance.refresh();
       await SilentLogin.instance.recover();
+      Session.instance.maintainIfDue(beforeRefresh: false).ignore();
       UnreadMonitor.instance.start();
-      UpdateChecker.instance.checkIfDue().ignore();
+      _checkForUpdatesOnLaunch();
+    });
+  }
+
+  Future<void> _checkForUpdatesOnLaunch() async {
+    final phase = await UpdateChecker.instance.checkIfDue();
+    if (phase != UpdatePhase.available || _askedAboutUpdate || !mounted) return;
+    if (!UpdateChecker.instance.hasUpdate || isUpdateSheetOpen) return;
+    final release = UpdateChecker.instance.latest;
+    if (release == null) return;
+    _askedAboutUpdate = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final context = rootNavigatorKey.currentContext;
+      if (!mounted || context == null || !context.mounted || isUpdateSheetOpen) return;
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('发现新版本 ${release.version}'),
+          content: Text('当前 $appVersion → ${release.version}'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('稍后'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('查看更新'),
+            ),
+          ],
+        ),
+      );
+      if (open == true && context.mounted) {
+        await showUpdateSheet(context);
+      }
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     Prefs.instance.removeListener(_onPrefs);
     Session.instance.removeListener(_onSession);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && Session.instance.state == SessionState.loggedIn) {
+      Session.instance.maintainIfDue(beforeRefresh: false).ignore();
+    }
   }
 
   /// A session can also die while the app is open. `recover` itself decides whether a ticket is left

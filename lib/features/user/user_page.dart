@@ -396,10 +396,14 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
                 body: TabBarView(
                   controller: _tabController,
                   children: [
-                    for (final tab in _tabs)
+                    for (var i = 0; i < _tabs.length; i++)
                       KeepAlivePage(
-                        key: ValueKey(tab),
-                        child: Builder(builder: (context) => _section(context, tab, profile.user.id)),
+                        key: ValueKey(_tabs[i]),
+                        child: NestedTabScrollGate(
+                          controller: _tabController,
+                          index: i,
+                          child: Builder(builder: (context) => _section(context, _tabs[i], profile.user.id)),
+                        ),
                       ),
                   ],
                 ),
@@ -681,6 +685,7 @@ class _FilterRow extends StatelessWidget {
 /// A section drawn as a grid of tiles under the pinned tabs, paged like a list.
 class _PagedGrid<T> extends StatelessWidget {
   const _PagedGrid({
+    required this.storageKey,
     required this.pager,
     required this.aspectRatio,
     required this.emptyText,
@@ -688,6 +693,7 @@ class _PagedGrid<T> extends StatelessWidget {
     required this.itemBuilder,
   });
 
+  final String storageKey;
   final PagingController<T> pager;
   final double aspectRatio;
   final String emptyText;
@@ -733,6 +739,7 @@ class _PagedGrid<T> extends StatelessWidget {
             return false;
           },
           child: CustomScrollView(
+            key: PageStorageKey<String>(storageKey),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverOverlapInjector(handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context)),
@@ -756,6 +763,7 @@ class _VideoWall extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _PagedGrid<Status>(
+      storageKey: 'user-videos',
       pager: pager,
       aspectRatio: 3 / 4,
       emptyText: '还没有视频',
@@ -830,6 +838,7 @@ class _PhotoWall extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return _PagedGrid<ProfilePhoto>(
+      storageKey: 'user-photos',
       pager: pager,
       aspectRatio: 1,
       emptyText: '相册里还没有图片',
@@ -1017,7 +1026,12 @@ class _ProfileHeader extends StatelessWidget {
                               decoration: BoxDecoration(color: scheme.surface, shape: BoxShape.circle),
                               child: ViewerHero(
                                 tag: avatarTag,
-                                child: Avatar(url: user.avatarUrl, size: 70, verified: user.verified),
+                                child: Avatar(
+                                  url: user.avatarUrl,
+                                  size: 70,
+                                  verified: user.verified,
+                                  verifiedBadge: extras?.verified ?? user.verifiedBadge,
+                                ),
                               ),
                             ),
                           ),
@@ -1047,9 +1061,9 @@ class _ProfileHeader extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(user.screenName, style: textTheme.titleLarge),
-                      if (extras?.gender case final gender?) GenderMark(female: gender == 'f'),
-                      if (extras?.verified case final badge?) VerifiedMark(badge: badge),
-                      if (extras?.vip case final vip?) VipMark(vip: vip),
+                      if ((extras?.gender ?? user.gender) case final gender?) GenderMark(female: gender == 'f'),
+                      if ((extras?.verified ?? user.verifiedBadge) case final badge?) VerifiedMark(badge: badge),
+                      if ((extras?.vip ?? user.vip) case final vip?) VipMark(vip: vip),
                     ],
                   ),
                   if (profile.verifiedReason != null && profile.verifiedReason!.isNotEmpty) ...[

@@ -257,6 +257,27 @@ class PagingController<T> extends ChangeNotifier {
     }
   }
 
+  /// Resets the list and invalidates any in-flight request (used on account switch / sign-out).
+  void clear() {
+    _generation++;
+    _freshTimer?.cancel();
+    items.clear();
+    _seen.clear();
+    cursor = null;
+    loading = false;
+    loadingMore = false;
+    hasMore = true;
+    error = null;
+    moreError = null;
+    _inFlight = false;
+    _refreshing = false;
+    _background = false;
+    _moreBlocked = false;
+    stale = false;
+    refreshedAt = null;
+    _notify();
+  }
+
   /// Tries the failed page again; the footer's 「加载失败，点此重试」 calls this rather than
   /// [loadMore], so a scroll can never be the thing that retries.
   Future<void> retryMore() {

@@ -26,11 +26,12 @@ const LOCATION_TIMEOUT_MS: number = 4000;
 const AUTH_HOSTS: string[][] = [
   ['m.weibo.cn', '.weibo.cn'],
   ['weibo.com', '.weibo.com'],
-  ['passport.weibo.com', '.weibo.com'],
+  ['passport.weibo.com', '.passport.weibo.com'],
+  ['passport.weibo.cn', '.weibo.cn'],
   ['login.sina.com.cn', '.sina.com.cn'],
   ['passport.sina.cn', '.sina.cn'],
 ];
-const AUTH_NAMES: string[] = ['SUB', 'SUBP', 'ALF', 'SSOLoginState', 'MLOGIN', 'SCF'];
+const AUTH_NAMES: string[] = ['SUB', 'SUBP', 'ALF', 'ALC', 'SRF', 'SRT', 'SSOLoginState', 'MLOGIN', 'SCF'];
 
 /**
  * HarmonyOS side of `app.inf.flutter/native`, mirroring MainActivity.kt. Picture-in-picture,
@@ -231,6 +232,13 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
       case 'installApk':
         // HarmonyOS HAP releases are unsigned and cannot be installed in-app.
         result.success('unsupported');
+        break;
+      case 'weiboSign':
+      case 'weiboI':
+      case 'weiboCum':
+      case 'clientDeviceInfo':
+        // Client login relies on Android arm64 libwbutil.so; HarmonyOS uses web/QR login + CookieVault.
+        result.success(null);
         break;
       default:
         result.notImplemented();

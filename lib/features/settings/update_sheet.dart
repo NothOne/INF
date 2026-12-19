@@ -4,18 +4,153 @@ import '../../core/haptics.dart';
 import '../../core/look.dart';
 import '../../core/motion.dart';
 import '../../core/native.dart';
+import '../../core/prefs.dart';
 import '../../core/update_check.dart';
 import '../../core/version.dart';
 import '../../core/widgets/common.dart';
 
+bool _updateSheetOpen = false;
+
+/// Whether the release-update bottom sheet is currently on screen.
+bool get isUpdateSheetOpen => _updateSheetOpen;
+
 /// Opens the release-update bottom sheet for [UpdateChecker.instance.latest].
-Future<void> showUpdateSheet(BuildContext context) {
-  return showActionSheet<void>(
+Future<void> showUpdateSheet(BuildContext context) async {
+  if (_updateSheetOpen) return;
+  _updateSheetOpen = true;
+  try {
+    await showActionSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _UpdateSheet(),
+    );
+  } finally {
+    _updateSheetOpen = false;
+  }
+}
+
+/// Lets the user choose direct GitHub, a built-in mirror, or a custom proxy prefix.
+Future<bool> showUpdateChannelSheet(BuildContext context) async {
+  final beforeChannel = Prefs.instance.updateChannel;
+  final beforeCustom = Prefs.instance.customUpdateMirror;
+  await showActionSheet<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => const _UpdateSheet(),
+    builder: (sheetContext) => AnimatedBuilder(
+      animation: Prefs.instance,
+      builder: (sheetContext, _) {
+        final prefs = Prefs.instance;
+        final current = prefs.updateChannel;
+        final customText = normalizeMirrorPrefix(prefs.customUpdateMirror);
+        final scheme = Theme.of(sheetContext).colorScheme;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ListTile(
+                title: Text('更新通道', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text('直连不稳定时可切换镜像；自定义镜像须支持 GitHub 路径前缀'),
+              ),
+              for (final channel in UpdateChannel.values)
+                ListTile(
+                  title: Text(channel.label),
+                  subtitle: Text(
+                    channel == UpdateChannel.custom && customText != null
+                        ? customText
+                        : channel.description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: channel == current
+                      ? Icon(Icons.check_rounded, color: scheme.primary)
+                      : null,
+                  onTap: () async {
+                    Haptic.selection.play();
+                    if (channel == UpdateChannel.custom) {
+                      Navigator.pop(sheetContext);
+                      await _promptCustomMirror(context);
+                      return;
+                    }
+                    Navigator.pop(sheetContext);
+                    await prefs.setUpdateChannel(channel);
+                  },
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    ),
   );
+  return Prefs.instance.updateChannel != beforeChannel ||
+      Prefs.instance.customUpdateMirror != beforeCustom;
+}
+
+Future<void> _promptCustomMirror(BuildContext context) async {
+  final saved = await showDialog<String>(
+    context: context,
+    builder: (_) => const _CustomMirrorDialog(),
+  );
+  if (saved == null) return;
+  await Prefs.instance.setCustomUpdateMirror(saved);
+  await Prefs.instance.setUpdateChannel(UpdateChannel.custom);
+}
+
+class _CustomMirrorDialog extends StatefulWidget {
+  const _CustomMirrorDialog();
+
+  @override
+  State<_CustomMirrorDialog> createState() => _CustomMirrorDialogState();
+}
+
+class _CustomMirrorDialogState extends State<_CustomMirrorDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: Prefs.instance.customUpdateMirror);
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final normalized = normalizeMirrorPrefix(_controller.text);
+    if (normalized == null) {
+      setState(() => _error = '请输入以 http:// 或 https:// 开头的有效地址');
+      return;
+    }
+    Navigator.pop(context, normalized);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('自定义镜像'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        onSubmitted: (_) => _save(),
+        decoration: InputDecoration(
+          hintText: 'https://example.com/',
+          helperText: '请求格式：镜像前缀/https://github.com/...',
+          errorText: _error,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
 }
 
 class _UpdateSheet extends StatefulWidget {
@@ -121,10 +256,20 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     return '${local.year}-$m-$d';
   }
 
+  Future<void> _switchChannel() async {
+    if (_checker.isDownloading) return;
+    Haptic.selection.play();
+    final changed = await showUpdateChannelSheet(context);
+    if (!mounted || !changed) return;
+    if (_checker.detailsFailed && !_checker.loadingDetails) {
+      _checker.loadDetails(force: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _checker,
+      listenable: Listenable.merge([_checker, Prefs.instance]),
       builder: (context, _) {
         final release = _checker.latest;
         if (release == null) return const SizedBox.shrink();
@@ -132,6 +277,10 @@ class _UpdateSheetState extends State<_UpdateSheet> {
         final theme = Theme.of(context);
         final scheme = theme.colorScheme;
         final chrome = InfChrome.of(context);
+        final channelLabel = updateChannelLabel(
+          Prefs.instance.updateChannel,
+          Prefs.instance.customUpdateMirror,
+        );
         final maxNotesHeight = MediaQuery.sizeOf(context).height * 0.36;
         final readyPath = _checker.downloadedApkPath ?? _cachedPath;
         final isReady = !Native.isOhos && (_checker.downloadPhase == DownloadPhase.ready || readyPath != null);
@@ -164,9 +313,36 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  '当前 $appVersion → ${release.version}${release.build != null ? ' (+${release.build})' : ''}',
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '当前 $appVersion → ${release.version}${release.build != null ? ' (+${release.build})' : ''}',
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _checker.isDownloading ? null : _switchChannel,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.alt_route_rounded, size: 14, color: scheme.primary),
+                            const SizedBox(width: 4),
+                            Text(
+                              channelLabel,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 DecoratedBox(

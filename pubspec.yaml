@@ -1,7 +1,7 @@
 name: inf_flutter
 description: "INF for Android — 微博第三方客户端（Flutter 重写版）"
 publish_to: "none"
-version: 1.9.4+94
+version: 1.9.6+96
 
 environment:
   sdk: ^3.13.5
@@ -68,3 +68,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/wbjs.js
+  fonts:
+    - family: InfDisplay
+      fonts:
+        - asset: assets/fonts/InfDisplay-Medium.otf
+          weight: 500
+        - asset: assets/fonts/InfDisplay-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/InfDisplay-ExtraBold.otf
+          weight: 800

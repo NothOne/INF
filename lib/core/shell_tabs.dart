@@ -1,8 +1,10 @@
 import 'package:flutter/widgets.dart';
 
+import 'models.dart';
+
 /// The bottom-bar tab on screen. Tab pages are built ahead of time and kept alive, so they use
 /// this (not their own lifecycle) to tell when the reader actually arrives.
-final ValueNotifier<int> currentShellTab = ValueNotifier<int>(0);
+final ValueNotifier<InfNavDest> currentShellTab = ValueNotifier<InfNavDest>(InfNavDest.home);
 
 /// Whether the shell's bars are in view. `RootShell` takes them away while a tab's list is
 /// scrolled down, so the bottom bar and a tab page's own top bar move together.
@@ -16,7 +18,7 @@ void showShellBars() => shellBarsVisible.value = true;
 /// For state inside a bottom-bar tab: [onTabShown] runs the first time that tab is on screen and
 /// again whenever the reader switches back to it.
 mixin ShellTabAware<T extends StatefulWidget> on State<T> {
-  int get shellTab;
+  InfNavDest get shellTab;
 
   bool _shownOnce = false;
 

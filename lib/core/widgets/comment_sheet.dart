@@ -371,7 +371,7 @@ class _CommentSheetState extends State<CommentSheet> {
           ),
           const SizedBox(width: 2),
           _tool(
-            icon: _keyboard.open ? Icons.keyboard_outlined : Icons.sentiment_satisfied_outlined,
+            icon: _keyboard.open ? Icons.keyboard_rounded : Icons.emoji_emotions_outlined,
             tooltip: '表情',
             onPressed: () => _keyboard.toggle(context, _focus),
           ),

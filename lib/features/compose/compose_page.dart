@@ -728,7 +728,7 @@ class _ComposePageState extends State<ComposePage> {
           if (_isOriginal) ...[
             if (_isSuperTopic) ...[
               ComposeOptionPill(
-                icon: _syncMblog ? Icons.sync_rounded : Icons.diamond_outlined,
+                icon: _syncMblog ? Icons.sync_rounded : Icons.tag_rounded,
                 label: _syncMblog ? '同步到微博' : '仅超话内展示',
                 active: !_syncMblog,
                 onTap: () {

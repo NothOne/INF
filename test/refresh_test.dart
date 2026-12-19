@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/prefs.dart';
+import 'package:inf_flutter/core/widgets/common.dart';
 import 'package:inf_flutter/core/widgets/refresh.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -257,4 +258,190 @@ void main() {
     expect(refreshes, 1);
     expect(find.text('刷新失败'), findsOneWidget);
   });
+
+  testWidgets('scrolling up in a deep KeepAlive tab does not trigger refresh from hidden tabs at top', (tester) async {
+    var refreshes = 0;
+    var locked = false;
+    late TabController controller;
+    final outer = ScrollController();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _LockedProfileHarness(
+          outer: outer,
+          locked: () => locked,
+          onController: (c) => controller = c,
+          onRefresh: () async {
+            refreshes++;
+            return true;
+          },
+        ),
+      ),
+    );
+
+    // Tab 0 starts mounted (empty/short, maxScrollExtent == 0) and kept alive.
+    // Switch to Tab 1 (tall album grid), fold the header and lock it just like UserPage.
+    controller.index = 1;
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    locked = true;
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, -400));
+    await tester.pumpAndSettle();
+
+    // Dragging downward to scroll back up inside the album grid must NOT trigger refresh
+    // even though hidden kept-alive Tab 0 sits at pixels == 0.
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(refreshes, 0);
+
+    // Scroll back to the top of Tab 1 (without overscrolling past commitDistance), then pull to refresh.
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, 420));
+    await tester.pumpAndSettle();
+    expect(refreshes, 0);
+
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+
+    outer.dispose();
+  });
+
+  testWidgets('multiple kept-alive tabs at top do not multiply overscroll drag distance', (tester) async {
+    var refreshes = 0;
+    late TabController controller;
+    final outer = ScrollController();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _LockedProfileHarness(
+          outer: outer,
+          locked: () => false,
+          onController: (c) => controller = c,
+          onRefresh: () async {
+            refreshes++;
+            return true;
+          },
+        ),
+      ),
+    );
+
+    // Mount both Tab 0 and Tab 1 at pixels == 0.
+    controller.index = 1;
+    await tester.pumpAndSettle();
+
+    // 90dp < 120dp commitDistance: must not commit (2x multiplication would reach 180dp).
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, 90));
+    await tester.pumpAndSettle();
+    expect(refreshes, 0);
+
+    await tester.drag(find.byKey(const ValueKey('album-grid')), const Offset(0, 140));
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+
+    outer.dispose();
+  });
+}
+
+class _TestHeaderLockPhysics extends ScrollPhysics {
+  const _TestHeaderLockPhysics({required this.locked, super.parent});
+
+  final ValueGetter<bool> locked;
+
+  @override
+  _TestHeaderLockPhysics applyTo(ScrollPhysics? ancestor) =>
+      _TestHeaderLockPhysics(locked: locked, parent: buildParent(ancestor));
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    final end = position.maxScrollExtent;
+    if (locked() && end > 0 && value < position.pixels && position.pixels >= end - 0.5) {
+      return value - position.pixels;
+    }
+    return super.applyBoundaryConditions(position, value);
+  }
+}
+
+class _LockedProfileHarness extends StatefulWidget {
+  const _LockedProfileHarness({
+    required this.outer,
+    required this.locked,
+    required this.onController,
+    required this.onRefresh,
+  });
+
+  final ScrollController outer;
+  final ValueGetter<bool> locked;
+  final ValueChanged<TabController> onController;
+  final Future<Object?> Function() onRefresh;
+
+  @override
+  State<_LockedProfileHarness> createState() => _LockedProfileHarnessState();
+}
+
+class _LockedProfileHarnessState extends State<_LockedProfileHarness> with TickerProviderStateMixin {
+  late final TabController _controller = TabController(length: 2, vsync: this);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onController(_controller);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: InfRefreshIndicator(
+        onRefresh: widget.onRefresh,
+        notificationPredicate: nestedScrollRefreshPredicate,
+        child: NestedScrollView(
+          controller: widget.outer,
+          physics: _TestHeaderLockPhysics(locked: widget.locked, parent: const AlwaysScrollableScrollPhysics()),
+          headerSliverBuilder: (context, _) => const [
+            SliverToBoxAdapter(child: SizedBox(height: 200, child: Center(child: Text('profile-header')))),
+          ],
+          body: TabBarView(
+            controller: _controller,
+            children: [
+              KeepAlivePage(
+                child: NestedTabScrollGate(
+                  controller: _controller,
+                  index: 0,
+                  child: const CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(child: SizedBox(height: 80, child: Text('empty-tab'))),
+                    ],
+                  ),
+                ),
+              ),
+              KeepAlivePage(
+                child: NestedTabScrollGate(
+                  controller: _controller,
+                  index: 1,
+                  child: CustomScrollView(
+                    key: const ValueKey('album-grid'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverGrid.builder(
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3),
+                        itemCount: 60,
+                        itemBuilder: (_, index) => Center(child: Text('photo-$index')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

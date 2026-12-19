@@ -299,7 +299,7 @@ class _MentionPickerState extends State<MentionPicker> {
                       itemBuilder: (context, index) {
                         final user = _users[index];
                         return ListTile(
-                          leading: Avatar(url: user.avatarUrl, size: 38, verified: user.verified),
+                          leading: Avatar(url: user.avatarUrl, size: 38, verified: user.verified, verifiedBadge: user.verifiedBadge),
                           title: Text(user.screenName, maxLines: 1, overflow: TextOverflow.ellipsis),
                           subtitle: user.description.isEmpty
                               ? null

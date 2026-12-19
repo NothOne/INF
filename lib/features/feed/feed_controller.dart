@@ -13,17 +13,20 @@ enum FeedMode { checking, needsLogin, unreachable, timeline }
 class FeedController extends ChangeNotifier {
   FeedController() {
     Session.instance.addListener(_sessionChanged);
+    Prefs.instance.feedSourcesPrefsNotifier.addListener(_recomputeSources);
   }
 
   PagingController<Status>? pager;
   FeedMode mode = FeedMode.checking;
   FeedSource source = FeedSource.all;
+  List<FeedSource>? allSources;
   List<FeedSource>? sources;
   String? unreachable;
   String? message;
   bool _sourcesLoaded = false;
   Future<void>? _sourcesInFlight;
   String? _pagerKey;
+  String? _activeUid;
   bool _disposed = false;
   bool _started = false;
 
@@ -64,19 +67,27 @@ class FeedController extends ChangeNotifier {
 
   void _sessionChanged() {
     if (!_started) return;
+    final currentUid = Session.instance.uid;
     if (Session.instance.state == SessionState.loggedOut) {
+      _activeUid = null;
       _clearSignedInState();
       mode = FeedMode.needsLogin;
       _notify();
-    } else {
-      _load();
+      return;
     }
+    if (currentUid != null && _activeUid != null && currentUid != _activeUid) {
+      _clearSignedInState();
+      _sourcesInFlight = null;
+    }
+    if (currentUid != null) _activeUid = currentUid;
+    _load();
   }
 
   void _clearSignedInState() {
     pager?.disposeDeferred();
     pager = null;
     _pagerKey = null;
+    allSources = null;
     sources = null;
     _sourcesLoaded = false;
     source = FeedSource.all;
@@ -109,6 +120,7 @@ class FeedController extends ChangeNotifier {
       case SessionState.loggedIn:
         mode = FeedMode.timeline;
         final uid = Session.instance.uid ?? '';
+        if (uid.isNotEmpty) _activeUid = uid;
         await _ensureSources();
         if (!_disposed && Session.instance.state == SessionState.loggedIn) {
           final key = '${source.key}|$uid';
@@ -123,16 +135,35 @@ class FeedController extends ChangeNotifier {
     return _sourcesInFlight ??= _fetchSources().whenComplete(() => _sourcesInFlight = null);
   }
 
+  void _recomputeSources() {
+    final raw = allSources;
+    if (raw == null || _disposed) return;
+    sources = applyOrderAndHidden(
+      raw,
+      keyOf: (s) => s.key,
+      order: Prefs.instance.feedSourceOrder,
+      hidden: Prefs.instance.hiddenFeedSources,
+    );
+    _notify();
+  }
+
   Future<void> _fetchSources() async {
     try {
       final next = await WeiboApi.instance.feedSources();
       if (_disposed) return;
-      sources = next;
+      allSources = next;
+      sources = applyOrderAndHidden(
+        next,
+        keyOf: (s) => s.key,
+        order: Prefs.instance.feedSourceOrder,
+        hidden: Prefs.instance.hiddenFeedSources,
+      );
       _sourcesLoaded = true;
       final saved = FeedSource.fromKey(Prefs.instance.feedSourceKey, next);
       source = saved ?? FeedSource.all;
     } catch (error) {
       if (_disposed) return;
+      allSources ??= const [FeedSource.all];
       sources ??= const [FeedSource.all];
       message = '分组加载失败：${Failure.from(error).message}';
     }
@@ -189,6 +220,7 @@ class FeedController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    Prefs.instance.feedSourcesPrefsNotifier.removeListener(_recomputeSources);
     Session.instance.removeListener(_sessionChanged);
     pager?.dispose();
     super.dispose();

@@ -16,6 +16,7 @@ import '../../core/share.dart';
 import '../../core/status_store.dart';
 import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
@@ -324,7 +325,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
           run: () => _showRelatedSheet(),
         ),
       StatusAction(
-        icon: Icons.share_outlined,
+        icon: Icons.ios_share_rounded,
         label: '分享超话',
         run: () => shareText('【超话】$_title $_shareUrl'),
       ),
@@ -370,8 +371,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
         ),
         actions: [
           IconButton(
-            onPressed: () => openSearch(context, query: _name),
-            tooltip: '搜索相关内容',
+            onPressed: () => openSuperTopicSearch(context, containerId: _id, name: _name),
+            tooltip: '搜索本超话内容',
             icon: const Icon(Icons.search_rounded),
           ),
           Builder(
@@ -428,23 +429,28 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
           body: TabBarView(
             controller: _tabController,
             children: [
-              for (final channel in _channels)
+              for (var i = 0; i < _channels.length; i++)
                 KeepAlivePage(
-                  key: ValueKey('ch-${channel.flowId}'),
-                  child: Builder(
-                    builder: (context) {
-                      final state = _stateFor(channel);
-                      final header = _buildChannelHeader(context, state);
-                      return PagedStatusList(
-                        key: PageStorageKey<String>('super-${channel.flowId}'),
-                        pager: state.pager,
-                        header: header,
-                        nested: true,
-                        underAppBar: false,
-                        refreshable: false,
-                        emptyText: '这个版块还没有帖子',
-                      );
-                    },
+                  key: ValueKey('ch-${_channels[i].flowId}'),
+                  child: NestedTabScrollGate(
+                    controller: _tabController,
+                    index: i,
+                    child: Builder(
+                      builder: (context) {
+                        final channel = _channels[i];
+                        final state = _stateFor(channel);
+                        final header = _buildChannelHeader(context, state);
+                        return PagedStatusList(
+                          key: PageStorageKey<String>('super-${channel.flowId}'),
+                          pager: state.pager,
+                          header: header,
+                          nested: true,
+                          underAppBar: false,
+                          refreshable: false,
+                          emptyText: '这个版块还没有帖子',
+                        );
+                      },
+                    ),
                   ),
                 ),
             ],
@@ -475,21 +481,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
               ),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      '置顶',
-                      style: text.labelSmall?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
+                  const InfPinBadge(),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(

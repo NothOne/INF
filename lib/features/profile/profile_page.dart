@@ -23,6 +23,7 @@ import '../../core/shell_tabs.dart';
 import '../../core/status_store.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/unread_monitor.dart';
 import '../../core/version.dart';
 import '../../core/widgets/avatar.dart';
@@ -38,7 +39,10 @@ import '../../core/widgets/user_marks.dart';
 import '../../core/widgets/viewer_hero.dart';
 
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+  const ProfilePage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route (e.g. from a home top-bar shortcut).
+  final bool standalone;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -81,7 +85,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   double _collapseExtent = 1;
 
   @override
-  int get shellTab => 3;
+  InfNavDest get shellTab => InfNavDest.profile;
 
   @override
   void initState() {
@@ -89,8 +93,13 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     Session.instance.addListener(_sessionChanged);
     StatusStore.instance.feedRevision.addListener(_feedChanged);
     _scroll.addListener(_scrollMoved);
-    // No request here: this tab is built ahead of time offstage, and `onTabShown` is when the
-    // reader actually arrives.
+    if (widget.standalone) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onTabShown(first: true);
+      });
+    }
+    // No request here for the tab instance: it is built ahead of time offstage, and `onTabShown`
+    // is when the reader actually arrives.
   }
 
   @override
@@ -129,7 +138,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     final session = Session.instance;
     if (session.state == SessionState.loggedIn) {
       if (_profile != null && _profile!.user.id != session.uid) _reset();
-      if (currentShellTab.value == shellTab && _profile == null && _loadedAt == null) {
+      if ((widget.standalone || currentShellTab.value == shellTab) && _profile == null && _loadedAt == null) {
         unawaited(_load());
       }
     } else if (session.state == SessionState.loggedOut) {
@@ -168,6 +177,11 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
       if (profile == null) {
         setState(() => _error = ApiException('个人资料暂时没加载出来'));
       } else {
+        Session.instance.rememberAccountProfile(
+          uid: profile.user.id.isNotEmpty ? profile.user.id : uid,
+          screenName: profile.user.screenName,
+          avatarUrl: profile.user.avatarUrl,
+        );
         setState(() {
           _profile = profile;
           _loadedAt = DateTime.now();
@@ -382,7 +396,8 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         onTap: () => openViewed(context),
       ),
       _QuickAction(
-        icon: Icons.thumb_up_alt_outlined,
+        icon: Icons.favorite_border_rounded,
+        glyph: (color) => InfLikeIcon(liked: false, size: 20, color: color),
         label: '赞过',
         onTap: () => needsLogin(() => openLiked(context, uid!)),
       ),
@@ -392,7 +407,8 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         onTap: () => needsLogin(() => openFriends(context)),
       ),
       _QuickAction(
-        icon: Icons.diamond_outlined,
+        icon: Icons.tag_rounded,
+        glyph: (color) => InfSuperTopicIcon(size: 20, color: color),
         label: '超话',
         onTap: () => openSuperTopics(context),
       ),
@@ -423,7 +439,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
       animation: Listenable.merge([Session.instance, Prefs.instance.coverNotifier]),
       builder: (context, _) {
         return Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
           body: InfRefreshIndicator(
             onRefresh: _refresh,
             child: NotificationListener<ScrollNotification>(
@@ -704,12 +720,14 @@ class _QuickGrid extends StatelessWidget {
 class _QuickAction {
   const _QuickAction({
     required this.icon,
+    this.glyph,
     required this.label,
     required this.onTap,
     this.danger = false,
   });
 
   final IconData icon;
+  final Widget Function(Color color)? glyph;
   final String label;
   final VoidCallback onTap;
   final bool danger;
@@ -743,7 +761,7 @@ class _QuickTile extends StatelessWidget {
                 color: chrome.fill(scheme, color, 0.1),
                 borderRadius: BorderRadius.circular(13),
               ),
-              child: Icon(action.icon, size: 21, color: color),
+              child: action.glyph?.call(color) ?? Icon(action.icon, size: 21, color: color),
             ),
             const SizedBox(height: 7),
             Padding(
@@ -896,11 +914,11 @@ class _ProfileHeader extends StatelessWidget {
     final user = profile.user;
     final cover = extras?.coverUrl ?? profile.coverUrl;
     final coverHeight = topInset + kToolbarHeight + 128;
-    final vip = extras?.vip;
+    final vip = extras?.vip ?? user.vip;
     final facts = extras?.facts ?? const <String>[];
     final verifiedReason = profile.verifiedReason;
-    final gender = extras?.gender;
-    final badge = extras?.verified;
+    final gender = extras?.gender ?? user.gender;
+    final badge = extras?.verified ?? user.verifiedBadge;
     final bio = user.description.trim();
     final remoteCover = cover == null ? const _CoverFallback() : SmartImage(url: cover, fit: BoxFit.cover);
     final nameRow = Row(
@@ -994,7 +1012,7 @@ class _ProfileHeader extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        _CoverAvatar(user: user, onTap: onAvatar),
+                        _CoverAvatar(user: user, verifiedBadge: badge, onTap: onAvatar),
                         const SizedBox(width: 14),
                         Expanded(
                           child: Column(
@@ -1090,9 +1108,10 @@ class _ProfileHeader extends StatelessWidget {
 }
 
 class _CoverAvatar extends StatelessWidget {
-  const _CoverAvatar({required this.user, required this.onTap});
+  const _CoverAvatar({required this.user, this.verifiedBadge, required this.onTap});
 
   final User user;
+  final VerifiedBadge? verifiedBadge;
   final VoidCallback onTap;
 
   @override
@@ -1115,7 +1134,12 @@ class _CoverAvatar extends StatelessWidget {
               ),
             ],
           ),
-          child: Avatar(url: user.avatarUrl, size: 72),
+          child: Avatar(
+            url: user.avatarUrl,
+            size: 72,
+            verified: user.verified,
+            verifiedBadge: verifiedBadge,
+          ),
         ),
       ),
     );
@@ -1131,6 +1155,11 @@ class _MemberChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
+    final kindLabel = switch (vip.kind.toLowerCase()) {
+      'vvip' => 'VVIP 会员',
+      'svip' => '超级会员',
+      _ => '微博会员',
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -1143,7 +1172,7 @@ class _MemberChip extends StatelessWidget {
           VipMark(vip: vip, height: 14),
           const SizedBox(width: 5),
           Text(
-            vip.label ?? '微博会员',
+            kindLabel,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
           ),
         ],

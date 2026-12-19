@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../parse.dart';
+import '../theme.dart';
+import 'inf_icons.dart';
 import 'smart_image.dart';
 
 const _rankColors = [Color(0xFFFF3852), Color(0xFFFF7A1A), Color(0xFFFFAE1A)];
@@ -35,16 +37,32 @@ class HotLabel extends StatelessWidget {
     if (label != null && label.isNotEmpty && label.characters.length <= 2) {
       final color = entry.labelColor != null ? Color(entry.labelColor!) : (_labelColors[label] ?? const Color(0xFFFF9406));
       // No alignment: inside a Wrap that would stretch the badge to the full line.
-      return Container(
-        height: size,
-        constraints: BoxConstraints(minWidth: size),
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(color: Colors.white, fontSize: size * 0.7, fontWeight: FontWeight.w700, height: 1.1),
+      return Transform(
+        transform: Matrix4.skewX(-0.14),
+        alignment: Alignment.center,
+        child: Container(
+          height: size,
+          constraints: BoxConstraints(minWidth: size + 2),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(5),
+              topRight: Radius.circular(2),
+              bottomLeft: Radius.circular(2),
+              bottomRight: Radius.circular(5),
+            ),
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Transform(
+              transform: Matrix4.skewX(0.14),
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: TextStyle(color: Colors.white, fontSize: size * 0.68, fontWeight: FontWeight.w700, height: 1.05),
+              ),
+            ),
           ),
         ),
       );
@@ -81,18 +99,41 @@ class HotSearchRow extends StatelessWidget {
         child: Row(
           children: [
             SizedBox(
-              width: 30,
+              width: 32,
               child: rank == null
-                  ? Icon(Icons.vertical_align_top_rounded, size: 18, color: scheme.primary)
-                  : Text(
-                      '$rank',
-                      style: text.bodyLarge?.copyWith(
-                        color: rankColor(context, rank),
-                        fontWeight: rank <= 3 ? FontWeight.w800 : FontWeight.w500,
-                        fontStyle: rank <= 3 ? FontStyle.italic : FontStyle.normal,
-                        fontSize: rank <= 3 ? 17 : 15,
-                      ),
-                    ),
+                  ? Align(alignment: Alignment.centerLeft, child: InfTopPinGlyph(size: 18, color: scheme.primary))
+                  : rank <= 3
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            width: 24,
+                            height: 22,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: rankColor(context, rank).withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '$rank',
+                              style: infDisplayStyle(
+                                text.bodyLarge,
+                                color: rankColor(context, rank),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15.5,
+                                height: 1.0,
+                              ),
+                            ),
+                          ),
+                        )
+                      : Text(
+                          '$rank',
+                          style: infDisplayStyle(
+                            text.bodyLarge,
+                            color: rankColor(context, rank),
+                            fontWeight: FontWeight.w500,
+                            fontSize: 14.5,
+                          ),
+                        ),
             ),
             Expanded(
               child: Column(
@@ -126,7 +167,12 @@ class HotSearchRow extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 entry.heat!,
-                style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                style: infDisplayStyle(
+                  text.labelSmall,
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 11.5,
+                ),
               ),
             ],
           ],

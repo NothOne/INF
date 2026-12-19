@@ -4,59 +4,31 @@ import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../core/cookie_vault.dart';
 import '../../core/native.dart';
 import '../../core/session.dart';
+import '../../core/sso_recover.dart';
 import '../../core/weibo_com_session.dart';
 import '../../core/widgets/web_view.dart';
 
-/// Resolves the next SSO crossdomain hop when a `*/crossdomain` step answers 403 or fails to load.
-///
-/// Each hop carries its own ticket for the next domain in `cdurl`, and a healthy hop only 302s
-/// there with `&url=`; forwarding manually lets the `.weibo.cn` hop still run.
-String? nextCrossdomainUrl(String? failedUrl) {
-  final uri = Uri.tryParse(failedUrl ?? '');
-  if (uri == null || !uri.path.endsWith('/crossdomain')) return null;
-  final next = uri.queryParameters['cdurl'];
-  if (next == null || next.isEmpty) return null;
-  final target = uri.queryParameters['url'];
-  final sep = next.contains('?') ? '&' : '?';
-  final resolved = target == null ? next : '$next${sep}url=${Uri.encodeQueryComponent(target)}';
-  return Uri.tryParse(resolved)?.scheme == 'https' ? resolved : null;
-}
+export '../../core/sso_recover.dart'
+    show hasPassportAutoLoginCookie, isSilentLoginRejectedUrl, nextCrossdomainUrl;
 
-/// Whether `passport.weibo.com` holds an auto-login ticket (`ALC` or `SRT`) that its SSO gateway
-/// can exchange for a fresh `.weibo.cn` SUB even if `.weibo.cn`'s `ALF` has already expired.
-bool hasPassportAutoLoginCookie(String cookie) =>
-    RegExp(r'(?:^|;\s*)(?:ALC|SRT)=[^;\s]+').hasMatch(cookie);
-
-/// Whether an SSO gateway attempt has already definitively failed — either it returned `retcode=6102`
-/// (no auto-login ticket on that host) or fell back to an interactive sign-in page — so waiting out
-/// the rest of the 10-second polling budget cannot produce a SUB.
-bool isSilentLoginRejectedUrl(String? rawUrl) {
-  final uri = Uri.tryParse(rawUrl ?? '');
-  if (uri == null) return false;
-  if (uri.queryParameters['retcode'] == '6102') return true;
-  if (uri.host == 'passport.weibo.com' && uri.path == '/sso/signin') return true;
-  if (uri.host == 'login.sina.com.cn' && uri.path == '/signup/signin.php') return true;
-  return false;
-}
-
-/// Puts a lost login back without asking for the password.
+/// Recovers a dropped login without asking for the password.
 ///
-/// Weibo invalidates or deletes `.weibo.cn`'s SUB/SUBP roughly every 7 days while leaving
-/// `.passport.weibo.com`'s `ALC`/`SRT`, `.weibo.com`'s year-long `SUB`, and `.weibo.cn`'s 30-day
-/// `ALF` behind. A browser hitting `m.weibo.cn` is 302'd through the SSO gateway to mint a fresh
-/// `.weibo.cn` SUB; API calls only get `login: false`, so this walks the same gateway hop in a
-/// one-pixel WebView.
-///
-/// One attempt per logout episode: if the ticket itself expired or an SMS second check is asked,
-/// this stops and drops the app cleanly back to the logged-out screen. Once signed in again,
-/// [reset] re-arms it for the next time.
+/// Strategy order (fastest & most reliable first):
+/// 1. **Client `gsid` refresh** (Android client-login sessions): exchanges `gsid` via
+///    `api.weibo.cn/2/account/login` for a brand-new 4-domain cookie table in pure HTTP.
+/// 2. **HTTP SSO gateway** (Web/QR/HarmonyOS sessions): walks `passport.weibo.com/sso/login.php`
+///    in pure Dart HTTP so cross-domain `Set-Cookie` headers (`ALC` with `domain=login.sina.com.cn`,
+///    which Chromium silently drops) are captured into [CookieVault].
+/// 3. **1-pixel WebView fallback**: walks the same gateway inside a hidden WebView in case an
+///    SSO hop requires JavaScript execution, then imports all domains back into [CookieVault].
 class SilentLogin {
   SilentLogin._();
   static final SilentLogin instance = SilentLogin._();
 
-  /// Whether the WebView has to be on screen right now. True only while [recover] runs.
+  /// Whether the fallback WebView has to be on screen right now.
   final ValueNotifier<bool> visible = ValueNotifier<bool>(false);
 
   WebViewController? _web;
@@ -72,35 +44,47 @@ class SilentLogin {
   /// can still self-heal the next time Weibo drops the `.weibo.cn` SUB.
   void reset() => _attempted = false;
 
-  /// `passport.weibo.com/sso/login.php` with `m.weibo.cn`'s gateway parameters is primary: modern
-  /// QR/passport sign-in writes `ALC`/`SRT` on `.passport.weibo.com` and `SUB`/`ALF` on `.weibo.com`
-  /// while often leaving `.sina.com.cn` completely empty (e.g. when `login.sina.com.cn/sso/v2/crossdomain`
-  /// returns 403). `login.sina.com.cn/sso/login.php` stays as fallback for older sessions that hold
-  /// their SSO ticket on `.sina.com.cn`.
-  static const entryPoints = [
-    'https://passport.weibo.com/sso/login.php?url=https%3A%2F%2Fm.weibo.cn%2F&gateway=1&service=sinawap&entry=sinawap&useticket=1&returntype=META',
-    'https://login.sina.com.cn/sso/login.php?url=https%3A%2F%2Fm.weibo.cn%2F&gateway=1&service=sinawap&entry=sinawap&useticket=1&returntype=META',
-  ];
+  static const entryPoints = SsoRecover.entryPoints;
 
   Future<bool> recover() async {
     if (_running || _attempted) return false;
     final session = Session.instance;
     if (session.state == SessionState.loggedIn) return false;
-    if (!await _hasAnyTicket(session)) return false;
 
+    // Lock synchronously before any await so `initState` and `_onSession` can never race.
     _running = true;
-    _attempted = true;
-    _skipped.clear();
-    // Keep cached pages on screen instead of flashing the logged-out page while recovering.
-    session.markChecking();
-    final staleSub = session.hasSignedInCookie ? session.cookies['SUB'] : null;
     try {
+      if (!await _hasAnyTicket(session)) return false;
+
+      _attempted = true;
+      _skipped.clear();
+      // Keep cached pages on screen instead of flashing the logged-out page while recovering.
+      session.markChecking();
+      final staleSub = session.hasSignedInCookie ? session.cookies['SUB'] : null;
+
+      // 1. Android client session: renew all 4 domains directly with long-lived `gsid`.
+      if (session.hasClientCredential) {
+        if (await session.refreshClientSession(force: true) &&
+            await session.refresh() == SessionState.loggedIn) {
+          return true;
+        }
+      }
+
+      // 2. Pure-Dart HTTP SSO gateway: captures cross-domain `ALC`/`ALF` that Chromium drops.
+      final httpResult = await SsoRecover.run(
+        session.vaultCookies,
+        userAgent: Session.loginUserAgent,
+        staleSub: staleSub,
+      );
+      if (httpResult.gotFreshSub) {
+        await session.applyRecoveredCookies(httpResult.vault);
+        if (await session.refresh() == SessionState.loggedIn) return true;
+      }
+
+      // 3. Fallback: 1-pixel WebView SSO gateway (for JS-only redirects or tickets only in WebView).
+      await session.ensureWebViewSynced();
       if (staleSub != null) {
-        // The server already rejected this `.weibo.cn` SUB (`api/config` answered `login: false`),
-        // so expire only `.weibo.cn`'s SUB/SUBP (keeping ALF and `.weibo.com`) before asking
-        // passport to mint a fresh one.
         await _expireStaleSub();
-        await session.reloadCookies();
       }
       final web = _web ??= _create();
       visible.value = true;
@@ -113,7 +97,6 @@ class SilentLogin {
       }
       return false;
     } finally {
-      // The page has nothing left to do, and should not keep running scripts while detached.
       _web?.loadRequest(Uri.parse('about:blank')).ignore();
       visible.value = false;
       _running = false;
@@ -122,11 +105,13 @@ class SilentLogin {
   }
 
   Future<bool> _hasAnyTicket(Session session) async {
-    if (session.hasAutoLoginCookie) return true;
+    if (session.hasAnyRecoverableTicket) return true;
     final (weiboCookie, _) = await WeiboComSession.instance.cookie();
     if (WeiboComSession.hasAuth(weiboCookie)) return true;
     final passportCookie = await Native.getCookies('https://passport.weibo.com/') ?? '';
-    return hasPassportAutoLoginCookie(passportCookie);
+    if (hasPassportAutoLoginCookie(passportCookie)) return true;
+    final sinaCookie = await Native.getCookies('https://login.sina.com.cn/') ?? '';
+    return hasPassportAutoLoginCookie(sinaCookie);
   }
 
   Future<void> _expireStaleSub() async {
@@ -187,8 +172,10 @@ class SilentLogin {
     var rejectedPolls = 0;
     for (var attempt = 0; attempt < 20; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      await session.reloadCookies();
-      if (session.hasSignedInCookie && (staleSub == null || session.cookies['SUB'] != staleSub)) {
+      final raw = await Native.getCookies('https://m.weibo.cn/') ?? '';
+      final sub = CookieVault.parseHeader(raw)['SUB'];
+      if (CookieVault.isSignedInSub(sub) && (staleSub == null || sub != staleSub)) {
+        await session.captureFromWebView();
         if (await session.refresh() == SessionState.loggedIn) return true;
       }
       if (_entryRejected && ++rejectedPolls >= 2) return false;
@@ -197,8 +184,8 @@ class SilentLogin {
   }
 }
 
-/// Where [SilentLogin]'s WebView lives. A WebView only follows its page while it is laid out, so it
-/// is put one pixel into the corner during the attempt and takes no room at any other time.
+/// Where [SilentLogin]'s fallback WebView lives. A WebView only follows its page while laid out, so
+/// it is put one pixel into the corner during the fallback attempt and takes no room otherwise.
 class SilentLoginHost extends StatelessWidget {
   const SilentLoginHost({super.key});
 

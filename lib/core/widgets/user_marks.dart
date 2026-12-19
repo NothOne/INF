@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../theme.dart';
 import '../weibo_time.dart';
-import 'smart_image.dart';
+import 'inf_icons.dart';
 
 /// The ♂ / ♀ next to a screen name, in Weibo's own colours.
 class GenderMark extends StatelessWidget {
@@ -11,11 +12,7 @@ class GenderMark extends StatelessWidget {
   final bool female;
 
   @override
-  Widget build(BuildContext context) => Icon(
-        female ? Icons.female_rounded : Icons.male_rounded,
-        size: 18,
-        color: female ? const Color(0xFFFF6B9A) : const Color(0xFF3D9BFF),
-      );
+  Widget build(BuildContext context) => InfGenderGlyph(female: female, size: 16);
 }
 
 /// The V next to a screen name, in weibo.com's colour for the kind of verification.
@@ -25,35 +22,18 @@ class VerifiedMark extends StatelessWidget {
   final VerifiedBadge badge;
 
   @override
-  Widget build(BuildContext context) => Icon(
-        Icons.verified_rounded,
-        size: 18,
-        color: switch (badge) {
-          VerifiedBadge.gold => const Color(0xFFE8A200),
-          VerifiedBadge.orange => const Color(0xFFFF8200),
-          VerifiedBadge.yellow => const Color(0xFFFFC21A),
-          VerifiedBadge.blue => const Color(0xFF2D8CF0),
-          VerifiedBadge.red => const Color(0xFFE6162D),
-          VerifiedBadge.grey => const Color(0xFF9E9E9E),
-        },
-      );
+  Widget build(BuildContext context) => InfVerifiedGlyph(color: verifiedBadgeColor(badge), size: 17);
 }
 
-/// The 会员 artwork, its width following whether it is VIP, SVIP or VVIP.
+/// Offline vector membership badge (VIP / SVIP / VVIP + level) in the solid-cutout language.
 class VipMark extends StatelessWidget {
-  const VipMark({super.key, required this.vip, this.height = 16});
+  const VipMark({super.key, required this.vip, this.height = 15});
 
   final VipIcon vip;
   final double height;
 
   @override
-  Widget build(BuildContext context) => SmartImage(
-        url: vip.url,
-        width: height * vip.aspect,
-        height: height,
-        fit: BoxFit.contain,
-        placeholderColor: Colors.transparent,
-      );
+  Widget build(BuildContext context) => InfVipGlyph(vip: vip, height: height);
 }
 
 /// 关注 / 粉丝 / 微博 / 获赞: a label with its number, so two pages showing one account's counts
@@ -86,7 +66,10 @@ class UserCount extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             compactCount(value),
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            style: infDisplayStyle(
+              Theme.of(context).textTheme.titleSmall,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ],
       ),

@@ -467,7 +467,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
         ),
         for (final user in users)
           ListTile(
-            leading: Avatar(url: user.avatarUrl, size: 36, verified: user.verified),
+            leading: Avatar(url: user.avatarUrl, size: 36, verified: user.verified, verifiedBadge: user.verifiedBadge),
             title: _Highlighted(text: user.screenName, query: query),
             subtitle: Text(
               _userAbout(user),

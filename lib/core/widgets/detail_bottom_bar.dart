@@ -8,6 +8,7 @@ import '../../core/liquid_glass.dart'
 import '../../core/look.dart';
 import '../../core/motion.dart';
 import '../../core/parse.dart';
+import 'inf_icons.dart';
 
 /// 转发 / 评论 on the detail page: two tabs with their counts, the style's own material.
 ///
@@ -269,7 +270,7 @@ class DetailBottomBar extends StatelessWidget {
             IconButton(
               onPressed: enabled ? onRepost : null,
               tooltip: '转发',
-              icon: const Icon(Icons.repeat_rounded),
+              icon: InfRepostIcon(size: 20, color: scheme.onSurfaceVariant),
             ),
             _PopLikeButton(liked: liked, enabled: enabled, onLike: onLike),
           ],
@@ -334,7 +335,7 @@ class DetailBottomBar extends StatelessWidget {
             quiet: quiet,
             enabled: enabled,
             onTap: onRepost,
-            child: Icon(Icons.repeat_rounded, color: scheme.onSurfaceVariant),
+            child: InfRepostIcon(size: 20, color: scheme.onSurfaceVariant),
             quality: quality,
             ownLayer: !merged,
           ),
@@ -476,8 +477,9 @@ class _PopLikeButtonState extends State<_PopLikeButton> {
       child: TweenAnimationBuilder<Color?>(
         tween: ColorTween(end: color),
         duration: InfMotion.feedback,
-        builder: (context, value, _) => Icon(
-          widget.liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
+        builder: (context, value, _) => InfLikeIcon(
+          liked: widget.liked,
+          size: 21,
           color: value,
         ),
       ),

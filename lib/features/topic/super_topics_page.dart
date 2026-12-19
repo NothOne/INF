@@ -16,6 +16,7 @@ import '../../core/paging.dart';
 import '../../core/session.dart';
 import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
@@ -587,7 +588,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const EmptyHint(text: '登录后查看关注的超话', icon: Icons.diamond_outlined),
+              const EmptyHint(text: '登录后查看关注的超话', icon: Icons.tag_rounded),
               const SizedBox(height: 8),
               FilledButton.tonal(
                 onPressed: () => openLogin(context),
@@ -774,7 +775,7 @@ class _SuperTopicList extends StatelessWidget {
           }
           return Padding(
             padding: EdgeInsets.only(top: top),
-            child: EmptyHint(text: emptyText, icon: Icons.diamond_outlined),
+            child: EmptyHint(text: emptyText, icon: Icons.tag_rounded),
           );
         }
         final hasHeader = headerBuilder != null;
@@ -1189,7 +1190,7 @@ class _SuperTopicRow extends StatelessWidget {
                     Row(
                       children: [
                         if (pinned) ...[
-                          Icon(Icons.push_pin_rounded, size: 13, color: scheme.primary),
+                          InfTopPinGlyph(size: 13, color: scheme.primary),
                           const SizedBox(width: 4),
                         ],
                         Flexible(

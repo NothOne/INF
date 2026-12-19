@@ -264,4 +264,55 @@ class Native {
       return ApkInstallResult.failed;
     }
   }
+
+  /// Signs [info] with the bundled Android `libwbutil.so` (`newCalculateS`); null on HarmonyOS
+  /// or unsupported ABIs.
+  static Future<String?> weiboSign(String info) async {
+    if (isOhos) return null;
+    try {
+      return await _channel
+          .invokeMethod<String>('weiboSign', {'info': info})
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns `libwbutil.so`'s `getIValue` parameter; null on HarmonyOS or unsupported ABIs.
+  static Future<String?> weiboI() async {
+    if (isOhos) return null;
+    try {
+      return await _channel
+          .invokeMethod<String>('weiboI')
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Computes `libwbutil.so`'s `cum` signature for [unsignedPath] (e.g. `/2/account/login?...`).
+  static Future<String?> weiboCum(String unsignedPath) async {
+    if (isOhos) return null;
+    try {
+      return await _channel
+          .invokeMethod<String>('weiboCum', {'path': unsignedPath})
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Android device metadata used by `api.weibo.cn/2/guest/login` & `account/login`; null on HarmonyOS.
+  static Future<Map<String, Object?>?> clientDeviceInfo() async {
+    if (isOhos) return null;
+    try {
+      final raw = await _channel
+          .invokeMethod<Map<Object?, Object?>>('clientDeviceInfo')
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+      if (raw == null) return null;
+      return {for (final entry in raw.entries) if (entry.key is String) entry.key as String: entry.value};
+    } catch (_) {
+      return null;
+    }
+  }
 }

@@ -6,6 +6,26 @@ import 'look.dart';
 import 'motion.dart';
 import 'prefs.dart';
 
+/// Numeric and display style backed by the subsetted `InfDisplay` font (Inter Display, OFL-1.1)
+/// with tabular figures enabled so counters, ranks and timestamps stay aligned across updates.
+TextStyle infDisplayStyle(
+  TextStyle? base, {
+  double? fontSize,
+  FontWeight fontWeight = FontWeight.w600,
+  Color? color,
+  double? letterSpacing,
+  double? height,
+}) =>
+    (base ?? const TextStyle()).copyWith(
+      fontFamily: 'InfDisplay',
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing ?? -0.02 * (fontSize ?? base?.fontSize ?? 14),
+      height: height,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
 Color accentColor(AccentTheme accent, Brightness brightness) {
   final dark = brightness == Brightness.dark;
   return switch (accent) {
@@ -124,8 +144,8 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
       bodyLarge: body,
       bodyMedium: textTheme.bodyMedium?.copyWith(fontSize: 15, height: 1.55),
       bodySmall: textTheme.bodySmall?.copyWith(fontSize: 12, height: 1.4),
-      titleLarge: textTheme.titleLarge?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
-      titleMedium: textTheme.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+      titleLarge: textTheme.titleLarge?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.25),
+      titleMedium: textTheme.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.15),
       titleSmall: textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
       labelLarge: textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
       labelMedium: textTheme.labelMedium?.copyWith(fontSize: 12),

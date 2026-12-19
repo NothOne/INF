@@ -254,9 +254,12 @@ void main() {
                   pages: null,
                   current: current,
                   onSelect: (index) {},
-                  feedLabel: HomeTabLabel(title: feedName, active: current == 0),
-                  recommendLabel: HomeTabLabel(title: '推荐', active: current == 1),
-                  boardLabel: HomeTabLabel(title: '热搜', active: current == 2),
+                  labels: [
+                    HomeTabLabel(title: feedName, active: current == 0),
+                    HomeTabLabel(title: '推荐', active: current == 1),
+                    HomeTabLabel(title: '热搜', active: current == 2),
+                  ],
+                  menuTabs: const {0, 2},
                 ),
                 actions: [
                   IconButton(onPressed: () {}, icon: const Icon(Icons.search_rounded)),

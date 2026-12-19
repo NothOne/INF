@@ -11,16 +11,19 @@ import '../../core/parse.dart';
 import '../../core/navigation.dart';
 import '../../core/session.dart';
 import '../../core/status_store.dart';
+import '../../core/theme.dart';
 import '../../core/touches.dart';
 import 'audio_card.dart';
 import 'avatar.dart';
 import 'common.dart';
 import 'compose_options.dart';
 import 'image_grid.dart';
+import 'inf_icons.dart';
 import 'rich_text.dart';
 import 'status_actions.dart';
 import 'status_card_blocks.dart';
 import 'status_menu_route.dart';
+import 'user_marks.dart';
 import 'vote_card.dart';
 
 /// One post, in a list or at the top of its own page. The card is the shared element between those
@@ -404,7 +407,12 @@ class _Header extends StatelessWidget {
       children: [
         GestureDetector(
           onTap: () => onOpenUser?.call(author.id),
-          child: Avatar(url: author.avatarUrl, size: 40, verified: author.verified),
+          child: Avatar(
+            url: author.avatarUrl,
+            size: 40,
+            verified: author.verified,
+            verifiedBadge: author.verifiedBadge,
+          ),
         ),
         const SizedBox(width: 11),
         Expanded(
@@ -414,16 +422,30 @@ class _Header extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: GestureDetector(
-                      onTap: () => onOpenUser?.call(author.id),
-                      child: Text(
-                        author.screenName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15.5),
-                      ),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: GestureDetector(
+                            onTap: () => onOpenUser?.call(author.id),
+                            child: Text(
+                              author.screenName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15.5),
+                            ),
+                          ),
+                        ),
+                        if (author.vip != null) ...[
+                          const SizedBox(width: 5),
+                          VipMark(vip: author.vip!, height: 14),
+                        ],
+                      ],
                     ),
                   ),
+                  if (status.pinned) ...[
+                    const SizedBox(width: 6),
+                    const InfPinBadge(outlined: true),
+                  ],
                   if (visLabel != null) ...[
                     const SizedBox(width: 6),
                     _VisibilityPill(
@@ -437,20 +459,6 @@ class _Header extends StatelessWidget {
               const SizedBox(height: 2),
               Row(
                 children: [
-                  if (status.pinned) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: InfChrome.of(context).fill(scheme, scheme.primaryContainer, 0.55),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '置顶',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.primary),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                  ],
                   // A long client name gives way; the region always shows.
                   Flexible(
                     child: Text(source, maxLines: 1, overflow: TextOverflow.ellipsis, style: subtitleStyle),
@@ -534,8 +542,7 @@ class _ActionBar extends StatelessWidget {
       children: [
         Expanded(
           child: _ActionItem(
-            icon: Icons.repeat_rounded,
-            activeIcon: Icons.repeat_rounded,
+            iconBuilder: (color) => InfRepostIcon(size: 18, color: color),
             label: '转发',
             count: status.repostsCount,
             active: false,
@@ -544,8 +551,7 @@ class _ActionBar extends StatelessWidget {
         ),
         Expanded(
           child: _ActionItem(
-            icon: Icons.chat_bubble_outline_rounded,
-            activeIcon: Icons.chat_bubble_outline_rounded,
+            iconBuilder: (color) => InfCommentIcon(size: 18, color: color),
             label: '评论',
             count: status.commentsCount,
             active: false,
@@ -554,8 +560,7 @@ class _ActionBar extends StatelessWidget {
         ),
         Expanded(
           child: _ActionItem(
-            icon: Icons.thumb_up_outlined,
-            activeIcon: Icons.thumb_up_rounded,
+            iconBuilder: (color) => InfLikeIcon(liked: status.liked, size: 18, color: color),
             label: '赞',
             count: status.likesCount,
             active: status.liked,
@@ -569,16 +574,14 @@ class _ActionBar extends StatelessWidget {
 
 class _ActionItem extends StatefulWidget {
   const _ActionItem({
-    required this.icon,
-    required this.activeIcon,
+    required this.iconBuilder,
     required this.label,
     required this.count,
     required this.active,
     this.onTap,
   });
 
-  final IconData icon;
-  final IconData activeIcon;
+  final Widget Function(Color? color) iconBuilder;
   final String label;
   final int count;
   final bool active;
@@ -624,11 +627,7 @@ class _ActionItemState extends State<_ActionItem> {
               child: TweenAnimationBuilder<Color?>(
                 tween: ColorTween(end: color),
                 duration: const Duration(milliseconds: 160),
-                builder: (context, value, child) => Icon(
-                  widget.active ? widget.activeIcon : widget.icon,
-                  size: 18,
-                  color: value,
-                ),
+                builder: (context, value, child) => widget.iconBuilder(value),
               ),
             ),
             const SizedBox(width: 5),
@@ -644,7 +643,13 @@ class _ActionItemState extends State<_ActionItem> {
               child: Text(
                 text,
                 key: ValueKey(text),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(color: color),
+                style: widget.count > 0
+                    ? infDisplayStyle(
+                        Theme.of(context).textTheme.labelLarge,
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      )
+                    : Theme.of(context).textTheme.labelLarge?.copyWith(color: color),
               ),
             ),
           ],

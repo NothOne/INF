@@ -8,6 +8,9 @@ class User {
   final String? avatarUrl;
   final String description;
   final bool verified;
+  final VerifiedBadge? verifiedBadge;
+  final String? gender;
+  final VipIcon? vip;
   final int followersCount;
   final int followingCount;
   final int statusesCount;
@@ -19,6 +22,9 @@ class User {
     this.avatarUrl,
     this.description = '',
     this.verified = false,
+    this.verifiedBadge,
+    this.gender,
+    this.vip,
     this.followersCount = 0,
     this.followingCount = 0,
     this.statusesCount = 0,
@@ -29,6 +35,9 @@ class User {
     String? screenName,
     String? avatarUrl,
     bool? verified,
+    VerifiedBadge? verifiedBadge,
+    String? gender,
+    VipIcon? vip,
     int? followersCount,
     int? followingCount,
     int? statusesCount,
@@ -40,23 +49,36 @@ class User {
         avatarUrl: avatarUrl ?? this.avatarUrl,
         description: description,
         verified: verified ?? this.verified,
+        verifiedBadge: verifiedBadge ?? this.verifiedBadge,
+        gender: gender ?? this.gender,
+        vip: vip ?? this.vip,
         followersCount: followersCount ?? this.followersCount,
         followingCount: followingCount ?? this.followingCount,
         statusesCount: statusesCount ?? this.statusesCount,
         following: following ?? this.following,
       );
 
-  factory User.fromJson(Map<String, dynamic> json) => User(
-        id: (json['id'] ?? '').toString(),
-        screenName: json['screen_name'] as String? ?? '',
-        avatarUrl: (json['avatar_url'] ?? json['avatar_hd'] ?? json['profile_image_url']) as String?,
-        description: json['description'] as String? ?? '',
-        verified: json['verified'] == true,
-        followersCount: (json['followers_count'] as num?)?.toInt() ?? 0,
-        followingCount: (json['following_count'] as num?)?.toInt() ?? 0,
-        statusesCount: (json['statuses_count'] as num?)?.toInt() ?? 0,
-        following: json['following'] == true,
-      );
+  factory User.fromJson(Map<String, dynamic> json) {
+    final badgeName = json['verified_badge'] as String?;
+    final rawGender = json['gender'] as String?;
+    final rawVip = json['vip'];
+    return User(
+      id: (json['id'] ?? '').toString(),
+      screenName: json['screen_name'] as String? ?? '',
+      avatarUrl: (json['avatar_url'] ?? json['avatar_hd'] ?? json['profile_image_url']) as String?,
+      description: json['description'] as String? ?? '',
+      verified: json['verified'] == true,
+      verifiedBadge: badgeName == null
+          ? null
+          : VerifiedBadge.values.where((b) => b.name == badgeName).firstOrNull,
+      gender: rawGender == 'm' || rawGender == 'f' ? rawGender : null,
+      vip: rawVip is Map<String, dynamic> ? VipIcon.fromJson(rawVip) : null,
+      followersCount: (json['followers_count'] as num?)?.toInt() ?? 0,
+      followingCount: (json['following_count'] as num?)?.toInt() ?? 0,
+      statusesCount: (json['statuses_count'] as num?)?.toInt() ?? 0,
+      following: json['following'] == true,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -64,6 +86,9 @@ class User {
         'avatar_url': avatarUrl,
         'description': description,
         'verified': verified,
+        if (verifiedBadge != null) 'verified_badge': verifiedBadge!.name,
+        if (gender != null) 'gender': gender,
+        if (vip != null) 'vip': vip!.toJson(),
         'followers_count': followersCount,
         'following_count': followingCount,
         'statuses_count': statusesCount,
@@ -798,6 +823,7 @@ class GroupMember {
   final String screenName;
   final String avatarUrl;
   final bool verified;
+  final VerifiedBadge? verifiedBadge;
   final int level;
   final String jp;
   final String qp;
@@ -807,12 +833,19 @@ class GroupMember {
     required this.screenName,
     required this.avatarUrl,
     this.verified = false,
+    this.verifiedBadge,
     this.level = 0,
     this.jp = '',
     this.qp = '',
   });
 
-  User toUser() => User(id: uid, screenName: screenName, avatarUrl: avatarUrl, verified: verified);
+  User toUser() => User(
+        id: uid,
+        screenName: screenName,
+        avatarUrl: avatarUrl,
+        verified: verified,
+        verifiedBadge: verifiedBadge,
+      );
 }
 
 /// A group chat's name and member count, as its title spells them: `群名(123)`.
@@ -1385,6 +1418,20 @@ class VipIcon {
 
   const VipIcon(this.url, this.aspect, {this.kind = 'vip', this.level = 0});
 
+  factory VipIcon.fromJson(Map<String, dynamic> json) => VipIcon(
+        json['url'] as String? ?? '',
+        (json['aspect'] as num?)?.toDouble() ?? 1.0,
+        kind: json['kind'] as String? ?? 'vip',
+        level: (json['level'] as num?)?.toInt() ?? 0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'aspect': aspect,
+        'kind': kind,
+        'level': level,
+      };
+
   /// `VIP 4`, `SVIP 9`, `VVIP 2`; null when the level is unknown.
   String? get label => level <= 0 ? null : '${kind.toUpperCase()} $level';
 }
@@ -1934,4 +1981,41 @@ class QrLoginStatus {
   /// the signed-in cookies land where m.weibo.cn reads them.
   final String? url;
   const QrLoginStatus(this.state, {this.message, this.url});
+}
+
+/// Shared navigation and shortcut destinations usable on both the top bar and the bottom/side bar.
+///
+/// Entries with [isTab] == true host a persistent root tab page inside `RootShell` (and can also be
+/// placed on the home top bar, where they switch tabs if pinned to the bottom bar or open as a
+/// standalone page otherwise). Entries with [isTab] == false open their corresponding page/action
+/// from whichever bar holds them.
+enum InfNavDest {
+  home('首页', '关注、推荐与热搜', true, true, '选择一条微博'),
+  notify('通知', '@微博、@评论、评论与赞', true, true, '选择一条通知'),
+  mail('私信', '关注的人与未关注人私信', true, true, '选择一个会话'),
+  inbox('消息', '通知与私信二合一页面', true, true, '选择一条通知或会话'),
+  profile('我', '个人主页、快捷入口与设置', true, false, ''),
+  search('搜索', '打开搜索页', false, false, ''),
+  compose('发微博', '打开编辑页发布微博', false, false, ''),
+  superTopics('超话', '进入超话中心', false, false, ''),
+  liked('赞过', '查看我赞过的微博', false, false, ''),
+  viewed('浏览记录', '查看最近看过的微博', false, false, ''),
+  drafts('草稿箱', '查看本地草稿', false, false, ''),
+  settings('设置', '打开应用设置', false, false, '');
+
+  final String label;
+  final String description;
+
+  /// Whether this destination has its own persistent tab slot in `RootShell`.
+  final bool isTab;
+  final bool hasPane;
+  final String paneEmptyText;
+  const InfNavDest(this.label, this.description, this.isTab, this.hasPane, this.paneEmptyText);
+
+  static InfNavDest? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
 }

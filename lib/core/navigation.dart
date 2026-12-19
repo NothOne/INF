@@ -22,17 +22,28 @@ import '../features/login/login_page.dart';
 import '../features/longimage/long_image_page.dart';
 import '../features/media/image_viewer_page.dart';
 import '../features/media/video_page.dart';
-import '../features/place/place_sheet.dart';
 import '../features/message/chat_page.dart';
 import '../features/message/chat_search_page.dart';
 import '../features/message/group_info_page.dart';
 import '../features/message/group_members_page.dart';
 import '../features/message/group_notice_page.dart';
+import '../features/message/message_page.dart';
+import '../features/notify/notify_page.dart';
+import '../features/place/place_sheet.dart';
+import '../features/profile/profile_page.dart';
 import '../features/relations/relations_page.dart';
 import '../features/search/search_page.dart';
+import '../features/settings/about_page.dart';
+import '../features/settings/appearance_page.dart';
+import '../features/settings/customize_page.dart';
+import '../features/settings/interaction_page.dart';
+import '../features/settings/privacy_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/storage_page.dart';
+import '../features/shell/inbox_page.dart';
 import '../features/topic/hot_topic_page.dart';
 import '../features/topic/super_topic_detail_page.dart';
+import '../features/topic/super_topic_search_page.dart';
 import '../features/topic/super_topics_page.dart';
 import '../features/topic/topic_page.dart';
 import '../features/topic/topic_timeline_page.dart';
@@ -175,6 +186,17 @@ Future<void> openTopicTimeline(
 Future<void> openSearch(BuildContext context, {String? query}) =>
     pushInf(context, SearchPage(initialQuery: query));
 
+/// 搜索本超话内的帖子: a keyword searched within one super topic.
+Future<void> openSuperTopicSearch(
+  BuildContext context, {
+  required String containerId,
+  required String name,
+}) =>
+    pushInf(
+      context,
+      SuperTopicSearchPage(containerId: canonicalSuperTopicId(containerId), name: name),
+    );
+
 Future<void> openCompose(
   BuildContext context, {
   DraftType type = DraftType.original,
@@ -196,7 +218,8 @@ Future<void> openCompose(
       ),
     );
 
-Future<void> openLogin(BuildContext context) => pushInf(context, const LoginPage());
+Future<bool?> openLogin(BuildContext context, {bool addAccount = false}) =>
+    pushInf<bool>(context, LoginPage(addAccount: addAccount));
 
 /// Rewriting one of the reader's own posts: the same editor as 发微博, saving through
 /// `statuses/modify` with the post's own pictures and audience.
@@ -208,6 +231,26 @@ Future<void> openEditHistory(BuildContext context, Status status) =>
     pushInf(context, EditHistoryPage(status: status));
 
 Future<void> openSettings(BuildContext context) => pushInf(context, const SettingsPage());
+
+Future<void> openSettingsAppearance(BuildContext context) => pushInf(context, const SettingsAppearancePage());
+
+Future<void> openSettingsInteraction(BuildContext context) => pushInf(context, const SettingsInteractionPage());
+
+Future<void> openSettingsPrivacy(BuildContext context) => pushInf(context, const SettingsPrivacyPage());
+
+Future<void> openSettingsStorage(BuildContext context) => pushInf(context, const SettingsStoragePage());
+
+Future<void> openSettingsAbout(BuildContext context) => pushInf(context, const SettingsAboutPage());
+
+Future<void> openSettingsCustomize(BuildContext context) => pushInf(context, const SettingsCustomizePage());
+
+Future<void> openCustomizeNav(BuildContext context) => pushInf(context, const NavCustomizePage());
+
+Future<void> openCustomizeHome(BuildContext context) => pushInf(context, const HomeCustomizePage());
+
+Future<void> openCustomizeFab(BuildContext context) => pushInf(context, const FabCustomizePage());
+
+Future<void> openCustomizeFeedFilters(BuildContext context) => pushInf(context, const FeedFiltersCustomizePage());
 
 Future<void> openSuperTopics(BuildContext context) => pushInf(context, const SuperTopicsPage());
 
@@ -243,6 +286,14 @@ Future<void> openLiked(BuildContext context, String uid) =>
 Future<void> openViewed(BuildContext context) => pushInf(context, const ViewedPage());
 
 Future<void> openDrafts(BuildContext context) => pushInf(context, const DraftsPage());
+
+Future<void> openNotify(BuildContext context) => pushInf(context, const NotifyPage(standalone: true));
+
+Future<void> openMessages(BuildContext context) => pushInf(context, const MessagePage(standalone: true));
+
+Future<void> openInbox(BuildContext context) => pushInf(context, const InboxPage(standalone: true));
+
+Future<void> openProfile(BuildContext context) => pushInf(context, const ProfilePage(standalone: true));
 
 Future<void> openChat(
   BuildContext context, {

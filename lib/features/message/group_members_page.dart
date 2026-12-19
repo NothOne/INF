@@ -223,7 +223,7 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
           final role = _role(member);
           final isOwner = role == '群主';
           return ListTile(
-            leading: Avatar(url: member.avatarUrl, size: 40, verified: member.verified),
+            leading: Avatar(url: member.avatarUrl, size: 40, verified: member.verified, verifiedBadge: member.verifiedBadge),
             title: Row(
               children: [
                 Flexible(child: Text(member.screenName, maxLines: 1, overflow: TextOverflow.ellipsis)),

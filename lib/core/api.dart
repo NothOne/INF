@@ -8,6 +8,8 @@ import 'package:dio/dio.dart';
 
 import 'emoji.dart';
 import 'cached_page.dart';
+import 'cookie_vault.dart';
+import 'image_url.dart';
 import 'links.dart';
 import 'models.dart';
 import 'native.dart';
@@ -113,7 +115,12 @@ class WeiboApi {
       onResponse: (response, handler) {
         final setCookies = response.headers.map['set-cookie'];
         if (setCookies != null && response.requestOptions.uri.host == 'm.weibo.cn') {
-          session.absorbSetCookies(setCookies);
+          final reqCookie = response.requestOptions.headers['Cookie']?.toString();
+          session.absorbSetCookies(
+            setCookies,
+            url: response.requestOptions.uri,
+            hadAuthCookie: CookieVault.headerHasSignedInSub(reqCookie),
+          );
         }
         handler.next(response);
       },
@@ -126,6 +133,17 @@ class WeiboApi {
         headers.putIfAbsent('User-Agent', () => session.userAgent);
         headers.putIfAbsent('Accept', () => 'application/json, text/plain, */*');
         handler.next(options);
+      },
+      onResponse: (response, handler) {
+        final setCookies = response.headers.map['set-cookie'];
+        final uri = response.requestOptions.uri;
+        if (setCookies != null && setCookies.isNotEmpty && CookieVault.isWeiboHost(uri.host)) {
+          final reqCookie = response.requestOptions.headers['Cookie']?.toString();
+          if (CookieVault.headerHasSignedInSub(reqCookie)) {
+            session.absorbSetCookies(setCookies, url: uri, hadAuthCookie: true);
+          }
+        }
+        handler.next(response);
       },
     ));
   }

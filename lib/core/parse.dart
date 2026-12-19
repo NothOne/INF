@@ -43,12 +43,16 @@ User? toUser(dynamic element) {
     }
   }
   final followers = countOf(json['followers_count']);
+  final rawGender = textOf(json['gender']);
   return User(
     id: id,
     screenName: textOf(json['screen_name']) ?? '',
     avatarUrl: avatar,
     description: textOf(json['description']) ?? '',
     verified: boolOf(json['verified']),
+    verifiedBadge: verifiedBadgeOf(json),
+    gender: rawGender == 'm' || rawGender == 'f' ? rawGender : null,
+    vip: vipIconOf(json),
     followersCount: followers != 0 ? followers : countOf(json['followers_count_str']),
     followingCount: countOf(json['follow_count']),
     statusesCount: countOf(json['statuses_count']),
@@ -1512,6 +1516,7 @@ List<GroupMember> parseGroupMembers(Map<String, dynamic>? root) {
       screenName: name,
       avatarUrl: rawAvatar.isEmpty ? '' : defaultAvatarFixed(_https(rawAvatar)),
       verified: boolOf(map['verified']),
+      verifiedBadge: verifiedBadgeOf(map),
       level: intOf(map['level']) ?? 0,
       jp: textOf(map['jp']) ?? '',
       qp: textOf(map['qp']) ?? '',
@@ -2031,6 +2036,34 @@ AudioClip? audioClipOf(dynamic status) {
   final json = asMap(status);
   if (json == null) return null;
   return _voiceOf(asMap(json['blog_audio'])) ?? _audioFrom(asMap(json['page_info']));
+}
+
+/// Whether `weibo.com/ajax/multimedia/createCert` granted a media signing certificate
+/// (`ok > 0 && result` truthy, matching weibo.com's `AudioBar` / `Ssig` plugin).
+bool parseMultimediaCertOk(dynamic raw) {
+  final map = asMap(raw);
+  if (map == null || (intOf(map['ok']) ?? 0) <= 0) return false;
+  final result = map['result'];
+  if (result == null || result == false || result == 0) return false;
+  if (result is String) {
+    final trimmed = result.trim().toLowerCase();
+    return trimmed.isNotEmpty && trimmed != '0' && trimmed != 'false';
+  }
+  if (result is Map) return result.isNotEmpty;
+  if (result is List) return result.isNotEmpty;
+  return true;
+}
+
+/// Refreshed signed media URL from `weibo.com/ajax/multimedia/getSsigUrl` (`{url}` or
+/// `{ok: 1, data: {url}}`).
+String? parseRefreshedMediaUrl(dynamic raw) {
+  final map = asMap(raw);
+  if (map == null) return null;
+  if (map.containsKey('ok') && (intOf(map['ok']) ?? 0) <= 0) return null;
+  final data = asMap(map['data']) ?? map;
+  final url = textOf(data['url']);
+  if (url == null || url.isEmpty) return null;
+  return _secureUrl(url);
 }
 
 final _statLabelFirst = RegExp(r'(阅读|讨论|原创|互动)(?:量|数|人数)?\s*([\d.]+\s*[万亿]?)');

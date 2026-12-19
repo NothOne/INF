@@ -217,6 +217,7 @@ class _EventRow extends StatelessWidget {
               child: Text(
                 event.kind == TopicEventKind.now ? '现在' : '${_two(local.hour)}:${_two(local.minute)}',
                 style: text.labelSmall?.copyWith(
+                  fontFamily: 'InfDisplay',
                   color: scheme.onSurfaceVariant,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -300,7 +301,7 @@ class _PostPreview extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Avatar(url: status.author.avatarUrl, size: 20, verified: status.author.verified),
+                        Avatar(url: status.author.avatarUrl, size: 20, verified: status.author.verified, verifiedBadge: status.author.verifiedBadge),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(

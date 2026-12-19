@@ -94,6 +94,65 @@ extension WeiboApiSearchTopic on WeiboApi {
     return (parseContainerStatuses(data, page), page == 1 ? parseTopicInfo(data) : null);
   }
 
+  /// Searches posts inside one super topic.
+  ///
+  /// On page 1 of `综合` (`type == 1`), tries Weibo's super-topic search channel (`type=563` with
+  /// `extparam.topicid=1022:<id>`). If m.weibo.cn returns empty or unfiltered global results,
+  /// falls back to searching `#超话名[超话]# <keyword>`.
+  Future<PageResult<Status>> searchSuperTopicStatuses({
+    required String containerId,
+    required String name,
+    required String query,
+    int type = 1,
+    String? cursor,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const PageResult([], null);
+    final id = canonicalSuperTopicId(containerId);
+
+    final bool useSg;
+    final int page;
+    if (cursor != null && cursor.startsWith('sg:')) {
+      useSg = true;
+      page = int.tryParse(cursor.substring(3)) ?? 2;
+    } else if (cursor != null && cursor.startsWith('q:')) {
+      useSg = false;
+      page = int.tryParse(cursor.substring(2)) ?? 2;
+    } else {
+      useSg = type == 1 && id.isNotEmpty;
+      page = int.tryParse(cursor ?? '') ?? 1;
+    }
+
+    if (useSg) {
+      try {
+        final data = await _get(
+          'api/container/getIndex',
+          query: {
+            'containerid': '100103type=563&q=$trimmed',
+            'extparam': superTopicSearchExtParam(id),
+            'page_type': 'searchall',
+            if (page > 1) 'page': page.toString(),
+          },
+          emptyIsOk: true,
+        );
+        final res = parseContainerStatuses(data, page);
+        if (page > 1) {
+          return PageResult(res.items, res.nextCursor == null ? null : 'sg:${res.nextCursor}');
+        }
+        if (res.items.isNotEmpty &&
+            res.items.any((s) => statusMatchesSuperTopic(s, containerId: id, name: name))) {
+          return PageResult(res.items, res.nextCursor == null ? null : 'sg:${res.nextCursor}');
+        }
+      } on ApiException catch (e) {
+        if (page > 1 || e.kind == FailureKind.network) rethrow;
+      }
+    }
+
+    final data = await _searchPage(superTopicSearchQuery(name, trimmed), type, page);
+    final res = parseContainerStatuses(data, page);
+    return PageResult(res.items, res.nextCursor == null ? null : 'q:${res.nextCursor}');
+  }
+
   /// One page of a super topic (`weibo.com/ajax_proxy/chaohua/page`), including its header,
   /// dynamic section channels, sub-sort filter pills (`最新评论` / `最新发帖`), and cursor-paged
   /// feed posts. [flowId] can be the bare `100808…` id or a channel/sort flow id such as
@@ -183,3 +242,66 @@ extension WeiboApiSearchTopic on WeiboApi {
 /// Top-level parser builder so it captures only [fallbackId] and can run on `_read`'s isolate.
 _BodyParser _superTopicPageParser(String fallbackId) =>
     (data) => parseSuperTopicPage(data, fallbackId: fallbackId);
+
+/// Strips `#`, `[超话]`, and a trailing `超话` from a super-topic title.
+String cleanSuperTopicName(String raw) {
+  final trimmed = raw.trim().replaceAll('#', '');
+  if (trimmed.endsWith('[超话]')) return trimmed.substring(0, trimmed.length - 4).trim();
+  if (trimmed.endsWith('超话') && trimmed.length > 2) return trimmed.substring(0, trimmed.length - 2).trim();
+  return trimmed;
+}
+
+/// Builds a `m.weibo.cn` search query scoped to one super topic: `#超话名[超话]# 关键词`.
+String superTopicSearchQuery(String name, String keyword) {
+  final clean = cleanSuperTopicName(name);
+  final q = keyword.trim();
+  if (clean.isEmpty) return q;
+  final tag = '#$clean[超话]#';
+  return q.isEmpty ? tag : '$tag $q';
+}
+
+/// `extparam` matching Weibo's super-topic search scheme (`search_scheme`, `type=563`).
+String superTopicSearchExtParam(String containerId) {
+  final id = canonicalSuperTopicId(containerId);
+  return jsonEncode({
+    'pagetype': 'index',
+    'dfp': '564',
+    'topicid': '1022:$id',
+  });
+}
+
+/// Whether [status] (or the post it reposts) carries the target super topic's id or tag.
+bool statusMatchesSuperTopic(
+  Status status, {
+  required String containerId,
+  required String name,
+}) {
+  final id = canonicalSuperTopicId(containerId);
+  final clean = cleanSuperTopicName(name);
+  final tag = clean.isEmpty ? null : '#$clean[超话]#';
+
+  bool matchesOne(Status s) {
+    for (final link in s.links.values) {
+      if (id.isNotEmpty && link.url.contains(id)) return true;
+      if (link.kind == LinkKind.superTopic && clean.isNotEmpty) {
+        if (cleanSuperTopicName(link.label) == clean) return true;
+      }
+    }
+    final card = s.card;
+    if (card != null) {
+      if (id.isNotEmpty && card.url.contains(id)) return true;
+      if (card.kind == LinkKind.superTopic && clean.isNotEmpty && cleanSuperTopicName(card.title) == clean) {
+        return true;
+      }
+    }
+    if (clean.isNotEmpty) {
+      for (final topic in s.topics) {
+        if (cleanSuperTopicName(topic.name) == clean) return true;
+      }
+      if (tag != null && s.text.contains(tag)) return true;
+    }
+    return false;
+  }
+
+  return matchesOne(status) || (status.repostOf != null && matchesOne(status.repostOf!));
+}
