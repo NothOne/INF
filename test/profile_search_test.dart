@@ -4,6 +4,7 @@ import 'package:inf_flutter/core/links.dart';
 import 'package:inf_flutter/core/media_save.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/parse.dart';
+import 'package:inf_flutter/core/widgets/audio_card.dart';
 
 Map<String, dynamic> _post(String id, [Map<String, dynamic> extra = const {}]) => {
       'id': id,
@@ -63,6 +64,96 @@ void main() {
       expect(linkKindOf('https://music.163.com/song?id=1'), LinkKind.audio);
       expect(linkKindOf('https://www.xiaoyuzhoufm.com/episode/1'), LinkKind.audio);
       expect(siteNameOf('https://y.qq.com/n/ryqq/songDetail/1'), 'QQ 音乐');
+    });
+
+    test('parseMultimediaCertOk and parseRefreshedMediaUrl read weibo.com ssig refresh payloads', () {
+      expect(parseMultimediaCertOk({'ok': 1, 'result': true}), isTrue);
+      expect(parseMultimediaCertOk({'ok': 1, 'result': 1}), isTrue);
+      expect(parseMultimediaCertOk({'ok': 1, 'result': 'cert-id'}), isTrue);
+      expect(parseMultimediaCertOk({'ok': 0, 'result': true}), isFalse);
+      expect(parseMultimediaCertOk({'ok': 1, 'result': false}), isFalse);
+      expect(parseMultimediaCertOk({'ok': 1, 'result': ''}), isFalse);
+      expect(parseMultimediaCertOk(null), isFalse);
+
+      expect(
+        parseRefreshedMediaUrl({'url': 'http://audio.weibocdn.com/a.mp3?ssig=new'}),
+        'https://audio.weibocdn.com/a.mp3?ssig=new',
+      );
+      expect(
+        parseRefreshedMediaUrl({'ok': 1, 'data': {'url': 'https://audio.weibocdn.com/b.mp3?ssig=ok'}}),
+        'https://audio.weibocdn.com/b.mp3?ssig=ok',
+      );
+      expect(parseRefreshedMediaUrl({'ok': 0, 'data': {'url': 'https://audio.weibocdn.com/b.mp3'}}), isNull);
+      expect(parseRefreshedMediaUrl({'ok': 1}), isNull);
+    });
+
+    test('resolveAudioPlayback refreshes ssig on 403 and falls back to re-fetching the post', () async {
+      final now = DateTime.fromMillisecondsSinceEpoch(1_700_000_000_000);
+      const validUrl = 'https://audio.weibocdn.com/clip.mp3?Expires=1700003600&ssig=old';
+      const refreshedUrl = 'https://audio.weibocdn.com/clip.mp3?Expires=1700007200&ssig=new';
+
+      // 1. Direct play succeeds without extra network calls.
+      var fetchCalls = 0;
+      var ssigCalls = 0;
+      final direct = await resolveAudioPlayback<String>(
+        initial: const AudioClip(url: validUrl, voice: true),
+        now: now,
+        fetchClip: () async {
+          fetchCalls++;
+          return null;
+        },
+        refreshSsig: (url) async {
+          ssigCalls++;
+          return null;
+        },
+        open: (url) async => url,
+      );
+      expect(direct, validUrl);
+      expect(fetchCalls, 0);
+      expect(ssigCalls, 0);
+
+      // 2. Primary URL returns 403 -> createCert + getSsigUrl refreshes and plays without refetching status.
+      final openedAttempts = <String>[];
+      final recovered = await resolveAudioPlayback<String>(
+        initial: const AudioClip(url: validUrl, voice: true),
+        now: now,
+        fetchClip: () async {
+          fetchCalls++;
+          return null;
+        },
+        refreshSsig: (url) async {
+          ssigCalls++;
+          expect(url, validUrl);
+          return refreshedUrl;
+        },
+        open: (url) async {
+          openedAttempts.add(url);
+          if (url == validUrl) throw StateError('403');
+          return url;
+        },
+      );
+      expect(recovered, refreshedUrl);
+      expect(openedAttempts, [validUrl, refreshedUrl]);
+      expect(fetchCalls, 0);
+      expect(ssigCalls, 1);
+
+      // 3. Unsigned stub fetches status first, and if that URL fails, refreshes ssig on it.
+      const stubFetched = 'https://audio.weibocdn.com/v.mp3?Expires=1700003600&ssig=s1';
+      const stubResigned = 'https://audio.weibocdn.com/v.mp3?Expires=1700007200&ssig=s2';
+      final stubAttempts = <String>[];
+      final fromStub = await resolveAudioPlayback<String>(
+        initial: const AudioClip(url: '', voice: true),
+        now: now,
+        fetchClip: () async => const AudioClip(url: stubFetched, voice: true),
+        refreshSsig: (url) async => url == stubFetched ? stubResigned : null,
+        open: (url) async {
+          stubAttempts.add(url);
+          if (url == stubFetched) throw StateError('403');
+          return url;
+        },
+      );
+      expect(fromStub, stubResigned);
+      expect(stubAttempts, [stubFetched, stubResigned]);
     });
   });
 

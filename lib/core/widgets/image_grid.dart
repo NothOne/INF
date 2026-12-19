@@ -8,6 +8,7 @@ import '../../core/native.dart';
 import '../../core/prefs.dart';
 import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
+import 'inf_icons.dart';
 import 'smart_image.dart';
 import 'viewer_hero.dart';
 
@@ -181,7 +182,7 @@ class _Cell extends StatelessWidget {
           if (media.kind == MediaKind.image && media.isLong)
             const Positioned(right: 5, bottom: 5, child: _Badge(text: '长图')),
           if (media.isLive)
-            const Positioned(left: 5, bottom: 5, child: _Badge(text: '实况', icon: Icons.motion_photos_on_rounded)),
+            const Positioned(left: 5, bottom: 5, child: _Badge(text: '实况', leading: InfLiveGlyph(size: 11))),
           if (media.kind == MediaKind.video) ...[
             Positioned.fill(
               child: Center(
@@ -253,26 +254,26 @@ class _Cell extends StatelessWidget {
 }
 
 class _Badge extends StatelessWidget {
-  const _Badge({required this.text, this.icon});
+  const _Badge({required this.text, this.leading});
   final String text;
-  final IconData? icon;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
     const style = TextStyle(color: Colors.white, fontSize: 10, height: 1.2);
     return Container(
-      padding: EdgeInsets.fromLTRB(icon == null ? 6 : 4, 2, 6, 2),
+      padding: EdgeInsets.fromLTRB(leading != null ? 4 : 6, 2, 6, 2),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.56),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: icon == null
+      child: leading == null
           ? Text(text, style: style)
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, color: Colors.white, size: 11),
-                const SizedBox(width: 2),
+                leading!,
+                const SizedBox(width: 3),
                 Text(text, style: style),
               ],
             ),

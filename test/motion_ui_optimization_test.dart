@@ -16,6 +16,7 @@ import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/status_store.dart';
 import 'package:inf_flutter/core/theme.dart';
 import 'package:inf_flutter/core/widgets/comment_tile.dart';
+import 'package:inf_flutter/core/widgets/inf_icons.dart';
 import 'package:inf_flutter/core/widgets/common.dart' show LoadingFooter;
 import 'package:inf_flutter/core/widgets/pager_tail.dart';
 import 'package:inf_flutter/core/widgets/rich_text.dart';
@@ -344,7 +345,7 @@ void main() {
     expect(find.text('回复'), findsNothing);
     final replyBtn = find.byTooltip('回复');
     expect(replyBtn, findsOneWidget);
-    expect(find.descendant(of: replyBtn, matching: find.byIcon(Icons.chat_bubble_outline_rounded)), findsOneWidget);
+    expect(find.descendant(of: replyBtn, matching: find.byType(InfCommentIcon)), findsOneWidget);
     await tester.tap(replyBtn);
     expect(replied, 1);
 

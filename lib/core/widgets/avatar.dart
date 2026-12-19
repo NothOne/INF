@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../models.dart';
+import 'inf_icons.dart';
 import 'smart_image.dart';
 
 class Avatar extends StatelessWidget {
@@ -8,17 +10,20 @@ class Avatar extends StatelessWidget {
     this.url,
     this.size = 40,
     this.verified = false,
+    this.verifiedBadge,
     this.heroTag,
   });
 
   final String? url;
   final double size;
   final bool verified;
+  final VerifiedBadge? verifiedBadge;
   final String? heroTag;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final showV = verifiedBadge != null || verified;
     Widget avatar = ClipOval(
       child: SmartImage(
         url: url,
@@ -33,7 +38,7 @@ class Avatar extends StatelessWidget {
     if (heroTag != null) {
       avatar = Hero(tag: heroTag!, child: Material(color: Colors.transparent, child: avatar));
     }
-    if (!verified) return SizedBox(width: size, height: size, child: avatar);
+    if (!showV) return SizedBox(width: size, height: size, child: avatar);
     final badge = size * 0.38;
     return SizedBox(
       width: size + badge * 0.12,
@@ -50,10 +55,9 @@ class Avatar extends StatelessWidget {
               height: badge + 2,
               decoration: BoxDecoration(color: scheme.surface, shape: BoxShape.circle),
               alignment: Alignment.center,
-              child: Icon(
-                Icons.verified_rounded,
+              child: InfVerifiedGlyph(
                 size: badge,
-                color: scheme.secondary,
+                color: verifiedBadgeColor(verifiedBadge ?? VerifiedBadge.gold),
               ),
             ),
           ),

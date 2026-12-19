@@ -949,6 +949,7 @@ class VideoSpeedBoostPill extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
+              fontFamily: 'InfDisplay',
               color: Colors.white,
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -989,6 +990,7 @@ class _Hud extends StatelessWidget {
               Text(
                 label,
                 style: const TextStyle(
+                  fontFamily: 'InfDisplay',
                   color: Colors.white,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,

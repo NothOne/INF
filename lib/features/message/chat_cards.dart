@@ -6,7 +6,9 @@ import '../../core/link_preview.dart';
 import '../../core/models.dart';
 import '../../core/navigation.dart';
 import '../../core/parse.dart';
+import '../../core/theme.dart';
 import '../../core/widgets/avatar.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/rich_text.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/viewer_hero.dart';
@@ -120,10 +122,10 @@ class _ChatMediaBubbleState extends State<ChatMediaBubble> {
                   fit: BoxFit.cover,
                 ),
                 if (media.isLive)
-                  Positioned(
+                  const Positioned(
                     left: 8,
                     top: 8,
-                    child: _MediaPill(icon: Icons.motion_photos_on_rounded, label: '实况'),
+                    child: _MediaPill(leading: InfLiveGlyph(size: 11), label: '实况'),
                   )
                 else if (isGif)
                   const Positioned(
@@ -222,13 +224,15 @@ class _ChatMediaBubbleState extends State<ChatMediaBubble> {
 }
 
 class _MediaPill extends StatelessWidget {
-  const _MediaPill({this.icon, required this.label});
+  const _MediaPill({this.icon, this.leading, required this.label});
 
   final IconData? icon;
+  final Widget? leading;
   final String label;
 
   @override
   Widget build(BuildContext context) {
+    final hasLead = leading != null || icon != null;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
       decoration: BoxDecoration(
@@ -238,8 +242,8 @@ class _MediaPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) ...[
-            Icon(icon, size: 12, color: Colors.white),
+          if (hasLead) ...[
+            leading ?? Icon(icon, size: 12, color: Colors.white),
             const SizedBox(width: 3),
           ],
           Text(
@@ -342,7 +346,7 @@ class WeiboStatusChatCard extends StatelessWidget {
                   // Author header
                   Row(
                     children: [
-                      Avatar(url: status.author.avatarUrl, size: 22, verified: status.author.verified),
+                      Avatar(url: status.author.avatarUrl, size: 22, verified: status.author.verified, verifiedBadge: status.author.verifiedBadge),
                       const SizedBox(width: 7),
                       Expanded(
                         child: Text(
@@ -440,14 +444,23 @@ class WeiboStatusChatCard extends StatelessWidget {
                       const Spacer(),
                       if (hasStats) ...[
                         if (status.repostsCount > 0)
-                          _MiniStat(icon: Icons.repeat_rounded, count: status.repostsCount),
+                          _MiniStat(
+                            icon: const InfRepostIcon(size: 12),
+                            count: status.repostsCount,
+                          ),
                         if (status.commentsCount > 0) ...[
                           const SizedBox(width: 8),
-                          _MiniStat(icon: Icons.chat_bubble_outline_rounded, count: status.commentsCount),
+                          _MiniStat(
+                            icon: const InfCommentIcon(size: 12),
+                            count: status.commentsCount,
+                          ),
                         ],
                         if (status.likesCount > 0) ...[
                           const SizedBox(width: 8),
-                          _MiniStat(icon: Icons.favorite_border_rounded, count: status.likesCount),
+                          _MiniStat(
+                            icon: InfLikeIcon(liked: status.liked, size: 12),
+                            count: status.likesCount,
+                          ),
                         ],
                       ] else
                         Text(
@@ -561,7 +574,7 @@ class _MultiImageStrip extends StatelessWidget {
 class _MiniStat extends StatelessWidget {
   const _MiniStat({required this.icon, required this.count});
 
-  final IconData icon;
+  final Widget icon;
   final int count;
 
   @override
@@ -570,11 +583,16 @@ class _MiniStat extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 12, color: color),
-        const SizedBox(width: 2),
+        IconTheme(data: IconThemeData(color: color, size: 12), child: icon),
+        const SizedBox(width: 2.5),
         Text(
           compactCount(count),
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color, fontSize: 10.5),
+          style: infDisplayStyle(
+            Theme.of(context).textTheme.labelSmall,
+            color: color,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w500,
+          ),
         ),
       ],
     );
@@ -607,7 +625,7 @@ class WeiboUserChatCard extends StatelessWidget {
             padding: const EdgeInsets.all(10),
             child: Row(
               children: [
-                Avatar(url: user.avatarUrl, size: 42, verified: user.verified),
+                Avatar(url: user.avatarUrl, size: 42, verified: user.verified, verifiedBadge: user.verifiedBadge),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(

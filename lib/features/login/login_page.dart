@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../core/client_login_api.dart';
 import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/native.dart';
@@ -12,6 +13,7 @@ import '../../core/prefs.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/web_view.dart';
+import 'client_login_panel.dart';
 import 'qr_login_panel.dart';
 import 'silent_login.dart';
 
@@ -48,7 +50,12 @@ String _selectTabScript(List<String> labels) => '''
 ''';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  /// When true, isolates the WebView/client login from any currently active account so the user
+  /// can add another Weibo account to [Session.instance.accounts] without losing the existing one
+  /// if they cancel or fail verification.
+  final bool addAccount;
+
+  const LoginPage({super.key, this.addAccount = false});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -108,8 +115,10 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
       },
     ));
 
-  /// Null while the methods are listed; otherwise the WebView is in front, showing this form.
+  /// Active sub-view: null = method picker, [_shown] = web login, [_clientMode] = native client login.
   _WebLogin? _shown;
+  ClientLoginMode? _clientMode;
+  bool _clientSupported = false;
   bool _webReady = false;
   bool _tabSelected = false;
 
@@ -124,9 +133,11 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (Session.instance.state == SessionState.loggedOut && !SilentLogin.instance.running) {
-      Native.clearAuthCookies().then((_) => Session.instance.reloadCookies());
-    }
+    // Do NOT clear auth cookies unconditionally on open: merely visiting this page and backing out
+    // must never wipe recoverable SSO tickets or cached cookies.
+    ClientLoginApi.instance.isSupported().then((supported) {
+      if (mounted && supported) setState(() => _clientSupported = true);
+    });
   }
 
   @override
@@ -139,18 +150,29 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   /// or the code may still be pending, which is the QR panel's own to resume.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_finished) _check(manual: false);
+    if (state == AppLifecycleState.resumed && !_finished && _shown != null) {
+      _check(manual: false);
+    }
   }
 
   Future<void> _openWeb(_WebLogin form, {String? url}) async {
     Haptic.selection.play();
     setState(() {
+      _clientMode = null;
       _shown = form;
       _tabSelected = false;
       _progress = 0;
       _loadError = null;
       _bridging = url != null;
     });
+    // Clear stale WebView auth cookies right before a fresh interactive web sign-in (or before
+    // adding another account, so passport doesn't auto-redirect into the existing session).
+    final shouldClearWebView = widget.addAccount ||
+        (url == null && Session.instance.state == SessionState.loggedOut && !SilentLogin.instance.running);
+    if (shouldClearWebView) {
+      await Native.clearAuthCookies();
+      if (widget.addAccount) Session.instance.markWebViewDirty();
+    }
     // The platform controller is created with WebViewWidget, lazily on Android: it has to be on
     // screen before its cookie policy can be set.
     await WidgetsBinding.instance.endOfFrame;
@@ -171,12 +193,32 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     await _web.loadRequest(Uri.parse(url ?? Session.loginUrl));
   }
 
-  void _closeWeb() {
+  void _openClient(ClientLoginMode mode) {
+    Haptic.selection.play();
     setState(() {
       _shown = null;
+      _clientMode = mode;
+    });
+  }
+
+  void _closeSubView() {
+    setState(() {
+      _shown = null;
+      _clientMode = null;
       _bridging = false;
       _loadError = null;
     });
+  }
+
+  void _onSignedIn() {
+    if (_finished || !mounted) return;
+    _finished = true;
+    Prefs.instance.setPendingQr(null).ignore();
+    Haptic.success.play();
+    final messenger = ScaffoldMessenger.of(context);
+    final bar = infSnackBar(context, Text(widget.addAccount ? '账号已添加并切换' : '登录成功'));
+    Navigator.of(context).pop(true);
+    messenger.showSnackBar(bar);
   }
 
   void _selectTab(String url) {
@@ -209,30 +251,23 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     setState(() => _checking = true);
     var loggedIn = false;
     try {
-      // CookieManager can lag the final redirect slightly; only spend a
-      // network request once a signed-in SUB is actually visible.
+      // CookieManager can lag the final redirect slightly; capture all 5 domains into CookieVault
+      // once a signed-in SUB is visible and verify via `api/config` without touching any other
+      // saved account.
       for (var attempt = 0; attempt < 4 && !loggedIn; attempt++) {
         if (attempt > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
-        await Session.instance.reloadCookies();
-        if (!Session.instance.hasSignedInCookie) continue;
-        loggedIn = await Session.instance.refresh() == SessionState.loggedIn;
-        if (!loggedIn) break;
+        loggedIn = await Session.instance.completeWebViewLogin(isolateFromActive: widget.addAccount);
       }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
     if (loggedIn) {
-      _finished = true;
-      Prefs.instance.setPendingQr(null).ignore();
-      Haptic.success.play();
-      final bar = infSnackBar(context, const Text('登录成功'));
-      Navigator.of(context).pop();
-      messenger.showSnackBar(bar);
+      _onSignedIn();
     } else if (manual) {
       Haptic.error.play();
-      messenger.showSnackBar(infSnackBar(context, const Text('还没有检测到登录，请先在网页中完成登录和验证')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(infSnackBar(context, const Text('还没有检测到登录，请先在网页中完成登录和验证')));
     }
   }
 
@@ -240,20 +275,28 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final shown = _shown;
+    final clientMode = _clientMode;
+    final inSubView = shown != null || clientMode != null;
+    final title = shown?.title ??
+        (clientMode != null
+            ? (widget.addAccount ? '添加账号' : '客户端长效登录')
+            : (widget.addAccount ? '添加账号' : '登录微博'));
+    final stackIndex = shown != null ? 1 : (clientMode != null ? 2 : 0);
+
     return PopScope(
-      canPop: shown == null,
+      canPop: !inSubView,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (await _web.canGoBack()) {
+        if (shown != null && await _web.canGoBack()) {
           await _web.goBack();
         } else if (mounted) {
-          _closeWeb();
+          _closeSubView();
         }
       },
       child: Scaffold(
         backgroundColor: scheme.surface,
         appBar: AppBar(
-          title: Text(shown?.title ?? '登录微博'),
+          title: Text(title),
           actions: [
             if (shown != null)
               TextButton(
@@ -263,14 +306,14 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
                     : const Text('完成'),
               ),
           ],
-          leading: shown == null
+          leading: !inSubView
               ? IconButton(
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded),
                   tooltip: '关闭',
                 )
               : IconButton(
-                  onPressed: _closeWeb,
+                  onPressed: _closeSubView,
                   icon: const Icon(Icons.arrow_back_rounded),
                   tooltip: '换一种方式',
                 ),
@@ -286,12 +329,24 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
               : null,
         ),
         body: IndexedStack(
-          index: shown == null ? 0 : 1,
+          index: stackIndex,
           children: [
             _methods(context),
             // Built on first use and then kept, so going back to the list and in again keeps the
             // page and its cookies where they were.
             if (_webReady || shown != null) _webBody(context) else const SizedBox.shrink(),
+            if (clientMode != null)
+              ClientLoginPanel(
+                key: ValueKey(clientMode),
+                initialMode: clientMode,
+                addAccount: widget.addAccount,
+                onSuccess: _onSignedIn,
+                onFallbackWeb: () => _openWeb(
+                  clientMode == ClientLoginMode.sms ? _WebLogin.sms : _WebLogin.password,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
           ],
         ),
       ),
@@ -305,8 +360,27 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     return ListView(
       padding: EdgeInsets.fromLTRB(16 + gutter, 12, 16 + gutter, 24 + MediaQuery.paddingOf(context).bottom),
       children: [
+        if (_clientSupported) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('长效登录（推荐，防掉线）', style: text.titleSmall?.copyWith(color: scheme.primary)),
+          ),
+          _MethodTile(
+            icon: Icons.sms_outlined,
+            title: '短信验证码登录',
+            subtitle: '获取客户端长效凭证，每 6 小时自动续签四域 Cookie',
+            onTap: () => _openClient(ClientLoginMode.sms),
+          ),
+          _MethodTile(
+            icon: Icons.password_rounded,
+            title: '账号密码登录',
+            subtitle: '获取客户端长效凭证，支持登录保护与安全验证',
+            onTap: () => _openClient(ClientLoginMode.password),
+          ),
+          const SizedBox(height: 16),
+        ],
         QrLoginPanel(
-          active: _shown == null && !_finished,
+          active: _shown == null && _clientMode == null && !_finished,
           onConfirmed: (url) => _openWeb(_WebLogin.page, url: url),
         ),
         const SizedBox(height: 20),
@@ -314,18 +388,20 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
           padding: const EdgeInsets.only(left: 4, bottom: 6),
           child: Text('其他方式', style: text.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
         ),
-        _MethodTile(
-          icon: Icons.sms_outlined,
-          title: '短信验证码登录',
-          subtitle: '输入手机号收验证码，发送前通常要完成拼图验证',
-          onTap: () => _openWeb(_WebLogin.sms),
-        ),
-        _MethodTile(
-          icon: Icons.password_rounded,
-          title: '账号密码登录',
-          subtitle: '可能要完成拼图验证，新设备还会要求短信二次验证',
-          onTap: () => _openWeb(_WebLogin.password),
-        ),
+        if (!_clientSupported) ...[
+          _MethodTile(
+            icon: Icons.sms_outlined,
+            title: '短信验证码登录',
+            subtitle: '输入手机号收验证码，发送前通常要完成拼图验证',
+            onTap: () => _openWeb(_WebLogin.sms),
+          ),
+          _MethodTile(
+            icon: Icons.password_rounded,
+            title: '账号密码登录',
+            subtitle: '可能要完成拼图验证，新设备还会要求短信二次验证',
+            onTap: () => _openWeb(_WebLogin.password),
+          ),
+        ],
         _MethodTile(
           icon: Icons.language_rounded,
           title: '网页登录',
@@ -336,7 +412,9 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '短信和密码登录都在微博官方页面里完成，验证码和安全验证也由微博提供。INF 只读取登录后的 Cookie，不保存手机号和密码。',
+            _clientSupported
+                ? '长效登录通过官方客户端接口获取长期凭证并自动续签，不在本地保存密码；扫码与网页登录则读取多域 Cookie 并持久化保存。'
+                : '短信和密码登录都在微博官方页面里完成，验证码和安全验证也由微博提供。INF 只读取登录后的 Cookie，不保存手机号和密码。',
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
           ),
         ),

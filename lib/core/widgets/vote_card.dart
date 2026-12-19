@@ -472,8 +472,9 @@ class _VoteOptionRow extends StatelessWidget {
                         Text(
                           '${compactCount(option.votes)}${vote.unit} · ${(option.ratio * 100).round()}%',
                           style: text.labelMedium?.copyWith(
+                            fontFamily: 'InfDisplay',
                             color: option.selected ? scheme.primary : scheme.onSurfaceVariant,
-                            fontWeight: option.selected ? FontWeight.w600 : FontWeight.w400,
+                            fontWeight: option.selected ? FontWeight.w600 : FontWeight.w500,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),

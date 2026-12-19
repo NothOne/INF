@@ -124,6 +124,174 @@ enum DarkTone {
   const DarkTone(this.label, this.description);
 }
 
+/// Selectable GitHub channel used for update checks and APK downloads.
+enum UpdateChannel {
+  direct('GitHub 直连', null, '直接访问 github.com'),
+  ghProxy('gh-proxy.com', 'https://gh-proxy.com/', '支持检查更新、说明与下载'),
+  ghGeekertao('gh.geekertao.top', 'https://gh.geekertao.top/', '备用加速，适合检查与下载'),
+  ghMonlor('gh.monlor.com', 'https://gh.monlor.com/', '备用加速，适合检查与下载'),
+  custom('自定义镜像', null, '填写兼容的 GitHub 代理前缀');
+
+  final String label;
+  final String? prefix;
+  final String description;
+  const UpdateChannel(this.label, this.prefix, this.description);
+
+  static UpdateChannel? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
+}
+
+/// Top-level sub-pages under the home app bar.
+enum HomeTab {
+  feed('关注', '时间线、特别关注、好友圈与自定义分组'),
+  recommend('推荐', '热门与各垂直频道推荐流'),
+  board('热搜', '微博热搜榜与热门榜单');
+
+  final String label;
+  final String description;
+  const HomeTab(this.label, this.description);
+
+  static HomeTab? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
+}
+
+/// Where the floating action button is shown.
+enum FabScope {
+  homeOnly('仅首页', '只在首页显示，切到其他标签页自动收起'),
+  allTabs('所有标签页', '在所有主标签页都显示'),
+  hidden('隐藏', '不显示悬浮按钮');
+
+  final String label;
+  final String description;
+  const FabScope(this.label, this.description);
+
+  static FabScope? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
+}
+
+/// Action triggered by tapping the floating action button.
+enum FabAction {
+  compose('发微博', '发布新微博'),
+  search('搜索', '打开搜索页'),
+  scrollToTop('回到顶部', '将当前首页列表滚回顶部'),
+  switchSource('切换分组', '回到首页关注页并打开分组菜单');
+
+  final String label;
+  final String description;
+  const FabAction(this.label, this.description);
+
+  static FabAction? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
+}
+
+/// Vertical placement mode of the tablet / landscape side rail.
+enum RailAlign {
+  top('靠上', '贴近顶部区域，适合双手持握上方操作'),
+  center('居中', '在屏幕左侧垂直居中'),
+  bottom('靠下', '贴近底部区域，适合大屏拇指触达'),
+  custom('自定义', '按自定义位置比例停放，也可直接在侧栏上下拖动');
+
+  final String label;
+  final String description;
+  const RailAlign(this.label, this.description);
+
+  static RailAlign? named(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
+}
+
+const List<InfNavDest> kDefaultNavTabs = [
+  InfNavDest.home,
+  InfNavDest.notify,
+  InfNavDest.mail,
+  InfNavDest.profile,
+];
+
+const List<InfNavDest> kInboxNavTabs = [
+  InfNavDest.home,
+  InfNavDest.inbox,
+  InfNavDest.profile,
+];
+
+const List<HomeTab> kDefaultHomeTabs = [
+  HomeTab.feed,
+  HomeTab.recommend,
+  HomeTab.board,
+];
+
+const List<InfNavDest> kDefaultHomeTopActions = [
+  InfNavDest.search,
+];
+
+/// Deduplicates and ensures at least one persistent tab destination remains visible.
+List<InfNavDest> normalizeNavTabs(Iterable<InfNavDest> raw) {
+  final list = raw.toSet().toList();
+  if (list.isEmpty || !list.any((d) => d.isTab)) {
+    return List<InfNavDest>.of(kDefaultNavTabs);
+  }
+  return list;
+}
+
+/// Deduplicates and ensures at least one home tab remains visible.
+List<HomeTab> normalizeHomeTabs(Iterable<HomeTab> raw) {
+  final list = raw.toSet().toList();
+  return list.isEmpty ? List<HomeTab>.of(kDefaultHomeTabs) : list;
+}
+
+/// Deduplicates top-bar actions; empty is allowed if the user wants a clean header.
+List<InfNavDest> normalizeHomeTopActions(Iterable<InfNavDest> raw) {
+  return raw.toSet().toList();
+}
+
+/// Applies local custom order and hidden keys to a server- or app-supplied list.
+///
+/// Items not mentioned in [order] keep their original relative order after ordered items.
+/// If hiding every item would leave the list empty and [fallbackToAllWhenEmpty] is true,
+/// the ordered unfiltered list is returned so menus never become unusable.
+List<T> applyOrderAndHidden<T>(
+  List<T> items, {
+  required String Function(T item) keyOf,
+  required List<String> order,
+  required Set<String> hidden,
+  bool fallbackToAllWhenEmpty = true,
+}) {
+  if (items.isEmpty) return items;
+  final rank = <String, int>{for (var i = 0; i < order.length; i++) order[i]: i};
+  final indexed = [for (var i = 0; i < items.length; i++) (index: i, item: items[i])];
+  indexed.sort((a, b) {
+    final ra = rank[keyOf(a.item)];
+    final rb = rank[keyOf(b.item)];
+    if (ra != null && rb != null) return ra.compareTo(rb);
+    if (ra != null) return -1;
+    if (rb != null) return 1;
+    return a.index.compareTo(b.index);
+  });
+  final ordered = [for (final entry in indexed) entry.item];
+  if (hidden.isEmpty) return ordered;
+  final visible = [for (final item in ordered) if (!hidden.contains(keyOf(item))) item];
+  if (visible.isEmpty && fallbackToAllWhenEmpty) return ordered;
+  return visible;
+}
+
 /// One store for the few settings the app has. It is a ChangeNotifier so the shell can rebuild the
 /// theme when the user changes it, instead of restarting the activity like the Compose version did.
 ///
@@ -148,6 +316,10 @@ class Prefs extends ChangeNotifier {
   final ValueNotifier<int> draftsNotifier = ValueNotifier(0);
   final ValueNotifier<int> viewedNotifier = ValueNotifier(0);
   final ValueNotifier<int> coverNotifier = ValueNotifier(0);
+  final ValueNotifier<int> navNotifier = ValueNotifier(0);
+  final ValueNotifier<int> homeLayoutNotifier = ValueNotifier(0);
+  final ValueNotifier<int> feedSourcesPrefsNotifier = ValueNotifier(0);
+  final ValueNotifier<int> recommendChannelsPrefsNotifier = ValueNotifier(0);
 
   SharedPreferences get _prefs {
     assert(_ready, 'Prefs used before Prefs.instance.init(). main() awaits it; a test must '
@@ -715,6 +887,36 @@ class Prefs extends ChangeNotifier {
     await _prefs.setInt('last_update_check_at', at.millisecondsSinceEpoch);
   }
 
+  /// Whether opening the app checks GitHub Releases once every 24 hours and prompts on update.
+  bool get autoCheckUpdate => _prefs.getBool('auto_check_update') ?? true;
+
+  Future<void> setAutoCheckUpdate(bool enabled) async {
+    await _prefs.setBool('auto_check_update', enabled);
+    notifyListeners();
+  }
+
+  /// Channel used for update checks and APK downloads; defaults to direct GitHub.
+  UpdateChannel get updateChannel =>
+      UpdateChannel.named(_prefs.getString('update_channel')) ?? UpdateChannel.direct;
+
+  Future<void> setUpdateChannel(UpdateChannel channel) async {
+    await _prefs.setString('update_channel', channel.name);
+    notifyListeners();
+  }
+
+  /// User-supplied GitHub mirror prefix when [updateChannel] is [UpdateChannel.custom].
+  String get customUpdateMirror => _prefs.getString('custom_update_mirror') ?? '';
+
+  Future<void> setCustomUpdateMirror(String prefix) async {
+    final trimmed = prefix.trim();
+    if (trimmed.isEmpty) {
+      await _prefs.remove('custom_update_mirror');
+    } else {
+      await _prefs.setString('custom_update_mirror', trimmed);
+    }
+    notifyListeners();
+  }
+
   /// Local-only custom profile cover paths keyed by uid, so switching accounts keeps each
   /// account's own cover.
   Map<String, String> get customCovers {
@@ -748,5 +950,193 @@ class Prefs extends ChangeNotifier {
       await _prefs.setString('custom_covers', jsonEncode(map));
     }
     coverNotifier.value++;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bottom bar / tablet side rail customization
+  // ---------------------------------------------------------------------------
+
+  List<InfNavDest> get navTabs {
+    final raw = _prefs.getStringList('nav_tabs');
+    if (raw == null) return kDefaultNavTabs;
+    return normalizeNavTabs(raw.map(InfNavDest.named).whereType<InfNavDest>());
+  }
+
+  Future<void> setNavTabs(List<InfNavDest> tabs) async {
+    final normalized = normalizeNavTabs(tabs);
+    await _prefs.setStringList('nav_tabs', [for (final t in normalized) t.name]);
+    final tabPages = [for (final t in normalized) if (t.isTab) t];
+    if (!tabPages.contains(defaultNavTab)) {
+      await _prefs.setString('default_nav_tab', tabPages.first.name);
+    }
+    navNotifier.value++;
+  }
+
+  InfNavDest get defaultNavTab {
+    final tabs = [for (final t in navTabs) if (t.isTab) t];
+    final saved = InfNavDest.named(_prefs.getString('default_nav_tab'));
+    return saved != null && tabs.contains(saved) ? saved : tabs.first;
+  }
+
+  Future<void> setDefaultNavTab(InfNavDest dest) async {
+    if (!dest.isTab) return;
+    await _prefs.setString('default_nav_tab', dest.name);
+    navNotifier.value++;
+  }
+
+  RailAlign get railAlign => RailAlign.named(_prefs.getString('rail_align')) ?? RailAlign.center;
+
+  Future<void> setRailAlign(RailAlign align) async {
+    await _prefs.setString('rail_align', align.name);
+    navNotifier.value++;
+  }
+
+  /// Normalized vertical anchor (0 = top, 0.5 = center, 1 = bottom) when [railAlign] is custom.
+  double get railPositionY => (_prefs.getDouble('rail_position_y') ?? 0.5).clamp(0.0, 1.0);
+
+  Future<void> setRailPositionY(double y, {bool markCustom = false}) async {
+    final clamped = y.clamp(0.0, 1.0);
+    await _prefs.setDouble('rail_position_y', clamped);
+    if (markCustom) await _prefs.setString('rail_align', RailAlign.custom.name);
+    navNotifier.value++;
+  }
+
+  /// Whether dragging vertically along the tablet side rail track slides it up/down.
+  bool get railDragEnabled => _prefs.getBool('rail_drag_enabled') ?? true;
+
+  Future<void> setRailDragEnabled(bool enabled) async {
+    await _prefs.setBool('rail_drag_enabled', enabled);
+    navNotifier.value++;
+  }
+
+  /// Whether the compose/FAB button on the tablet side rail stays pinned at the bottom.
+  bool get railComposePinnedBottom => _prefs.getBool('rail_compose_pinned_bottom') ?? true;
+
+  Future<void> setRailComposePinnedBottom(bool pinned) async {
+    await _prefs.setBool('rail_compose_pinned_bottom', pinned);
+    navNotifier.value++;
+  }
+
+  Future<void> resetNavCustomization() async {
+    await _prefs.remove('nav_tabs');
+    await _prefs.remove('default_nav_tab');
+    await _prefs.remove('rail_align');
+    await _prefs.remove('rail_position_y');
+    await _prefs.remove('rail_drag_enabled');
+    await _prefs.remove('rail_compose_pinned_bottom');
+    navNotifier.value++;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Home top bar & FAB customization
+  // ---------------------------------------------------------------------------
+
+  List<HomeTab> get homeTabs {
+    final raw = _prefs.getStringList('home_tabs');
+    if (raw == null) return kDefaultHomeTabs;
+    return normalizeHomeTabs(raw.map(HomeTab.named).whereType<HomeTab>());
+  }
+
+  Future<void> setHomeTabs(List<HomeTab> tabs) async {
+    final normalized = normalizeHomeTabs(tabs);
+    await _prefs.setStringList('home_tabs', [for (final t in normalized) t.name]);
+    if (!normalized.contains(defaultHomeTab)) {
+      await _prefs.setString('default_home_tab', normalized.first.name);
+    }
+    homeLayoutNotifier.value++;
+  }
+
+  HomeTab get defaultHomeTab {
+    final tabs = homeTabs;
+    final saved = HomeTab.named(_prefs.getString('default_home_tab'));
+    return saved != null && tabs.contains(saved) ? saved : tabs.first;
+  }
+
+  Future<void> setDefaultHomeTab(HomeTab tab) async {
+    await _prefs.setString('default_home_tab', tab.name);
+    homeLayoutNotifier.value++;
+  }
+
+  List<InfNavDest> get homeTopActions {
+    final raw = _prefs.getStringList('home_top_actions');
+    if (raw == null) return kDefaultHomeTopActions;
+    return normalizeHomeTopActions(raw.map(InfNavDest.named).whereType<InfNavDest>());
+  }
+
+  Future<void> setHomeTopActions(List<InfNavDest> actions) async {
+    final normalized = normalizeHomeTopActions(actions);
+    await _prefs.setStringList('home_top_actions', [for (final a in normalized) a.name]);
+    homeLayoutNotifier.value++;
+  }
+
+  FabScope get fabScope => FabScope.named(_prefs.getString('fab_scope')) ?? FabScope.homeOnly;
+
+  Future<void> setFabScope(FabScope scope) async {
+    await _prefs.setString('fab_scope', scope.name);
+    homeLayoutNotifier.value++;
+  }
+
+  FabAction get fabAction => FabAction.named(_prefs.getString('fab_action')) ?? FabAction.compose;
+
+  Future<void> setFabAction(FabAction action) async {
+    await _prefs.setString('fab_action', action.name);
+    homeLayoutNotifier.value++;
+  }
+
+  Future<void> resetHomeCustomization() async {
+    await _prefs.remove('home_tabs');
+    await _prefs.remove('default_home_tab');
+    await _prefs.remove('home_top_actions');
+    homeLayoutNotifier.value++;
+  }
+
+  Future<void> resetFabCustomization() async {
+    await _prefs.remove('fab_scope');
+    await _prefs.remove('fab_action');
+    homeLayoutNotifier.value++;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local ordering & hiding for 关注分组 and 推荐频道
+  // ---------------------------------------------------------------------------
+
+  List<String> get feedSourceOrder => _prefs.getStringList('feed_source_order') ?? const [];
+
+  Future<void> setFeedSourceOrder(List<String> order) async {
+    await _prefs.setStringList('feed_source_order', order.toSet().toList());
+    feedSourcesPrefsNotifier.value++;
+  }
+
+  Set<String> get hiddenFeedSources => (_prefs.getStringList('hidden_feed_sources') ?? const []).toSet();
+
+  Future<void> setHiddenFeedSources(Set<String> hidden) async {
+    await _prefs.setStringList('hidden_feed_sources', hidden.toList());
+    feedSourcesPrefsNotifier.value++;
+  }
+
+  Future<void> resetFeedSourcePrefs() async {
+    await _prefs.remove('feed_source_order');
+    await _prefs.remove('hidden_feed_sources');
+    feedSourcesPrefsNotifier.value++;
+  }
+
+  List<String> get recommendChannelOrder => _prefs.getStringList('recommend_channel_order') ?? const [];
+
+  Future<void> setRecommendChannelOrder(List<String> order) async {
+    await _prefs.setStringList('recommend_channel_order', order.toSet().toList());
+    recommendChannelsPrefsNotifier.value++;
+  }
+
+  Set<String> get hiddenRecommendChannels => (_prefs.getStringList('hidden_recommend_channels') ?? const []).toSet();
+
+  Future<void> setHiddenRecommendChannels(Set<String> hidden) async {
+    await _prefs.setStringList('hidden_recommend_channels', hidden.toList());
+    recommendChannelsPrefsNotifier.value++;
+  }
+
+  Future<void> resetRecommendChannelPrefs() async {
+    await _prefs.remove('recommend_channel_order');
+    await _prefs.remove('hidden_recommend_channels');
+    recommendChannelsPrefsNotifier.value++;
   }
 }

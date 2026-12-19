@@ -12,12 +12,15 @@ import '../../core/parse.dart';
 import '../../core/session.dart';
 import '../../core/share.dart' show commentReportLink, commentRepostText;
 import '../../core/status_store.dart';
+import '../../core/theme.dart';
 import 'avatar.dart';
 import 'common.dart';
+import 'inf_icons.dart';
 import 'rich_text.dart';
 import 'smart_image.dart';
 import 'status_actions.dart';
 import 'status_menu_route.dart';
+import 'user_marks.dart';
 import 'viewer_hero.dart';
 
 /// Pictures in [comment] that its text does not already link to: those the text links are drawn as
@@ -120,7 +123,12 @@ class CommentTile extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: awaitable ? null : () => onOpenUser(comment.author.id),
-              child: Avatar(url: comment.author.avatarUrl, size: 36, verified: comment.author.verified),
+              child: Avatar(
+                url: comment.author.avatarUrl,
+                size: 36,
+                verified: comment.author.verified,
+                verifiedBadge: comment.author.verifiedBadge,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -140,6 +148,10 @@ class CommentTile extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (comment.author.gender != null) ...[
+                        const SizedBox(width: 4),
+                        GenderMark(female: comment.author.gender == 'f'),
+                      ],
                       // Show our own 「博主」 pill when this comment is by the post author and Weibo
                       // did not already include a `blogger` badge.
                       if (isPostAuthor && !hasBloggerBadge) ...[
@@ -198,8 +210,7 @@ class CommentTile extends StatelessWidget {
                                 constraints: const BoxConstraints(minWidth: 42, minHeight: 26),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 7),
-                                  child: Icon(
-                                    Icons.chat_bubble_outline_rounded,
+                                  child: InfCommentIcon(
                                     size: 14,
                                     color: scheme.onSurfaceVariant,
                                   ),
@@ -260,12 +271,16 @@ class _CommentLikeButton extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(current.liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined, size: 14, color: color),
+                  InfLikeIcon(liked: current.liked, size: 14, color: color),
                   if (current.likesCount > 0) ...[
                     const SizedBox(width: 3),
                     Text(
                       compactCount(current.likesCount),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color),
+                      style: infDisplayStyle(
+                        Theme.of(context).textTheme.labelSmall,
+                        color: color,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ],
                 ],
@@ -322,18 +337,18 @@ class _AuthorBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 5, vertical: compact ? 0.5 : 1),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 4.5 : 5.5, vertical: compact ? 1 : 1.5),
       decoration: BoxDecoration(
         color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(compact ? 4.5 : 5.5),
       ),
       child: Text(
         '博主',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: scheme.onPrimaryContainer,
               fontSize: compact ? 9.5 : 10.5,
-              fontWeight: FontWeight.w600,
-              height: 1.2,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
             ),
       ),
     );

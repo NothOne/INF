@@ -31,7 +31,7 @@ class UserListRow extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
         child: Row(
           children: [
-            Avatar(url: user.avatarUrl, size: 44, verified: user.verified),
+            Avatar(url: user.avatarUrl, size: 44, verified: user.verified, verifiedBadge: user.verifiedBadge),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

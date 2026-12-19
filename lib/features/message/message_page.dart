@@ -9,6 +9,7 @@ import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/pane.dart';
 import '../../core/parse.dart';
+import '../../core/session.dart';
 import '../../core/shell_tabs.dart';
 import '../../core/unread_monitor.dart';
 import '../../core/widgets/avatar.dart';
@@ -19,7 +20,10 @@ import '../../core/widgets/shell_top_bar.dart';
 import '../../core/widgets/transitions.dart';
 
 class MessagePage extends StatefulWidget {
-  const MessagePage({super.key});
+  const MessagePage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route (e.g. from a home top-bar shortcut).
+  final bool standalone;
 
   @override
   State<MessagePage> createState() => _MessagePageState();
@@ -36,44 +40,78 @@ class _MessagePageState extends State<MessagePage> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      // The bar keeps its height when it leaves; the list is padded by it below instead.
-      extendBodyBehindAppBar: true,
-      appBar: ShellTopBar(
-        child: AppBar(
-          title: const Text('私信'),
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
-            child: ContentColumn(
-              child: InfChrome.of(context).barTabs(
-                context,
-                controller: _tabs,
-                labels: const [
-                  Text('关注的人', style: TextStyle(fontSize: 13.5)),
-                  Text('未关注人', style: TextStyle(fontSize: 13.5)),
-                ],
-              ),
-            ),
+    final appBar = AppBar(
+      title: const Text('私信'),
+      flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
+        child: ContentColumn(
+          child: InfChrome.of(context).barTabs(
+            context,
+            controller: _tabs,
+            labels: const [
+              Text('关注的人', style: TextStyle(fontSize: 13.5)),
+              Text('未关注人', style: TextStyle(fontSize: 13.5)),
+            ],
           ),
         ),
       ),
-      body: TabBarView(
+    );
+    return Scaffold(
+      backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
+      // The bar keeps its height when it leaves; the list is padded by it below instead.
+      extendBodyBehindAppBar: true,
+      appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
+      body: MessageTabBody(
         controller: _tabs,
-        children: [
-          _ConversationList(strangers: false, tabs: _tabs),
-          _ConversationList(strangers: true, tabs: _tabs),
-        ],
+        shellTab: InfNavDest.mail,
+        standalone: widget.standalone,
       ),
     );
   }
 }
 
+/// Reusable direct-message sub-tabs body shared by [MessagePage] and the merged `InboxPage`.
+class MessageTabBody extends StatelessWidget {
+  const MessageTabBody({
+    super.key,
+    required this.controller,
+    required this.shellTab,
+    this.active = true,
+    this.standalone = false,
+  });
+
+  final TabController controller;
+  final InfNavDest shellTab;
+  final bool active;
+  final bool standalone;
+
+  @override
+  Widget build(BuildContext context) {
+    return TabBarView(
+      controller: controller,
+      children: [
+        _ConversationList(strangers: false, tabs: controller, shellTab: shellTab, active: active, standalone: standalone),
+        _ConversationList(strangers: true, tabs: controller, shellTab: shellTab, active: active, standalone: standalone),
+      ],
+    );
+  }
+}
+
 class _ConversationList extends StatefulWidget {
-  const _ConversationList({required this.strangers, required this.tabs});
+  const _ConversationList({
+    required this.strangers,
+    required this.tabs,
+    required this.shellTab,
+    required this.active,
+    required this.standalone,
+  });
 
   final bool strangers;
   final TabController tabs;
+  final InfNavDest shellTab;
+  final bool active;
+  final bool standalone;
 
   int get position => strangers ? 1 : 0;
 
@@ -87,30 +125,66 @@ class _ConversationListState extends State<_ConversationList> with AutomaticKeep
     id: (conversation) => conversation.user.id,
   );
   final ScrollController _scroll = ScrollController();
+  String? _accountUid;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
-  int get shellTab => 2;
+  InfNavDest get shellTab => widget.shellTab;
 
   @override
   void initState() {
     super.initState();
+    _accountUid = Session.instance.uid;
     _pager.seed(WeiboApi.instance.cachedConversations(widget.strangers));
     widget.tabs.addListener(_innerTabChanged);
+    Session.instance.addListener(_sessionChanged);
+    if (widget.standalone && widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onTabShown(first: true);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ConversationList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active && (widget.standalone || currentShellTab.value == shellTab)) {
+      onTabShown(first: false);
+    }
+  }
+
+  void _sessionChanged() {
+    final nextUid = Session.instance.uid;
+    if (Session.instance.state == SessionState.loggedOut) {
+      if (_accountUid != null || _pager.items.isNotEmpty) {
+        _accountUid = null;
+        _pager.clear();
+      }
+      return;
+    }
+    if (nextUid != null && nextUid != _accountUid) {
+      _accountUid = nextUid;
+      _pager.clear();
+      _pager.seed(WeiboApi.instance.cachedConversations(widget.strangers));
+      if (widget.active && (widget.standalone || currentShellTab.value == shellTab) && widget.tabs.index == widget.position) {
+        _refresh();
+      }
+    }
   }
 
   void _innerTabChanged() {
-    if (widget.tabs.indexIsChanging || currentShellTab.value != shellTab) return;
+    if (!widget.active || widget.tabs.indexIsChanging || (!widget.standalone && currentShellTab.value != shellTab)) return;
     if (widget.tabs.index != widget.position) return;
     // Swiping between sub-tabs is not scrolling a list, so the bar comes back with the page.
-    showShellBars();
+    if (!widget.standalone) showShellBars();
     onTabShown(first: false);
   }
 
   @override
   void onTabShown({required bool first}) {
+    if (!widget.active) return;
     if (!first && widget.tabs.index != widget.position) return;
     final last = _pager.refreshedAt;
     final unread = UnreadMonitor.instance.counts.messages > 0;
@@ -139,6 +213,7 @@ class _ConversationListState extends State<_ConversationList> with AutomaticKeep
 
   @override
   void dispose() {
+    Session.instance.removeListener(_sessionChanged);
     widget.tabs.removeListener(_innerTabChanged);
     _pager.dispose();
     _scroll.dispose();
@@ -237,7 +312,7 @@ class _ConversationRow extends StatelessWidget {
               count: conversation.unread,
               isLabelVisible: conversation.unread > 0,
               offset: const Offset(4, -4),
-              child: Avatar(url: user.avatarUrl, size: 48, verified: user.verified),
+              child: Avatar(url: user.avatarUrl, size: 48, verified: user.verified, verifiedBadge: user.verifiedBadge),
             ),
             const SizedBox(width: 12),
             Expanded(

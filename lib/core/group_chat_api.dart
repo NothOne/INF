@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import 'api.dart' show ApiException, dioError;
+import 'cookie_vault.dart';
 import 'models.dart';
 import 'parse.dart';
 import 'session.dart';
@@ -33,7 +34,21 @@ class GroupChatApi {
               sendTimeout: const Duration(seconds: 60),
               responseType: ResponseType.plain,
               validateStatus: (_) => true,
-            ));
+            )) {
+    _dio.interceptors.add(InterceptorsWrapper(
+      onResponse: (response, handler) {
+        final setCookies = response.headers.map['set-cookie'];
+        final uri = response.requestOptions.uri;
+        if (setCookies != null && setCookies.isNotEmpty && CookieVault.isWeiboHost(uri.host)) {
+          final reqCookie = response.requestOptions.headers['Cookie']?.toString();
+          if (CookieVault.headerHasSignedInSub(reqCookie)) {
+            Session.instance.absorbSetCookies(setCookies, url: uri, hadAuthCookie: true);
+          }
+        }
+        handler.next(response);
+      },
+    ));
+  }
 
   static final GroupChatApi instance = GroupChatApi();
 

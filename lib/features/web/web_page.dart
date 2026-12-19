@@ -6,6 +6,7 @@ import '../../core/image_url.dart';
 import '../../core/links.dart';
 import '../../core/native.dart';
 import '../../core/navigation.dart';
+import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/web_view.dart';
 
@@ -85,8 +86,16 @@ class _WebPageState extends State<WebPage> {
         _offerApp(request.url);
         return NavigationDecision.prevent;
       },
-    ))
-    ..loadRequest(Uri.parse(secureUrl(widget.url)));
+    ));
+
+  @override
+  void initState() {
+    super.initState();
+    final target = Uri.parse(secureUrl(widget.url));
+    Session.instance.ensureWebViewSynced().whenComplete(() {
+      if (mounted) _web.loadRequest(target);
+    });
+  }
 
   double _progress = 0;
   bool _failed = false;

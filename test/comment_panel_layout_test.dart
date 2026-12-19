@@ -210,7 +210,7 @@ void main() {
     for (final icon in [
       Icons.alternate_email_rounded,
       Icons.tag_rounded,
-      Icons.sentiment_satisfied_outlined,
+      Icons.emoji_emotions_outlined,
       Icons.image_outlined,
     ]) {
       expect(find.byIcon(icon), findsOneWidget, reason: '$icon is missing on a narrow phone');
@@ -244,7 +244,7 @@ void main() {
     await open(tester);
     final before = window(tester);
 
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     await tester.pumpAndSettle();
 
     final after = window(tester);
@@ -263,7 +263,7 @@ void main() {
     final panelWithKeys = window(tester);
 
     // The composer dismisses the keys and shows the board.
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     keys(tester, 0);
     await tester.pumpAndSettle();
 
@@ -294,7 +294,7 @@ void main() {
     await open(tester, keyboard: 300, safeBottom: 24);
     final withKeys = tester.getRect(find.byType(TextField)).top;
 
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     keys(tester, 0);
     await tester.pumpAndSettle();
 
@@ -310,7 +310,7 @@ void main() {
     await open(tester, keyboard: 300);
     final resting = tester.getRect(find.byType(TextField)).top;
 
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     await tester.pump();
 
     // The keys take a couple of hundred milliseconds to leave. On every frame of that the field is
@@ -335,14 +335,14 @@ void main() {
 
   testWidgets('the field holds still when the board gives the keys back', (tester) async {
     await open(tester, keyboard: 300);
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     keys(tester, 0);
     await tester.pumpAndSettle();
     final resting = tester.getRect(find.byType(TextField)).top;
 
     // Tapping the same button again asks for the keys. The board is not dropped in one frame — the
     // bar would fall the keyboard's height and jump back up as the keys arrived.
-    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.tap(find.byIcon(Icons.keyboard_rounded));
     await tester.pump();
 
     for (final inset in [60.0, 120.0, 180.0, 240.0, 300.0]) {
@@ -393,7 +393,7 @@ void main() {
     // The panel's foot has to come down with it while it closes, or it folds into the wrong place —
     // it used to shrink into the rectangle the bar had when the panel opened, which is 300 too high.
     await open(tester, keyboard: 300);
-    await tester.tap(find.byIcon(Icons.sentiment_satisfied_outlined));
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
     keys(tester, 0);
     await tester.pumpAndSettle();
     final withBoard = await dismiss(tester);

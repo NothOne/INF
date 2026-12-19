@@ -9,6 +9,7 @@ import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/pane.dart';
 import '../../core/parse.dart';
+import '../../core/session.dart';
 import '../../core/shell_tabs.dart';
 import '../../core/unread_monitor.dart';
 import '../../core/widgets/avatar.dart';
@@ -21,7 +22,10 @@ import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/transitions.dart';
 
 class NotifyPage extends StatefulWidget {
-  const NotifyPage({super.key});
+  const NotifyPage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route (e.g. from a home top-bar shortcut).
+  final bool standalone;
 
   @override
   State<NotifyPage> createState() => _NotifyPageState();
@@ -42,45 +46,43 @@ class _NotifyPageState extends State<NotifyPage> with SingleTickerProviderStateM
       animation: UnreadMonitor.instance,
       builder: (context, _) {
         final counts = UnreadMonitor.instance.counts;
-        return Scaffold(
-          backgroundColor: Colors.transparent,
-          // The bar keeps its height when it leaves; the list is padded by it below instead.
-          extendBodyBehindAppBar: true,
-          appBar: ShellTopBar(
-            child: AppBar(
-              title: const Text('通知'),
-              bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
-                child: Material(
-                  color: Colors.transparent,
-                  child: ContentColumn(child: InfChrome.of(context).barTabs(
-                    context,
-                    controller: _tabs,
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    labels: [
-                      for (final kind in NotificationKind.values)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(kind.label, style: const TextStyle(fontSize: 13.5)),
-                            if (counts.of(kind) > 0) ...[
-                              const SizedBox(width: 4),
-                              CountBadge(count: counts.of(kind)),
-                            ],
-                          ],
-                        ),
-                    ],
-                  )),
-                ),
-              ),
+        final appBar = AppBar(
+          title: const Text('通知'),
+          flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
+            child: Material(
+              color: Colors.transparent,
+              child: ContentColumn(child: InfChrome.of(context).barTabs(
+                context,
+                controller: _tabs,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                labels: [
+                  for (final kind in NotificationKind.values)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(kind.label, style: const TextStyle(fontSize: 13.5)),
+                        if (counts.of(kind) > 0) ...[
+                          const SizedBox(width: 4),
+                          CountBadge(count: counts.of(kind)),
+                        ],
+                      ],
+                    ),
+                ],
+              )),
             ),
           ),
-          body: TabBarView(
+        );
+        return Scaffold(
+          backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
+          // The bar keeps its height when it leaves; the list is padded by it below instead.
+          extendBodyBehindAppBar: true,
+          appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
+          body: NotifyTabBody(
             controller: _tabs,
-            children: [
-              for (final (position, kind) in NotificationKind.values.indexed)
-                _NotifyList(kind: kind, tabs: _tabs, position: position, key: ValueKey(kind)),
-            ],
+            shellTab: InfNavDest.notify,
+            standalone: widget.standalone,
           ),
         );
       },
@@ -88,12 +90,58 @@ class _NotifyPageState extends State<NotifyPage> with SingleTickerProviderStateM
   }
 }
 
+/// Reusable notification sub-tabs body shared by [NotifyPage] and the merged `InboxPage`.
+class NotifyTabBody extends StatelessWidget {
+  const NotifyTabBody({
+    super.key,
+    required this.controller,
+    required this.shellTab,
+    this.active = true,
+    this.standalone = false,
+  });
+
+  final TabController controller;
+  final InfNavDest shellTab;
+  final bool active;
+  final bool standalone;
+
+  @override
+  Widget build(BuildContext context) {
+    return TabBarView(
+      controller: controller,
+      children: [
+        for (final (position, kind) in NotificationKind.values.indexed)
+          _NotifyList(
+            kind: kind,
+            tabs: controller,
+            position: position,
+            shellTab: shellTab,
+            active: active,
+            standalone: standalone,
+            key: ValueKey(kind),
+          ),
+      ],
+    );
+  }
+}
+
 class _NotifyList extends StatefulWidget {
-  const _NotifyList({super.key, required this.kind, required this.tabs, required this.position});
+  const _NotifyList({
+    super.key,
+    required this.kind,
+    required this.tabs,
+    required this.position,
+    required this.shellTab,
+    required this.active,
+    required this.standalone,
+  });
 
   final NotificationKind kind;
   final TabController tabs;
   final int position;
+  final InfNavDest shellTab;
+  final bool active;
+  final bool standalone;
 
   @override
   State<_NotifyList> createState() => _NotifyListState();
@@ -105,31 +153,67 @@ class _NotifyListState extends State<_NotifyList> with AutomaticKeepAliveClientM
     id: (item) => item.id,
   );
   final ScrollController _scroll = ScrollController();
+  String? _accountUid;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
-  int get shellTab => 1;
+  InfNavDest get shellTab => widget.shellTab;
 
   @override
   void initState() {
     super.initState();
+    _accountUid = Session.instance.uid;
     _pager.seed(WeiboApi.instance.cachedNotifications(widget.kind));
     widget.tabs.addListener(_innerTabChanged);
+    Session.instance.addListener(_sessionChanged);
+    if (widget.standalone && widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onTabShown(first: true);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_NotifyList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active && (widget.standalone || currentShellTab.value == shellTab)) {
+      onTabShown(first: false);
+    }
+  }
+
+  void _sessionChanged() {
+    final nextUid = Session.instance.uid;
+    if (Session.instance.state == SessionState.loggedOut) {
+      if (_accountUid != null || _pager.items.isNotEmpty) {
+        _accountUid = null;
+        _pager.clear();
+      }
+      return;
+    }
+    if (nextUid != null && nextUid != _accountUid) {
+      _accountUid = nextUid;
+      _pager.clear();
+      _pager.seed(WeiboApi.instance.cachedNotifications(widget.kind));
+      if (widget.active && (widget.standalone || currentShellTab.value == shellTab) && widget.tabs.index == widget.position) {
+        _refresh();
+      }
+    }
   }
 
   void _innerTabChanged() {
-    if (widget.tabs.indexIsChanging || currentShellTab.value != shellTab) return;
+    if (!widget.active || widget.tabs.indexIsChanging || (!widget.standalone && currentShellTab.value != shellTab)) return;
     if (widget.tabs.index != widget.position) return;
     // Swiping between sub-tabs is not scrolling a list, so the bar comes back with the page.
-    showShellBars();
+    if (!widget.standalone) showShellBars();
     onTabShown(first: false);
   }
 
   /// Loading a list can mark it read on Weibo's side, so only the sub-tab in view refreshes.
   @override
   void onTabShown({required bool first}) {
+    if (!widget.active) return;
     if (!first && widget.tabs.index != widget.position) return;
     final last = _pager.refreshedAt;
     final unread = UnreadMonitor.instance.counts.of(widget.kind) > 0;
@@ -174,6 +258,7 @@ class _NotifyListState extends State<_NotifyList> with AutomaticKeepAliveClientM
 
   @override
   void dispose() {
+    Session.instance.removeListener(_sessionChanged);
     widget.tabs.removeListener(_innerTabChanged);
     _pager.dispose();
     _scroll.dispose();
@@ -288,7 +373,7 @@ class _NotifyItem extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: () => onOpenUser(item.user.id),
-              child: Avatar(url: item.user.avatarUrl, size: 40, verified: item.user.verified),
+              child: Avatar(url: item.user.avatarUrl, size: 40, verified: item.user.verified, verifiedBadge: item.user.verifiedBadge),
             ),
             const SizedBox(width: 12),
             Expanded(

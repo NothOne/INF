@@ -5,6 +5,7 @@ import '../emoji.dart';
 import '../image_url.dart';
 import '../links.dart';
 import '../models.dart';
+import 'inf_icons.dart';
 import 'smart_image.dart';
 import 'viewer_hero.dart';
 
@@ -143,7 +144,13 @@ class _RichStatusTextState extends State<RichStatusText> {
                         ? known.label
                         : '查看${bundled.length}张图片')
                     : '查看图片';
-                Widget link = InlineLinkLabel(icon: Icons.image_outlined, label: label, style: style, color: linkColor);
+                Widget link = InlineLinkLabel(
+                  icon: Icons.image_outlined,
+                  leading: InfImageGlyph(size: style.fontSize ?? 15, color: linkColor),
+                  label: label,
+                  style: style,
+                  color: linkColor,
+                );
                 if (openMany != null || openOne != null) {
                   link = GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -205,6 +212,7 @@ class _RichStatusTextState extends State<RichStatusText> {
                 if (kind == LinkKind.web && isVideoLink(token.value)) kind = LinkKind.video;
                 Widget link = InlineLinkLabel(
                   icon: linkKindIcon(kind),
+                  leading: InfLinkIcon(kind: kind, size: style.fontSize ?? 15, color: linkColor),
                   label: _linkLabel(known?.label ?? '', kind),
                   style: style,
                   color: linkColor,
@@ -276,9 +284,17 @@ class _RichStatusTextState extends State<RichStatusText> {
 /// A link in running text drawn as an icon and a word, in the accent colour and the text's size:
 /// 查看图片, 网页链接, 查看视频.
 class InlineLinkLabel extends StatelessWidget {
-  const InlineLinkLabel({super.key, required this.icon, required this.label, this.style, this.color});
+  const InlineLinkLabel({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.leading,
+    this.style,
+    this.color,
+  });
 
   final IconData icon;
+  final Widget? leading;
   final String label;
   final TextStyle? style;
   final Color? color;
@@ -291,8 +307,8 @@ class InlineLinkLabel extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: size, color: color),
-        SizedBox(width: size * 0.15),
+        leading ?? Icon(icon, size: size, color: color),
+        SizedBox(width: size * 0.2),
         Flexible(
           child: Text(
             label,
@@ -312,7 +328,7 @@ IconData linkKindIcon(LinkKind kind) => switch (kind) {
       LinkKind.audio => Icons.graphic_eq_rounded,
       LinkKind.article => Icons.article_outlined,
       LinkKind.place => Icons.place_outlined,
-      LinkKind.superTopic => Icons.diamond_outlined,
+      LinkKind.superTopic => Icons.tag_rounded,
       LinkKind.vote => Icons.how_to_vote_outlined,
       LinkKind.lottery => Icons.redeem_outlined,
       LinkKind.group => Icons.groups_outlined,

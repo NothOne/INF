@@ -164,11 +164,12 @@ class MainActivity : FlutterActivity() {
                             val hosts = mapOf(
                                 "m.weibo.cn" to ".weibo.cn",
                                 "weibo.com" to ".weibo.com",
-                                "passport.weibo.com" to ".weibo.com",
+                                "passport.weibo.com" to ".passport.weibo.com",
+                                "passport.weibo.cn" to ".weibo.cn",
                                 "login.sina.com.cn" to ".sina.com.cn",
                                 "passport.sina.cn" to ".sina.cn",
                             )
-                            val names = listOf("SUB", "SUBP", "ALF", "SSOLoginState", "MLOGIN", "SCF")
+                            val names = listOf("SUB", "SUBP", "ALF", "ALC", "SRF", "SRT", "SSOLoginState", "MLOGIN", "SCF")
                             for ((host, domain) in hosts) {
                                 val url = "https://$host/"
                                 for (name in names) {
@@ -333,6 +334,16 @@ class MainActivity : FlutterActivity() {
                             val path = call.argument<String>("path")
                             result.success(if (path.isNullOrBlank()) "failed" else installApk(File(path)))
                         }
+                        "weiboSign" -> {
+                            val info = call.argument<String>("info") ?: ""
+                            result.success(WeiboClientSign.sign(applicationContext, info))
+                        }
+                        "weiboI" -> result.success(WeiboClientSign.iValue(applicationContext))
+                        "weiboCum" -> {
+                            val path = call.argument<String>("path") ?: ""
+                            result.success(WeiboClientSign.cum(applicationContext, path))
+                        }
+                        "clientDeviceInfo" -> result.success(WeiboClientSign.deviceInfo(applicationContext))
                         else -> result.notImplemented()
                     }
                 } catch (error: Throwable) {

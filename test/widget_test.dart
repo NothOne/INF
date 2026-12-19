@@ -40,9 +40,11 @@ void main() {
   test('absorbSetCookies follows a rotated XSRF-TOKEN', () {
     TestWidgetsFlutterBinding.ensureInitialized();
     final session = Session.instance;
-    session.cookies
-      ..clear()
-      ..addAll({'SUB': 'signed', 'XSRF-TOKEN': 'stale1'});
+    session.resetForTest();
+    session.absorbSetCookies([
+      'SUB=signed; path=/; domain=.weibo.cn',
+      'XSRF-TOKEN=stale1; path=/; domain=.weibo.cn',
+    ]);
     session.absorbSetCookies([
       'XSRF-TOKEN=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/; domain=.weibo.cn; HttpOnly',
       'XSRF-TOKEN=b66049; expires=Sun, 01-Nov-2026 02:48:18 GMT; Max-Age=1200; path=/; domain=m.weibo.cn',
@@ -53,7 +55,7 @@ void main() {
     expect(session.cookies['MLOGIN'], '1');
     session.absorbSetCookies(['MLOGIN=deleted; Max-Age=0; path=/']);
     expect(session.cookies.containsKey('MLOGIN'), isFalse);
-    session.cookies.clear();
+    session.resetForTest();
   });
 
   test('secureUrl upgrades cleartext links and video URLs', () {

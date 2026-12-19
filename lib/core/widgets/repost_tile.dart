@@ -29,7 +29,7 @@ class RepostTile extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: () => openUser(context, status.author.id),
-              child: Avatar(url: status.author.avatarUrl, size: 40, verified: status.author.verified),
+              child: Avatar(url: status.author.avatarUrl, size: 40, verified: status.author.verified, verifiedBadge: status.author.verifiedBadge),
             ),
             const SizedBox(width: 12),
             Expanded(

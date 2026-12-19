@@ -220,11 +220,43 @@ extension WeiboApiStatuses on WeiboApi {
   }
 
   /// A post's sound with a signed address and its transcript: m.weibo.cn leaves voice posts'
-  /// audio out or unsigned, weibo.com's copy has both.
-  Future<AudioClip?> audioClip(String statusId) async => audioClipOf(await _asVisitor((cookie) => _getPublic(
-        'https://weibo.com/ajax/statuses/show',
-        query: {'id': statusId},
-        cookie: cookie,
-        whole: true,
-      )));
+  /// audio out or unsigned, and weibo.com omits `blog_audio` for visitors on many posts, so this
+  /// tries the signed-in weibo.com cookie first before falling back to a visitor identity.
+  Future<AudioClip?> audioClip(String statusId) => _getWeiboComOrVisitor(
+        (cookie, xsrf) async => audioClipOf(await _getPublic(
+          'https://weibo.com/ajax/statuses/show',
+          query: {'id': statusId},
+          referer: 'https://weibo.com/',
+          cookie: cookie,
+          xsrf: xsrf,
+          whole: true,
+        )),
+        accept: (clip) => clip != null && clip.url.isNotEmpty,
+      );
+
+  /// Refreshes an expired or 403-rejected Weibo media URL via weibo.com's official two-step flow:
+  /// `POST /ajax/multimedia/createCert` → `GET /ajax/multimedia/getSsigUrl?url=...`.
+  ///
+  /// Returns `null` when the account is not signed in to weibo.com or the server declines.
+  Future<String?> refreshMediaUrl(String url, {String? type}) async {
+    final target = secureUrl(url);
+    if (target.isEmpty) return null;
+    final (cookie, _) = await WeiboComSession.instance.cookie();
+    if (!WeiboComSession.hasAuth(cookie)) return null;
+    final cert = await _postWeiboCom(
+      'multimedia/createCert',
+      const {},
+      referer: 'https://weibo.com/',
+    );
+    if (!parseMultimediaCertOk(cert)) return null;
+    final data = await _getWeiboCom(
+      'multimedia/getSsigUrl',
+      {
+        'url': target,
+        if (type != null && type.isNotEmpty) 'type': type,
+      },
+      referer: 'https://weibo.com/',
+    );
+    return parseRefreshedMediaUrl(data);
+  }
 }

@@ -50,18 +50,21 @@ class UnreadMonitor extends ChangeNotifier {
 
   void start() {
     Session.instance.addListener(_sessionChanged);
+    Session.instance.registerAccountReset(_reset);
     refresh(immediately: true);
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(minutes: 2), (_) => refresh());
   }
 
+  void _reset() {
+    counts = const UnreadCounts();
+    _askedAt = null;
+    notifyListeners();
+  }
+
   void _sessionChanged() {
     if (Session.instance.state == SessionState.loggedIn) refresh(immediately: true);
-    if (Session.instance.state == SessionState.loggedOut) {
-      counts = const UnreadCounts();
-      _askedAt = null;
-      notifyListeners();
-    }
+    if (Session.instance.state == SessionState.loggedOut) _reset();
   }
 
   /// Asks for the counts.
@@ -94,6 +97,7 @@ class UnreadMonitor extends ChangeNotifier {
   void dispose() {
     _timer?.cancel();
     Session.instance.removeListener(_sessionChanged);
+    Session.instance.unregisterAccountReset(_reset);
     super.dispose();
   }
 }

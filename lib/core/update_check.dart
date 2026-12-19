@@ -25,6 +25,42 @@ String releasePageUrl(String tag) => 'https://github.com/$updateRepo/releases/ta
 String apkUrlForTag(String tag) =>
     'https://github.com/$updateRepo/releases/download/$tag/INF-${stripTagPrefix(tag)}.apk';
 
+/// Normalizes a user- or preset-supplied GitHub proxy prefix to `http(s)://.../`.
+/// Returns null for blank or invalid values so callers fall back cleanly to direct GitHub.
+String? normalizeMirrorPrefix(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+    return null;
+  }
+  final withoutTrailing = trimmed.replaceFirst(RegExp(r'/+$'), '');
+  return '$withoutTrailing/';
+}
+
+/// Returns the active normalized mirror prefix for [channel], or null for direct GitHub.
+String? mirrorPrefixFor(UpdateChannel channel, String customMirror) {
+  return switch (channel) {
+    UpdateChannel.direct => null,
+    UpdateChannel.custom => normalizeMirrorPrefix(customMirror),
+    _ => normalizeMirrorPrefix(channel.prefix),
+  };
+}
+
+/// Wraps an official GitHub URL with [mirrorPrefix] when present (`<prefix>https://github.com/...`).
+String wrapGithubUrl(String githubUrl, String? mirrorPrefix) {
+  final normalized = normalizeMirrorPrefix(mirrorPrefix);
+  return normalized == null ? githubUrl : '$normalized$githubUrl';
+}
+
+/// Short human-readable label for the active update channel.
+String updateChannelLabel(UpdateChannel channel, String customMirror) {
+  if (channel != UpdateChannel.custom) return channel.label;
+  final normalized = normalizeMirrorPrefix(customMirror);
+  if (normalized == null) return 'GitHub 直连（未填自定义）';
+  return '自定义（${Uri.parse(normalized).host}）';
+}
+
 /// A GitHub Release of INF.
 class AppRelease {
   const AppRelease({
@@ -297,8 +333,10 @@ enum DownloadPhase { idle, downloading, verifying, ready, failed }
 
 /// Checks GitHub Releases for a newer INF build and streams + verifies APK downloads on Android.
 ///
-/// Uses `HEAD /releases/latest` (0-byte 302 redirect) for silent checks and `releases.atom`
-/// (unauthenticated, no API rate limit) only when the user opens the update sheet.
+/// Prefers `HEAD /releases/latest` (0-byte 302 redirect) for lightweight checks and falls back to
+/// `releases.atom` when a mirror proxy rewrites `/releases/latest` instead of forwarding the 302.
+/// `releases.atom` also supplies release notes, build number and APK SHA-256 without hitting the
+/// rate-limited REST API.
 class UpdateChecker extends ChangeNotifier {
   UpdateChecker._({
     this.latestUrl = latestReleaseUrl,
@@ -307,9 +345,15 @@ class UpdateChecker extends ChangeNotifier {
     this.currentBuild = appBuild,
     this.apkUrlBuilder,
     this.persistCheckTime = true,
+    this.mirrorPrefixProvider,
+    this.autoCheckEnabledProvider,
   });
 
-  static final UpdateChecker instance = UpdateChecker._();
+  static final UpdateChecker instance = UpdateChecker._(
+    mirrorPrefixProvider: () =>
+        mirrorPrefixFor(Prefs.instance.updateChannel, Prefs.instance.customUpdateMirror),
+    autoCheckEnabledProvider: () => Prefs.instance.autoCheckUpdate,
+  );
 
   @visibleForTesting
   factory UpdateChecker.forTesting({
@@ -319,6 +363,8 @@ class UpdateChecker extends ChangeNotifier {
     int currentBuild = appBuild,
     String Function(String tag)? apkUrlBuilder,
     bool persistCheckTime = false,
+    String? Function()? mirrorPrefixProvider,
+    bool Function()? autoCheckEnabledProvider,
   }) {
     return UpdateChecker._(
       latestUrl: latestUrl,
@@ -327,6 +373,8 @@ class UpdateChecker extends ChangeNotifier {
       currentBuild: currentBuild,
       apkUrlBuilder: apkUrlBuilder,
       persistCheckTime: persistCheckTime,
+      mirrorPrefixProvider: mirrorPrefixProvider,
+      autoCheckEnabledProvider: autoCheckEnabledProvider,
     );
   }
 
@@ -341,6 +389,20 @@ class UpdateChecker extends ChangeNotifier {
   final int currentBuild;
   final String Function(String tag)? apkUrlBuilder;
   final bool persistCheckTime;
+  final String? Function()? mirrorPrefixProvider;
+  final bool Function()? autoCheckEnabledProvider;
+
+  String? get _activeMirrorPrefix => normalizeMirrorPrefix(mirrorPrefixProvider?.call());
+
+  String _resolveLatestUrl() => wrapGithubUrl(latestUrl, _activeMirrorPrefix);
+
+  String _resolveAtomUrl() => wrapGithubUrl(atomUrl, _activeMirrorPrefix);
+
+  String _resolveApkUrl(String tag) {
+    final custom = apkUrlBuilder?.call(tag);
+    if (custom != null) return wrapGithubUrl(custom, _activeMirrorPrefix);
+    return wrapGithubUrl(apkUrlForTag(tag), _activeMirrorPrefix);
+  }
 
   UpdatePhase _phase = UpdatePhase.idle;
   AppRelease? _latest;
@@ -392,16 +454,21 @@ class UpdateChecker extends ChangeNotifier {
       ..userAgent = 'INF/$currentVersion';
   }
 
-  /// Checks once per [interval] after startup, silently ignoring network failures.
-  Future<void> checkIfDue({Duration interval = const Duration(hours: 24)}) async {
+  /// Checks once per [interval] after startup when enabled, silently ignoring network failures.
+  /// Returns [UpdatePhase.available] when a due check succeeds and finds a newer release;
+  /// returns [UpdatePhase.idle] when skipped (disabled or checked within [interval]).
+  Future<UpdatePhase> checkIfDue({Duration interval = const Duration(hours: 24)}) async {
+    final autoEnabled = autoCheckEnabledProvider?.call() ?? true;
+    if (!autoEnabled) return UpdatePhase.idle;
     if (persistCheckTime) {
       final last = Prefs.instance.lastUpdateCheckAt;
-      if (last != null && DateTime.now().difference(last) < interval) return;
+      if (last != null && DateTime.now().difference(last) < interval) return UpdatePhase.idle;
     }
-    await check(silent: true);
+    return check(silent: true);
   }
 
-  /// Queries `HEAD /releases/latest` without following redirects to find the newest tag.
+  /// Queries `/releases/latest` without following redirects (falling back to `releases.atom`
+  /// when a mirror proxy does not forward the tag redirect).
   Future<UpdatePhase> check({bool silent = false}) {
     final existing = _inFlightCheck;
     if (existing != null) return existing;
@@ -420,9 +487,8 @@ class UpdateChecker extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final location = await _fetchLatestRedirectLocation();
-      final tag = tagFromLatestRedirect(location);
-      if (tag == null) {
+      final fetched = await _fetchLatestRelease();
+      if (fetched == null) {
         return _finishCheckFailure(silent: silent, previousPhase: previousPhase);
       }
 
@@ -431,13 +497,10 @@ class UpdateChecker extends ChangeNotifier {
       }
 
       final previous = _latest;
-      if (previous != null && previous.tag == tag) {
-        _latest = previous;
+      if (previous != null && previous.tag == fetched.tag) {
+        _latest = fetched.hasDetails ? fetched : previous;
       } else {
-        _latest = AppRelease.fromTag(
-          tag,
-          apkUrl: apkUrlBuilder?.call(tag),
-        );
+        _latest = fetched;
         _detailsFailed = false;
         if (!isDownloading) {
           _downloadPhase = DownloadPhase.idle;
@@ -456,6 +519,20 @@ class UpdateChecker extends ChangeNotifier {
     }
   }
 
+  Future<AppRelease?> _fetchLatestRelease() async {
+    final location = await _fetchLatestRedirectLocation();
+    final tag = tagFromLatestRedirect(location);
+    if (tag != null) {
+      return AppRelease.fromTag(tag, apkUrl: _resolveApkUrl(tag));
+    }
+    // Some mirrors (e.g. gh-proxy.com) rewrite /releases/latest to their landing page instead of
+    // returning GitHub's 302 to /releases/tag/<tag>, while still serving releases.atom.
+    final entries = await _fetchReleaseFeed();
+    if (entries == null || entries.isEmpty) return null;
+    final newest = entries.first;
+    return newest.copyWith(apkUrl: _resolveApkUrl(newest.tag));
+  }
+
   UpdatePhase _finishCheckFailure({required bool silent, required UpdatePhase previousPhase}) {
     if (silent) {
       _phase = previousPhase == UpdatePhase.checking ? UpdatePhase.idle : previousPhase;
@@ -467,7 +544,7 @@ class UpdateChecker extends ChangeNotifier {
   }
 
   Future<String?> _fetchLatestRedirectLocation() async {
-    final uri = Uri.parse(latestUrl);
+    final uri = Uri.parse(_resolveLatestUrl());
     for (final method in const ['HEAD', 'GET']) {
       final request = await _http.openUrl(method, uri).timeout(_metaTimeout);
       request.followRedirects = false;
@@ -484,6 +561,22 @@ class UpdateChecker extends ChangeNotifier {
       return null;
     }
     return null;
+  }
+
+  Future<List<AppRelease>?> _fetchReleaseFeed() async {
+    final request = await _http.getUrl(Uri.parse(_resolveAtomUrl())).timeout(_metaTimeout);
+    request.headers.set(HttpHeaders.acceptHeader, 'application/atom+xml,application/xml;q=0.9,*/*;q=0.8');
+    final response = await request.close().timeout(_metaTimeout);
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>().timeout(_metaTimeout, onTimeout: () {});
+      return null;
+    }
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(_metaTimeout)) {
+      bytes.addAll(chunk);
+      if (bytes.length > _maxFeedBytes) break;
+    }
+    return parseReleaseFeed(utf8.decode(bytes, allowMalformed: true));
   }
 
   /// Fetches `releases.atom` to populate release notes, build number and APK SHA-256.
@@ -505,21 +598,8 @@ class UpdateChecker extends ChangeNotifier {
     _detailsFailed = false;
     notifyListeners();
     try {
-      final request = await _http.getUrl(Uri.parse(atomUrl)).timeout(_metaTimeout);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/atom+xml,application/xml;q=0.9,*/*;q=0.8');
-      final response = await request.close().timeout(_metaTimeout);
-      if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>().timeout(_metaTimeout, onTimeout: () {});
-        _detailsFailed = true;
-        return;
-      }
-      final bytes = <int>[];
-      await for (final chunk in response.timeout(_metaTimeout)) {
-        bytes.addAll(chunk);
-        if (bytes.length > _maxFeedBytes) break;
-      }
-      final entries = parseReleaseFeed(utf8.decode(bytes, allowMalformed: true));
-      final matched = pickReleaseFromFeed(entries, preferredTag: _latest?.tag);
+      final entries = await _fetchReleaseFeed();
+      final matched = entries == null ? null : pickReleaseFromFeed(entries, preferredTag: _latest?.tag);
       if (matched == null) {
         _detailsFailed = true;
         return;
@@ -533,9 +613,7 @@ class UpdateChecker extends ChangeNotifier {
           sha256: matched.sha256,
         );
       } else if (existing == null) {
-        _latest = apkUrlBuilder == null
-            ? matched
-            : matched.copyWith(apkUrl: apkUrlBuilder!(matched.tag));
+        _latest = matched.copyWith(apkUrl: _resolveApkUrl(matched.tag));
       } else {
         // Keep the tag reported by `/releases/latest` as authoritative; only borrow details when
         // the feed entry actually matches it.
@@ -622,8 +700,10 @@ class UpdateChecker extends ChangeNotifier {
     _downloadClient = client;
 
     IOSink? fileSink;
+    final usingMirror = _activeMirrorPrefix != null;
     try {
-      final request = await client.getUrl(Uri.parse(activeRelease.apkUrl)).timeout(_metaTimeout);
+      final downloadUrl = _resolveApkUrl(activeRelease.tag);
+      final request = await client.getUrl(Uri.parse(downloadUrl)).timeout(_metaTimeout);
       final response = await request.close().timeout(_metaTimeout);
       if (response.statusCode != HttpStatus.ok || response.headers.contentType?.mimeType == 'text/html') {
         await response.drain<void>().timeout(_metaTimeout, onTimeout: () {});
@@ -715,7 +795,11 @@ class UpdateChecker extends ChangeNotifier {
       if (_cancelled) {
         _resetDownloadToIdle();
       } else {
-        _failDownload('下载失败，GitHub 安装包节点可能暂时无法直连，可在浏览器中打开下载');
+        _failDownload(
+          usingMirror
+              ? '当前镜像通道下载失败，可切换其他通道重试或在浏览器中打开下载'
+              : '下载失败，GitHub 可能暂时无法直连，可切换镜像通道重试或在浏览器中打开下载',
+        );
       }
       return null;
     } finally {

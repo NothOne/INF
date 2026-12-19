@@ -240,29 +240,37 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
           body: TabBarView(
             controller: _tabController,
             children: [
-              for (final tab in _tabs)
-                tab.isAi
+              for (var i = 0; i < _tabs.length; i++)
+                _tabs[i].isAi
                     // 智搜 keeps its answer across tab switches; `active` is what tells it the
                     // tab is the one being read, so opening a topic does not start generating.
-                    ? AiSearchView(
-                        key: const PageStorageKey<String>('topic-ai'),
-                        query: _name,
-                        active: _active == tab,
-                        controller: _aiController,
+                    ? NestedTabScrollGate(
+                        controller: _tabController,
+                        index: i,
+                        child: AiSearchView(
+                          key: const PageStorageKey<String>('topic-ai'),
+                          query: _name,
+                          active: _active == _tabs[i],
+                          controller: _aiController,
+                        ),
                       )
                     : KeepAlivePage(
-                        child: Builder(
-                          builder: (context) => PagedStatusList(
-                            key: PageStorageKey<String>('topic-${tab.name}'),
-                            pager: _pagers[tab]!,
-                            nested: true,
-                            underAppBar: false,
-                            refreshable: false,
-                            emptyText: switch (tab) {
-                              HotTopicTab.video => '还没有相关视频',
-                              HotTopicTab.picture => '还没有相关图片',
-                              _ => '还没有相关微博',
-                            },
+                        child: NestedTabScrollGate(
+                          controller: _tabController,
+                          index: i,
+                          child: Builder(
+                            builder: (context) => PagedStatusList(
+                              key: PageStorageKey<String>('topic-${_tabs[i].name}'),
+                              pager: _pagers[_tabs[i]]!,
+                              nested: true,
+                              underAppBar: false,
+                              refreshable: false,
+                              emptyText: switch (_tabs[i]) {
+                                HotTopicTab.video => '还没有相关视频',
+                                HotTopicTab.picture => '还没有相关图片',
+                                _ => '还没有相关微博',
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -859,7 +867,7 @@ class _UserStrip extends StatelessWidget {
               child: Column(
                 children: [
                   const SizedBox(height: 2),
-                  Avatar(url: user.avatarUrl, size: 40, verified: user.verified),
+                  Avatar(url: user.avatarUrl, size: 40, verified: user.verified, verifiedBadge: user.verifiedBadge),
                   const SizedBox(height: 4),
                   Text(
                     user.screenName,

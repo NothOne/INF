@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/session.dart';
+import 'package:inf_flutter/core/sso_recover.dart';
 import 'package:inf_flutter/core/weibo_com_session.dart';
 import 'package:inf_flutter/features/login/silent_login.dart';
 
@@ -109,5 +110,44 @@ void main() {
     expect(first.path, '/sso/login.php');
     expect(first.queryParameters['gateway'], '1');
     expect(first.queryParameters['service'], 'sinawap');
+  });
+
+  group('extractSsoNextUrl', () {
+    test('extracts 302 Location, meta refresh, JS location.replace, and 403 cdurl', () {
+      final base = Uri.parse('https://passport.weibo.com/sso/login.php');
+      expect(
+        extractSsoNextUrl(
+          requestUri: base,
+          statusCode: 302,
+          locationHeader: 'https://passport.weibo.cn/sso/crossdomain?ticket=ST-1',
+        ),
+        'https://passport.weibo.cn/sso/crossdomain?ticket=ST-1',
+      );
+      expect(
+        extractSsoNextUrl(
+          requestUri: base,
+          statusCode: 200,
+          body: '<meta http-equiv="refresh" content="0;url=https://m.weibo.cn/?a=1&amp;b=2">',
+        ),
+        'https://m.weibo.cn/?a=1&b=2',
+      );
+      expect(
+        extractSsoNextUrl(
+          requestUri: base,
+          statusCode: 200,
+          body: r'<script>location.replace("https:\/\/passport.weibo.cn\/sso\/crossdomain?t=1")</script>',
+        ),
+        'https://passport.weibo.cn/sso/crossdomain?t=1',
+      );
+      expect(
+        extractSsoNextUrl(
+          requestUri: Uri.parse(
+            'https://login.sina.com.cn/sso/v2/crossdomain?cdurl=https%3A%2F%2Fpassport.weibo.cn%2Fsso%2Fcrossdomain%3Ft%3D1&url=https%3A%2F%2Fm.weibo.cn%2F',
+          ),
+          statusCode: 403,
+        ),
+        'https://passport.weibo.cn/sso/crossdomain?t=1&url=https%3A%2F%2Fm.weibo.cn%2F',
+      );
+    });
   });
 }

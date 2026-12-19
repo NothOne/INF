@@ -355,7 +355,7 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
             actions: InfChrome.of(context).barActions(context, [
               if (status != null)
                 IconButton(
-                  icon: const Icon(Icons.share_outlined),
+                  icon: const Icon(Icons.ios_share_rounded),
                   tooltip: '分享',
                   onPressed: () => showStatusShare(
                     context,

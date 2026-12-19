@@ -483,7 +483,7 @@ class _MembersCard extends StatelessWidget {
                                   Stack(
                                     clipBehavior: Clip.none,
                                     children: [
-                                      Avatar(url: member.avatarUrl, size: 42, verified: member.verified),
+                                      Avatar(url: member.avatarUrl, size: 42, verified: member.verified, verifiedBadge: member.verifiedBadge),
                                       if (member.uid == ownerId || adminIds.contains(member.uid))
                                         Positioned(
                                           right: -2,

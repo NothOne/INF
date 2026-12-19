@@ -12,6 +12,35 @@ import 'common.dart';
 bool nestedScrollRefreshPredicate(ScrollNotification notification) =>
     notification.metrics.axis == Axis.vertical;
 
+/// Suppresses [ScrollNotification]s from offscreen [KeepAlivePage] tabs inside a
+/// [NestedScrollView]'s [TabBarView].
+///
+/// Every mounted tab attaches to the [NestedScrollView]'s single inner controller, so dragging
+/// back toward the top in an active tab causes any shorter or unloaded hidden tab sitting at
+/// `pixels == 0` to emit negative [OverscrollNotification]s — and tabs that share `pixels == 0`
+/// to emit duplicate notifications at the same depth — which would arm [InfRefreshIndicator]
+/// mid-scroll or at a fraction of the commit distance.
+class NestedTabScrollGate extends StatelessWidget {
+  const NestedTabScrollGate({
+    super.key,
+    required this.controller,
+    required this.index,
+    required this.child,
+  });
+
+  final TabController controller;
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) => controller.index != index,
+      child: child,
+    );
+  }
+}
+
 enum _RefreshMode { idle, drag, armed, refreshing, done }
 
 /// Pull-to-refresh built on Material's [RefreshProgressIndicator], with a shorter commit distance
@@ -56,6 +85,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
 
   _RefreshMode _mode = _RefreshMode.idle;
   int? _activeDepth;
+  BuildContext? _activeContext;
   double _dragOffset = 0;
 
   @override
@@ -70,6 +100,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
   Future<void> show() async {
     if (_mode == _RefreshMode.refreshing || _mode == _RefreshMode.done) return;
     _activeDepth = null;
+    _activeContext = null;
     _dragOffset = 0;
     _scale.value = 1.0;
     _mode = _RefreshMode.refreshing;
@@ -106,6 +137,7 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
   Future<void> _cancel() async {
     _mode = _RefreshMode.idle;
     _activeDepth = null;
+    _activeContext = null;
     _dragOffset = 0;
     _threshold.reset();
     await _position.animateTo(0.0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
@@ -114,11 +146,15 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
   void _reset() {
     _mode = _RefreshMode.idle;
     _activeDepth = null;
+    _activeContext = null;
     _dragOffset = 0;
     _threshold.reset();
     _position.value = 0.0;
     _scale.value = 1.0;
   }
+
+  bool _matchesActive(ScrollNotification notification) =>
+      _activeDepth == notification.depth && _activeContext == notification.context;
 
   bool _onScroll(ScrollNotification notification) {
     if (!widget.notificationPredicate(notification) || notification.metrics.axis != Axis.vertical) return false;
@@ -131,11 +167,12 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
       if (notification.overscroll < 0 && notification.dragDetails != null) {
         if (_activeDepth == null) {
           _activeDepth = notification.depth;
+          _activeContext = notification.context;
           _dragOffset = 0;
           _scale.value = 1.0;
           _threshold.reset();
         }
-        if (notification.depth == _activeDepth) {
+        if (_matchesActive(notification)) {
           _dragOffset += -notification.overscroll;
           _updateDrag();
         }
@@ -149,19 +186,21 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
       if (bouncingAtTop && notification.dragDetails != null) {
         if (_activeDepth == null && delta < 0) {
           _activeDepth = notification.depth;
+          _activeContext = notification.context;
           _dragOffset = 0;
           _scale.value = 1.0;
           _threshold.reset();
         }
-        if (notification.depth == _activeDepth) {
+        if (_matchesActive(notification)) {
           _dragOffset = (_dragOffset - delta).clamp(0.0, double.infinity);
           _updateDrag();
         }
-      } else if (_activeDepth == notification.depth && _dragOffset > 0) {
+      } else if (_matchesActive(notification) && _dragOffset > 0) {
         if (notification.dragDetails == null) {
           // Bouncing physics released the finger and started springing back.
           final armed = _mode == _RefreshMode.armed;
           _activeDepth = null;
+          _activeContext = null;
           if (armed) {
             _triggerRefresh();
           } else {
@@ -179,9 +218,10 @@ class InfRefreshIndicatorState extends State<InfRefreshIndicator> with TickerPro
       return false;
     }
 
-    if (notification is ScrollEndNotification && _activeDepth == notification.depth) {
+    if (notification is ScrollEndNotification && _matchesActive(notification)) {
       final armed = _mode == _RefreshMode.armed;
       _activeDepth = null;
+      _activeContext = null;
       if (armed) {
         _triggerRefresh();
       } else if (_mode == _RefreshMode.drag) {

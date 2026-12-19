@@ -18,9 +18,11 @@ import '../../core/prefs.dart';
 import '../../core/session.dart';
 import '../../core/shell_tabs.dart';
 import '../../core/status_store.dart';
+import '../../core/unread_monitor.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/hot_board_bar.dart';
 import '../../core/widgets/hot_search_row.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
@@ -32,14 +34,15 @@ import 'feed_reading_position.dart';
 import 'recommend_channels_sheet.dart';
 
 class FeedPage extends StatefulWidget {
-  const FeedPage({super.key});
+  const FeedPage({super.key, this.onSwitchTab});
+
+  /// Provided by `RootShell` so top-bar shortcuts targeting a visible bottom-bar tab switch to it
+  /// directly instead of pushing a duplicate page.
+  final ValueChanged<InfNavDest>? onSwitchTab;
 
   @override
   State<FeedPage> createState() => FeedPageState();
 }
-
-/// The three pages under the home bar, left to right. The feed is where the app opens.
-enum _HomePage { feed, recommend, board }
 
 class FeedPageState extends State<FeedPage> {
   late final FeedController _controller = FeedController();
@@ -47,8 +50,9 @@ class FeedPageState extends State<FeedPage> {
   final GlobalKey<InfRefreshIndicatorState> _refreshKey = GlobalKey<InfRefreshIndicatorState>();
   final GlobalKey<PopupMenuButtonState<FeedSource>> _pickerKey = GlobalKey<PopupMenuButtonState<FeedSource>>();
   final GlobalKey<PopupMenuButtonState<HotSection>> _sectionPickerKey = GlobalKey<PopupMenuButtonState<HotSection>>();
-  final PageController _pages = PageController();
-  _HomePage _page = _HomePage.feed;
+  List<HomeTab> _tabs = Prefs.instance.homeTabs;
+  late HomeTab _page = Prefs.instance.defaultHomeTab;
+  late PageController _pages = PageController(initialPage: _indexOf(_page));
 
   PagingController<Status>? _hotPager;
   RecommendChannel _channel = Prefs.instance.recommendChannel;
@@ -68,13 +72,46 @@ class FeedPageState extends State<FeedPage> {
   /// Whether the 推荐 page is showing 同城, which is drawn for a city rather than for everyone.
   bool get _isLocal => _channel.gid == '1028032222' || _channel.containerId == '102803_2222';
 
+  int _indexOf(HomeTab tab) {
+    final idx = _tabs.indexOf(tab);
+    return idx < 0 ? 0 : idx;
+  }
+
+  /// Scrolls the currently active home sub-page back to its top. Returns true if it actually moved.
+  Future<bool> scrollToTop() async {
+    switch (_page) {
+      case HomeTab.feed:
+        return _toTop(_scroll);
+      case HomeTab.recommend:
+        return _toTop(_hotScroll);
+      case HomeTab.board:
+        return _toTop(_hotSection == HotSection.rank ? _rankScroll : _boardScroll);
+    }
+  }
+
+  /// Switches to the 关注 sub-page (if visible) and opens the feed group picker.
+  void openSourcePicker() {
+    if (!_tabs.contains(HomeTab.feed)) {
+      openCustomizeFeedFilters(context);
+      return;
+    }
+    if (_page != HomeTab.feed) {
+      final idx = _indexOf(HomeTab.feed);
+      _pages.animateToPage(idx, duration: InfMotion.tabIn, curve: Curves.easeOutCubic).whenComplete(() {
+        if (mounted) _pickerKey.currentState?.showButtonMenu();
+      });
+      return;
+    }
+    _pickerKey.currentState?.showButtonMenu();
+  }
+
   /// The bottom bar's home button: back to the top of the page shown, or refresh it when already
   /// there.
   Future<void> homeTap() async {
     switch (_page) {
-      case _HomePage.feed:
+      case HomeTab.feed:
         return _feedHomeTap();
-      case _HomePage.recommend:
+      case HomeTab.recommend:
         if (await _toTop(_hotScroll)) return;
         final indicator = _hotRefreshKey.currentState;
         if (indicator != null) {
@@ -82,7 +119,7 @@ class FeedPageState extends State<FeedPage> {
           return;
         }
         await _hotPager?.refresh();
-      case _HomePage.board:
+      case HomeTab.board:
         if (_hotSection == HotSection.rank) {
           if (await _toTop(_rankScroll)) return;
           final indicator = _rankRefreshKey.currentState;
@@ -132,15 +169,20 @@ class FeedPageState extends State<FeedPage> {
     StatusStore.instance.feedRevision.addListener(_refreshFeed);
     Prefs.instance.hotBoardsNotifier.addListener(_onBoardsChanged);
     Prefs.instance.cityNotifier.addListener(_onCityChanged);
+    Prefs.instance.homeLayoutNotifier.addListener(_onHomeLayoutChanged);
+    Prefs.instance.navNotifier.addListener(_onNavChanged);
     Session.instance.addListener(_onSessionChanged);
     // 我的热搜 is drawn by weibo.com for the account only. An account already known to be signed out
     // opens on 热搜榜 rather than on a page whose one message would be 「登录后查看」.
     if (Session.instance.state == SessionState.loggedOut && _board == HotBoard.mine) _board = HotBoard.realtime;
+    _ensurePageLoaded(_page);
   }
 
   @override
   void dispose() {
     Session.instance.removeListener(_onSessionChanged);
+    Prefs.instance.navNotifier.removeListener(_onNavChanged);
+    Prefs.instance.homeLayoutNotifier.removeListener(_onHomeLayoutChanged);
     Prefs.instance.cityNotifier.removeListener(_onCityChanged);
     Prefs.instance.hotBoardsNotifier.removeListener(_onBoardsChanged);
     StatusStore.instance.feedRevision.removeListener(_refreshFeed);
@@ -154,6 +196,44 @@ class FeedPageState extends State<FeedPage> {
     _rankPager?.dispose();
     _rankScroll.dispose();
     super.dispose();
+  }
+
+  void _onNavChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onHomeLayoutChanged() {
+    if (!mounted) return;
+    final nextTabs = Prefs.instance.homeTabs;
+    final changedOrder = nextTabs.length != _tabs.length ||
+        [for (var i = 0; i < nextTabs.length; i++) nextTabs[i] == _tabs[i]].contains(false);
+    if (changedOrder) {
+      final target = nextTabs.contains(_page) ? _page : nextTabs.first;
+      final oldController = _pages;
+      final nextIndex = nextTabs.indexOf(target);
+      setState(() {
+        _tabs = nextTabs;
+        _page = target;
+        _pages = PageController(initialPage: nextIndex);
+      });
+      _ensurePageLoaded(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) => oldController.dispose());
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _ensurePageLoaded(HomeTab page) {
+    if (page == HomeTab.recommend && _hotPager == null) {
+      _startRecommend();
+    } else if (page == HomeTab.board) {
+      _board = shownBoard(_board);
+      if (_hotSection == HotSection.rank) {
+        _startRank();
+      } else {
+        HotSearchStore.instance.load(board: _board);
+      }
+    }
   }
 
   /// 我的热搜 answered 「登录后查看」 before the reader signed in. Signing in is the one thing that
@@ -186,18 +266,18 @@ class FeedPageState extends State<FeedPage> {
     final next = shownBoard(_board);
     if (next == _board) return;
     setState(() => _board = next);
-    if (_page == _HomePage.board) HotSearchStore.instance.load(board: next);
+    if (_page == HomeTab.board) HotSearchStore.instance.load(board: next);
   }
 
   /// A tap on the page already shown opens its picker: groups, channels, sections or boards.
-  void _selectPage(_HomePage page) {
+  void _selectPage(HomeTab page) {
     if (page == _page) {
       switch (page) {
-        case _HomePage.feed:
+        case HomeTab.feed:
           _pickerKey.currentState?.showButtonMenu();
-        case _HomePage.recommend:
+        case HomeTab.recommend:
           showRecommendChannels(context, current: _channel, onSelect: _selectChannel);
-        case _HomePage.board:
+        case HomeTab.board:
           // 热搜 and 榜单 have their own pickers: the section menu here, the board editor there.
           if (_hotSection == HotSection.search) {
             showHotBoardEditor(context, current: shownBoard(_board), onSelect: _selectBoard);
@@ -207,23 +287,24 @@ class FeedPageState extends State<FeedPage> {
       }
       return;
     }
-    _pages.animateToPage(page.index, duration: InfMotion.tabIn, curve: Curves.easeOutCubic);
+    _pages.animateToPage(_indexOf(page), duration: InfMotion.tabIn, curve: Curves.easeOutCubic);
   }
 
   void _pageChanged(int index) {
-    final page = _HomePage.values[index];
+    if (index < 0 || index >= _tabs.length) return;
+    final page = _tabs[index];
     Haptic.selection.play();
     // Each home page has its own bar; swiping to one is not scrolling the page it left.
     showShellBars();
     setState(() {
       _page = page;
-      if (page == _HomePage.recommend && _hotPager == null) _startRecommend();
-      if (page == _HomePage.board) {
+      if (page == HomeTab.recommend && _hotPager == null) _startRecommend();
+      if (page == HomeTab.board) {
         _board = shownBoard(_board);
         if (_hotSection == HotSection.rank) _startRank();
       }
     });
-    if (page == _HomePage.board && _hotSection == HotSection.search) {
+    if (page == HomeTab.board && _hotSection == HotSection.search) {
       HotSearchStore.instance.load(board: _board);
     }
   }
@@ -309,11 +390,187 @@ class FeedPageState extends State<FeedPage> {
     }
   }
 
+  Widget _tabLabelFor(HomeTab tab) => switch (tab) {
+        HomeTab.feed => _SourcePicker(
+            controller: _controller,
+            pickerKey: _pickerKey,
+            enabled: _page == HomeTab.feed,
+            onTapDisabled: () => _selectPage(HomeTab.feed),
+            onManage: () => openCustomizeFeedFilters(context),
+          ),
+        HomeTab.recommend => HomeTabLabel(
+            title: _channel.personal ? '推荐' : _channel.title,
+            active: _page == HomeTab.recommend,
+          ),
+        HomeTab.board => _SectionPicker(
+            section: _hotSection,
+            pickerKey: _sectionPickerKey,
+            enabled: _page == HomeTab.board,
+            onTapDisabled: () => _selectPage(HomeTab.board),
+            onSelect: _selectSection,
+          ),
+      };
+
+  Widget _tabBodyFor(HomeTab tab, int index) => switch (tab) {
+        HomeTab.feed => KeepAlivePage(
+            key: const ValueKey('home-page-feed'),
+            child: _SwipeKeepsBars(
+              pages: _pages,
+              index: index,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeIn,
+                child: _body(),
+              ),
+            ),
+          ),
+        HomeTab.recommend => KeepAlivePage(
+            key: const ValueKey('home-page-recommend'),
+            child: _SwipeKeepsBars(pages: _pages, index: index, child: _hotFeed()),
+          ),
+        HomeTab.board => KeepAlivePage(
+            key: const ValueKey('home-page-board'),
+            child: _SwipeKeepsBars(
+              pages: _pages,
+              index: index,
+              // Swapped, not cross-faded: 热搜's and 榜单's bars are different rows, and fading
+              // one into the other fades the capsule through paper, which reads as a flash.
+              child: _hotSection == HotSection.rank
+                  ? _HotRank(
+                      tab: _rankTab,
+                      pager: _rankPager,
+                      onSelect: _selectRankTab,
+                      scroll: _rankScroll,
+                      refreshKey: _rankRefreshKey,
+                    )
+                  : AnimatedBuilder(
+                      animation: Prefs.instance.hotBoardsNotifier,
+                      builder: (context, _) => _HotBoard(
+                        board: shownBoard(_board),
+                        onSelect: _selectBoard,
+                        scroll: _boardScroll,
+                        refreshKey: _boardRefreshKey,
+                      ),
+                    ),
+            ),
+          ),
+      };
+
+  int _unreadFor(InfNavDest dest) {
+    final counts = UnreadMonitor.instance.counts;
+    return switch (dest) {
+      InfNavDest.notify => counts.notifications,
+      InfNavDest.mail => counts.messages,
+      InfNavDest.inbox => counts.notifications + counts.messages,
+      _ => 0,
+    };
+  }
+
+  void _runTopAction(BuildContext context, InfNavDest dest) {
+    Haptic.selection.play();
+    if (dest == InfNavDest.home) {
+      homeTap();
+      return;
+    }
+    if (dest.isTab && Prefs.instance.navTabs.contains(dest) && widget.onSwitchTab != null) {
+      widget.onSwitchTab!(dest);
+      return;
+    }
+    switch (dest) {
+      case InfNavDest.notify:
+        openNotify(context);
+      case InfNavDest.mail:
+        openMessages(context);
+      case InfNavDest.inbox:
+        openInbox(context);
+      case InfNavDest.profile:
+        openProfile(context);
+      case InfNavDest.search:
+        openSearch(context);
+      case InfNavDest.compose:
+        openCompose(context);
+      case InfNavDest.superTopics:
+        openSuperTopics(context);
+      case InfNavDest.liked:
+        final uid = Session.instance.uid;
+        if (uid == null) {
+          openLogin(context);
+        } else {
+          openLiked(context, uid);
+        }
+      case InfNavDest.viewed:
+        openViewed(context);
+      case InfNavDest.drafts:
+        openDrafts(context);
+      case InfNavDest.settings:
+        openSettings(context);
+      case InfNavDest.home:
+        break;
+    }
+  }
+
+  Widget _topActionButton(BuildContext context, InfNavDest dest, {int badge = 0}) {
+    final scheme = Theme.of(context).colorScheme;
+    final icon = InfNavIcon(dest: dest, active: false, size: 22);
+    return IconButton(
+      onPressed: () => _runTopAction(context, dest),
+      tooltip: dest.label,
+      icon: badge > 0
+          ? Badge.count(
+              count: badge,
+              offset: const Offset(6, -4),
+              backgroundColor: scheme.error,
+              textColor: scheme.onError,
+              child: icon,
+            )
+          : icon,
+    );
+  }
+
+  List<Widget> _buildTopActions(BuildContext context) {
+    final actions = List<InfNavDest>.of(Prefs.instance.homeTopActions);
+    // Safety net: if the user hid 我 from the bottom bar and didn't add 我/设置 here, keep settings reachable.
+    final navTabs = Prefs.instance.navTabs;
+    final hasSettingsPath = navTabs.contains(InfNavDest.profile) ||
+        navTabs.contains(InfNavDest.settings) ||
+        actions.contains(InfNavDest.profile) ||
+        actions.contains(InfNavDest.settings);
+    if (!hasSettingsPath) {
+      actions.add(InfNavDest.settings);
+    }
+    if (actions.isEmpty) return const [];
+    final hasBadges = actions.any((d) => d == InfNavDest.notify || d == InfNavDest.mail || d == InfNavDest.inbox);
+    if (!hasBadges) {
+      return InfChrome.of(context).barActions(
+        context,
+        [for (final dest in actions) _topActionButton(context, dest)],
+      );
+    }
+    return [
+      AnimatedBuilder(
+        animation: UnreadMonitor.instance,
+        builder: (context, _) {
+          final buttons = [for (final dest in actions) _topActionButton(context, dest, badge: _unreadFor(dest))];
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: InfChrome.of(context).barActions(context, buttons),
+          );
+        },
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
+        final topActions = _buildTopActions(context);
+        final menuTabs = <int>{
+          for (var i = 0; i < _tabs.length; i++)
+            if (_tabs[i] == HomeTab.feed || _tabs[i] == HomeTab.board) i,
+        };
         return Scaffold(
           backgroundColor: Colors.transparent,
           // The bar stays in the layout when it leaves; the list is padded by it below instead.
@@ -325,82 +582,21 @@ class FeedPageState extends State<FeedPage> {
               leadingWidth: 48,
               leading: const SizedBox.shrink(),
               title: HomeTabs(
-                pages: _pages,
-                current: _page.index,
-                onSelect: (index) => _selectPage(_HomePage.values[index]),
-                feedLabel: _SourcePicker(
-                  controller: _controller,
-                  pickerKey: _pickerKey,
-                  enabled: _page == _HomePage.feed,
-                  onTapDisabled: () => _selectPage(_HomePage.feed),
-                ),
-                recommendLabel: HomeTabLabel(
-                  title: _channel.personal ? '推荐' : _channel.title,
-                  active: _page == _HomePage.recommend,
-                ),
-                boardLabel: _SectionPicker(
-                  section: _hotSection,
-                  pickerKey: _sectionPickerKey,
-                  enabled: _page == _HomePage.board,
-                  onTapDisabled: () => _selectPage(_HomePage.board),
-                  onSelect: _selectSection,
-                ),
+                pages: _tabs.length > 1 ? _pages : null,
+                current: _indexOf(_page),
+                onSelect: (index) => _selectPage(_tabs[index]),
+                labels: [for (final tab in _tabs) _tabLabelFor(tab)],
+                menuTabs: menuTabs,
               ),
-              actions: InfChrome.of(context).barActions(context, [
-                IconButton(
-                  onPressed: () => openSearch(context),
-                  tooltip: '搜索',
-                  icon: const Icon(Icons.search_rounded),
-                ),
-              ]),
+              actions: topActions,
             ),
           ),
           body: PageView(
+            key: ValueKey(_tabs.map((t) => t.name).join(',')),
             controller: _pages,
             onPageChanged: _pageChanged,
-            // A swipe between home pages is not scrolling, so it must not leave a bar behind: the
-            // bar comes back as the page starts to move.
             children: [
-              KeepAlivePage(
-                child: _SwipeKeepsBars(
-                  pages: _pages,
-                  index: _HomePage.feed.index,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeIn,
-                    child: _body(),
-                  ),
-                ),
-              ),
-              KeepAlivePage(
-                child: _SwipeKeepsBars(pages: _pages, index: _HomePage.recommend.index, child: _hotFeed()),
-              ),
-              KeepAlivePage(
-                child: _SwipeKeepsBars(
-                  pages: _pages,
-                  index: _HomePage.board.index,
-                  // Swapped, not cross-faded: 热搜's and 榜单's bars are different rows, and fading
-                  // one into the other fades the capsule through paper, which reads as a flash.
-                  child: _hotSection == HotSection.rank
-                      ? _HotRank(
-                          tab: _rankTab,
-                          pager: _rankPager,
-                          onSelect: _selectRankTab,
-                          scroll: _rankScroll,
-                          refreshKey: _rankRefreshKey,
-                        )
-                      : AnimatedBuilder(
-                          animation: Prefs.instance.hotBoardsNotifier,
-                          builder: (context, _) => _HotBoard(
-                            board: shownBoard(_board),
-                            onSelect: _selectBoard,
-                            scroll: _boardScroll,
-                            refreshKey: _boardRefreshKey,
-                          ),
-                        ),
-                ),
-              ),
+              for (var i = 0; i < _tabs.length; i++) _tabBodyFor(_tabs[i], i),
             ],
           ),
         );
@@ -503,6 +699,7 @@ class _SourcePicker extends StatelessWidget {
     required this.pickerKey,
     required this.enabled,
     required this.onTapDisabled,
+    required this.onManage,
   });
 
   final FeedController controller;
@@ -511,6 +708,9 @@ class _SourcePicker extends StatelessWidget {
   /// The group menu only opens from the page it belongs to; elsewhere a tap goes back to it.
   final bool enabled;
   final VoidCallback onTapDisabled;
+  final VoidCallback onManage;
+
+  static const FeedSource _manageSentinel = FeedSource(FeedKind.card, '__manage__', '__manage__');
 
   @override
   Widget build(BuildContext context) {
@@ -525,6 +725,11 @@ class _SourcePicker extends StatelessWidget {
         tooltip: '切换分组',
         onOpened: controller.loadSources,
         onSelected: (source) {
+          if (source.key == _manageSentinel.key) {
+            Haptic.selection.play();
+            onManage();
+            return;
+          }
           if (source.key != current.key) Haptic.selection.play();
           controller.selectSource(source);
         },
@@ -564,6 +769,19 @@ class _SourcePicker extends StatelessWidget {
               ),
             );
           }
+          entries.add(const PopupMenuDivider());
+          entries.add(
+            PopupMenuItem<FeedSource>(
+              value: _manageSentinel,
+              child: Row(
+                children: [
+                  Icon(Icons.tune_rounded, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  const Text('管理分组'),
+                ],
+              ),
+            ),
+          );
           return entries;
         },
         // The bar's tabs give their labels room to tap; this one is inside the popup's own button,
@@ -704,18 +922,18 @@ class HomeTabs extends StatelessWidget {
     required this.pages,
     required this.current,
     required this.onSelect,
-    required this.feedLabel,
-    required this.recommendLabel,
-    required this.boardLabel,
+    required this.labels,
+    this.menuTabs = const {0},
   });
 
   /// Drives the colour and the underline between pages; null stands still on [current].
   final PageController? pages;
   final int current;
   final ValueChanged<int> onSelect;
-  final Widget feedLabel;
-  final Widget recommendLabel;
-  final Widget boardLabel;
+  final List<Widget> labels;
+
+  /// Indices whose label widget hosts its own [PopupMenuButton] tap handler.
+  final Set<int> menuTabs;
 
   /// The narrowest a tab may be: two characters plus the room an arrow needs on the selected one.
   static const _minSlot = 52.0;
@@ -732,9 +950,10 @@ class HomeTabs extends StatelessWidget {
       Widget tab(int index, Widget label) {
         final t = (1 - (position - index).abs()).clamp(0.0, 1.0);
         final color = Color.lerp(scheme.onSurfaceVariant.withValues(alpha: 0.8), scheme.onSurface, t)!;
+        final isOwnMenu = menuTabs.contains(index) && index == current;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: index == 0 ? null : () => onSelect(index),
+          onTap: isOwnMenu ? null : () => onSelect(index),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: _minSlot),
             child: Padding(
@@ -765,9 +984,7 @@ class HomeTabs extends StatelessWidget {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          tab(0, feedLabel),
-          tab(1, recommendLabel),
-          tab(2, boardLabel),
+          for (var i = 0; i < labels.length; i++) tab(i, labels[i]),
         ],
       );
     }

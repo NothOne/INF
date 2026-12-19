@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/session.dart';
 import '../../core/widgets/web_view.dart';
 
 /// Weibo's own captcha step, as m.weibo.cn runs it when a write answers `error_type: captcha`:
@@ -65,9 +66,16 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
   late final WebViewController _web = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setBackgroundColor(Colors.transparent)
-    ..addJavaScriptChannel('INFCaptcha', onMessageReceived: _onMessage)
+    ..addJavaScriptChannel('INFCaptcha', onMessageReceived: _onMessage);
+
+  @override
+  void initState() {
+    super.initState();
     // Yidun checks the page it runs on against the site the captcha was issued for.
-    ..loadHtmlString(_page(widget.captchaId), baseUrl: 'https://m.weibo.cn/');
+    Session.instance.ensureWebViewSynced().whenComplete(() {
+      if (mounted) _web.loadHtmlString(_page(widget.captchaId), baseUrl: 'https://m.weibo.cn/');
+    });
+  }
 
   String? _error;
   bool _done = false;

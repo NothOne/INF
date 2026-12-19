@@ -19,6 +19,73 @@ String _clock(Duration duration) {
   return hours > 0 ? '$hours:${minutes.toString().padLeft(2, '0')}:$rest' : '$minutes:$rest';
 }
 
+/// Resolves and opens an audio player with weibo.com's recovery sequence:
+/// 1. Try [initial] directly when signed and unexpired; otherwise fetch the post from weibo.com.
+/// 2. On failure, refresh the failing URL's signature via `createCert` → `getSsigUrl`.
+/// 3. If we hadn't fetched a fresh clip yet, fetch the post from weibo.com and (if needed) refresh
+///    that URL's signature too.
+///
+/// Pure helper so the fallback order and URL deduplication can be unit-tested without a platform
+/// player.
+Future<T> resolveAudioPlayback<T>({
+  required AudioClip initial,
+  required DateTime now,
+  required Future<AudioClip?> Function() fetchClip,
+  required Future<String?> Function(String url) refreshSsig,
+  required Future<T> Function(String url) open,
+}) async {
+  final tried = <String>{};
+  Object? lastError;
+
+  Future<T?> tryOpen(String? rawUrl) async {
+    final url = secureUrl(rawUrl);
+    if (url.isEmpty || !tried.add(url)) return null;
+    try {
+      return await open(url);
+    } catch (error) {
+      lastError = error;
+      return null;
+    }
+  }
+
+  Future<T?> tryWithSsigFallback(String rawUrl) async {
+    final url = secureUrl(rawUrl);
+    if (url.isEmpty) return null;
+    final direct = await tryOpen(url);
+    if (direct != null) return direct;
+    String? refreshed;
+    try {
+      refreshed = await refreshSsig(url);
+    } catch (_) {
+      refreshed = null;
+    }
+    return tryOpen(refreshed);
+  }
+
+  var fetchedFresh = false;
+  String primary;
+  if (initial.signed && !signedUrlExpired(initial.url, now)) {
+    primary = initial.url;
+  } else {
+    fetchedFresh = true;
+    final fresh = await fetchClip();
+    primary = (fresh != null && fresh.url.isNotEmpty) ? fresh.url : initial.url;
+  }
+
+  final first = await tryWithSsigFallback(primary);
+  if (first != null) return first;
+
+  if (!fetchedFresh) {
+    final fresh = await fetchClip();
+    if (fresh != null && fresh.url.isNotEmpty) {
+      final second = await tryWithSsigFallback(fresh.url);
+      if (second != null) return second;
+    }
+  }
+
+  throw lastError ?? StateError('no address');
+}
+
 /// A post's sound, played in place: a voice post's recording with what Weibo heard, or a podcast
 /// card. Only one plays at a time.
 class AudioCard extends StatefulWidget {
@@ -69,17 +136,59 @@ class _AudioCardState extends State<AudioCard> {
     if (widget.audio.voice && widget.audio.url.isEmpty) _fetch();
   }
 
-  Future<AudioClip?> _fetch() => _fetching ??= () async {
-        try {
-          final clip = await WeiboApi.instance.audioClip(widget.statusId);
-          if (clip != null && clip.url.isNotEmpty && mounted) setState(() => _fetched = clip);
-          return clip;
-        } catch (_) {
-          return null;
-        } finally {
-          _fetching = null;
-        }
-      }();
+  @override
+  void didUpdateWidget(covariant AudioCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.statusId != widget.statusId) {
+      if (Playback.instance.holds(this)) Playback.instance.paused(this);
+      _controller?.removeListener(_onTick);
+      _controller?.dispose();
+      _controller = null;
+      _fetched = null;
+      _fetching = null;
+      _pendingSeek = null;
+      _loading = false;
+      _failed = false;
+      if (widget.audio.voice && widget.audio.url.isEmpty) _fetch();
+    }
+  }
+
+  AudioClip _withUrl(String url) {
+    final current = _audio;
+    return AudioClip(
+      url: url,
+      title: current.title,
+      author: current.author,
+      coverUrl: current.coverUrl,
+      durationMs: current.durationMs,
+      transcript: current.transcript,
+      voice: current.voice,
+    );
+  }
+
+  Future<AudioClip?> _fetch({bool force = false}) {
+    if (!force && _fetching != null) return _fetching!;
+    final request = () async {
+      try {
+        final clip = await WeiboApi.instance.audioClip(widget.statusId);
+        if (clip != null && clip.url.isNotEmpty && mounted) setState(() => _fetched = clip);
+        return clip;
+      } catch (_) {
+        return null;
+      } finally {
+        if (_fetching != null) _fetching = null;
+      }
+    }();
+    return _fetching = request;
+  }
+
+  Future<String?> _refreshSsig(String url) async {
+    final refreshed = await WeiboApi.instance.refreshMediaUrl(url);
+    if (refreshed != null && refreshed.isNotEmpty && mounted) {
+      setState(() => _fetched = _withUrl(refreshed));
+    }
+    return refreshed;
+  }
 
   @override
   void dispose() {
@@ -100,19 +209,6 @@ class _AudioCardState extends State<AudioCard> {
       Playback.instance.paused(this);
     }
     setState(() {});
-  }
-
-  /// The audio CDN refuses unsigned and expired addresses; weibo.com's copy of the post has a
-  /// fresh one.
-  Future<String> _address({bool fresh = false}) async {
-    final audio = _audio;
-    if (!fresh && audio.signed && !signedUrlExpired(audio.url, DateTime.now())) return audio.url;
-    final url = (await _fetch())?.url;
-    if (url == null || url.isEmpty) {
-      if (audio.url.isEmpty) throw StateError('no address');
-      return audio.url;
-    }
-    return url;
   }
 
   Future<VideoPlayerController> _open(String url) async {
@@ -149,12 +245,13 @@ class _AudioCardState extends State<AudioCard> {
       _failed = false;
     });
     try {
-      VideoPlayerController opened;
-      try {
-        opened = await _open(await _address());
-      } catch (_) {
-        opened = await _open(await _address(fresh: true));
-      }
+      final opened = await resolveAudioPlayback<VideoPlayerController>(
+        initial: _audio,
+        now: DateTime.now(),
+        fetchClip: () => _fetch(force: true),
+        refreshSsig: _refreshSsig,
+        open: _open,
+      );
       if (!mounted) {
         opened.dispose();
         return;

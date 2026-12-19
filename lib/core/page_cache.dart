@@ -217,6 +217,30 @@ class PageCache {
 
   Future<void> flush() => _writes;
 
+  static String _scopePrefix(String scope) =>
+      '${scope}_'.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
+
+  /// Deletes cached pages belonging strictly to [scope] (used when removing one saved account
+  /// without wiping other accounts' cached timelines).
+  Future<void> clearScope(String? scope) async {
+    if (scope == null || scope.isEmpty) return;
+    final prefix = _scopePrefix(scope);
+    _pinned.removeWhere((k, _) => k.startsWith(prefix));
+    _dynamic.removeWhere((k, _) => k.startsWith(prefix));
+    _dynamicOnDisk.removeWhere((k) => k.startsWith(prefix));
+    final dir = _dir;
+    if (dir == null) return;
+    await _writes;
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        final name = entity.uri.pathSegments.last;
+        if (name.startsWith(prefix)) {
+          await entity.delete(recursive: true);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> clear() async {
     _pinned.clear();
     _dynamic.clear();

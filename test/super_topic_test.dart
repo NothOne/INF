@@ -450,4 +450,54 @@ void main() {
       expect(parsed[1].desc, '手机游戏超话No.1');
     });
   });
+
+  group('super-topic search helpers', () {
+    test('cleanSuperTopicName and superTopicSearchQuery format scoped queries', () {
+      expect(cleanSuperTopicName('#周杰伦[超话]#'), '周杰伦');
+      expect(cleanSuperTopicName('周杰伦超话'), '周杰伦');
+      expect(cleanSuperTopicName('超话'), '超话');
+      expect(superTopicSearchQuery('周杰伦超话', '演唱会'), '#周杰伦[超话]# 演唱会');
+      expect(superTopicSearchQuery('#周杰伦[超话]#', '  晴天  '), '#周杰伦[超话]# 晴天');
+      expect(superTopicSearchQuery('周杰伦', ''), '#周杰伦[超话]#');
+    });
+
+    test('superTopicSearchExtParam encodes canonical 1022: topicid', () {
+      final raw = superTopicSearchExtParam('https://weibo.com/p/$sampleId/super_index');
+      expect(raw, '{"pagetype":"index","dfp":"564","topicid":"1022:$sampleId"}');
+    });
+
+    test('statusMatchesSuperTopic matches links, cards, topics, text tags, and reposts', () {
+      const author = User(id: '1', screenName: 'tester');
+      final now = DateTime(2026);
+      final byLinkUrl = Status(
+        id: '1',
+        author: author,
+        text: 'hello',
+        createdAt: now,
+        links: {
+          'u': WeiboLink(url: 'https://m.weibo.cn/p/index?containerid=$sampleId', label: '某超话', kind: LinkKind.superTopic),
+        },
+      );
+      final byTopic = Status(
+        id: '2',
+        author: author,
+        text: 'hello',
+        createdAt: now,
+        topics: const [Topic('周杰伦[超话]')],
+      );
+      final byRepost = Status(
+        id: '3',
+        author: author,
+        text: '转发微博',
+        createdAt: now,
+        repostOf: Status(id: '4', author: author, text: '#周杰伦[超话]# 新专辑', createdAt: now),
+      );
+      final unrelated = Status(id: '5', author: author, text: '完全不相关的微博', createdAt: now);
+
+      expect(statusMatchesSuperTopic(byLinkUrl, containerId: sampleId, name: '周杰伦'), isTrue);
+      expect(statusMatchesSuperTopic(byTopic, containerId: sampleId, name: '周杰伦超话'), isTrue);
+      expect(statusMatchesSuperTopic(byRepost, containerId: sampleId, name: '周杰伦'), isTrue);
+      expect(statusMatchesSuperTopic(unrelated, containerId: sampleId, name: '周杰伦'), isFalse);
+    });
+  });
 }

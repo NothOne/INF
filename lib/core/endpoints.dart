@@ -195,6 +195,8 @@ enum Endpoint {
   cancelVote(EndpointHost.weiboCom, 'statuses/cancelVote', EndpointAuth.user),
   videoDispatch(EndpointHost.weiboCom, 'multimedia/dispatch', EndpointAuth.user),
   videoOutput(EndpointHost.weiboCom, 'multimedia/output', EndpointAuth.user),
+  multimediaCreateCert(EndpointHost.weiboCom, 'multimedia/createCert', EndpointAuth.user),
+  multimediaGetSsigUrl(EndpointHost.weiboCom, 'multimedia/getSsigUrl', EndpointAuth.user),
 
   /// Super topic (`超话`) directory, detail page, channels, check-in and follow on weibo.com.
   followedSuperTopics(EndpointHost.weiboCom, 'profile/topicContent', EndpointAuth.user),

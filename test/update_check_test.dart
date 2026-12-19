@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/temp_files.dart';
 import 'package:inf_flutter/core/update_check.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestPaths extends PathProviderPlatform with MockPlatformInterfaceMixin {
   _TestPaths(this.root);
@@ -51,12 +53,51 @@ void main() {
       expect(tagFromLatestRedirect('https://github.com/NothOne/INF/releases/tag/1.9.0'), '1.9.0');
       expect(tagFromLatestRedirect('https://github.com/NothOne/INF/releases/tag/v1.9.3'), 'v1.9.3');
       expect(tagFromLatestRedirect('/NothOne/INF/releases/tag/2.0.1'), '2.0.1');
+      expect(tagFromLatestRedirect('/https://github.com/NothOne/INF/releases/tag/1.9.4'), '1.9.4');
+      expect(
+        tagFromLatestRedirect('https://gh-proxy.com/https://github.com/NothOne/INF/releases/tag/1.9.4'),
+        '1.9.4',
+      );
 
       expect(tagFromLatestRedirect('https://github.com/NothOne/INF/releases'), isNull);
+      expect(tagFromLatestRedirect('/#https://github.com/NothOne/INF/releases/latest'), isNull);
       expect(tagFromLatestRedirect('https://github.com/NothOne/INF/releases/tag/1.9.0-rc1'), isNull);
       expect(tagFromLatestRedirect('https://github.com/NothOne/INF/releases/tag/latest'), isNull);
       expect(tagFromLatestRedirect(''), isNull);
       expect(tagFromLatestRedirect(null), isNull);
+    });
+
+    test('mirror prefix helpers normalize, wrap and fall back cleanly', () {
+      expect(normalizeMirrorPrefix(''), isNull);
+      expect(normalizeMirrorPrefix('   '), isNull);
+      expect(normalizeMirrorPrefix('gh-proxy.com'), isNull);
+      expect(normalizeMirrorPrefix('https://'), isNull);
+      expect(normalizeMirrorPrefix('ftp://example.com'), isNull);
+      expect(normalizeMirrorPrefix('https://gh-proxy.com'), 'https://gh-proxy.com/');
+      expect(normalizeMirrorPrefix('https://gh-proxy.com///'), 'https://gh-proxy.com/');
+      expect(
+        normalizeMirrorPrefix('http://127.0.0.1:8080/proxy'),
+        'http://127.0.0.1:8080/proxy/',
+      );
+
+      expect(
+        wrapGithubUrl('https://github.com/NothOne/INF/releases/latest', null),
+        'https://github.com/NothOne/INF/releases/latest',
+      );
+      expect(
+        wrapGithubUrl('https://github.com/NothOne/INF/releases/latest', 'https://gh-proxy.com'),
+        'https://gh-proxy.com/https://github.com/NothOne/INF/releases/latest',
+      );
+
+      expect(mirrorPrefixFor(UpdateChannel.direct, 'https://custom.example/'), isNull);
+      expect(mirrorPrefixFor(UpdateChannel.ghProxy, ''), 'https://gh-proxy.com/');
+      expect(mirrorPrefixFor(UpdateChannel.custom, 'https://my.proxy'), 'https://my.proxy/');
+      expect(mirrorPrefixFor(UpdateChannel.custom, 'invalid'), isNull);
+
+      expect(updateChannelLabel(UpdateChannel.direct, ''), 'GitHub 直连');
+      expect(updateChannelLabel(UpdateChannel.ghProxy, ''), 'gh-proxy.com');
+      expect(updateChannelLabel(UpdateChannel.custom, 'https://my.proxy/sub'), '自定义（my.proxy）');
+      expect(updateChannelLabel(UpdateChannel.custom, ''), 'GitHub 直连（未填自定义）');
     });
   });
 
@@ -101,8 +142,10 @@ void main() {
     bool rejectHead = false;
     String atomBody = '';
     int atomStatus = HttpStatus.ok;
+    int atomHits = 0;
     List<int> apkBytes = const [];
     int apkHits = 0;
+    final requestedPaths = <String>[];
     Completer<void>? stallApk;
 
     setUp(() async {
@@ -118,15 +161,18 @@ void main() {
       rejectHead = false;
       atomBody = '';
       atomStatus = HttpStatus.ok;
+      atomHits = 0;
       apkBytes = const [];
       apkHits = 0;
+      requestedPaths.clear();
       stallApk = null;
 
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       base = Uri.parse('http://${server.address.host}:${server.port}');
       server.listen((request) async {
         final path = request.uri.path;
-        if (path == '/releases/latest') {
+        requestedPaths.add(path);
+        if (path == '/releases/latest' || path.endsWith('/releases/latest')) {
           if (rejectHead && request.method == 'HEAD') {
             request.response.statusCode = HttpStatus.methodNotAllowed;
             await request.response.close();
@@ -141,14 +187,15 @@ void main() {
           await request.response.close();
           return;
         }
-        if (path == '/releases.atom') {
+        if (path == '/releases.atom' || path.endsWith('/releases.atom')) {
+          atomHits++;
           request.response.statusCode = atomStatus;
           request.response.headers.contentType = ContentType('application', 'atom+xml', charset: 'utf-8');
           request.response.write(atomBody);
           await request.response.close();
           return;
         }
-        if (path.startsWith('/download/')) {
+        if (path.contains('/download/')) {
           apkHits++;
           request.response.statusCode = HttpStatus.ok;
           request.response.headers.contentType = ContentType('application', 'vnd.android.package-archive');
@@ -316,6 +363,86 @@ void main() {
       expect(result, isNull);
       expect(checker.downloadPhase, DownloadPhase.idle);
       expect(await (await TempFiles.file('INF-1.9.6.apk.part')).exists(), isFalse);
+    });
+
+    test('falls back to releases.atom when mirror rewrites /releases/latest and reuses details', () async {
+      apkBytes = utf8.encode('mirrored-apk-payload');
+      final digest = sha256.convert(apkBytes).toString();
+      redirectLocation = '/#https://github.com/NothOne/INF/releases/latest';
+      atomBody = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-19T12:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/NothOne/INF/releases/tag/1.9.8"/>
+    <title>1.9.8</title>
+    <content type="html">&lt;p&gt;镜像通道说明。&lt;/p&gt;
+&lt;p&gt;版本号 &lt;code&gt;1.9.8+98&lt;/code&gt;。&lt;/p&gt;
+&lt;ul&gt;&lt;li&gt;&lt;code&gt;INF-1.9.8.apk&lt;/code&gt; &lt;code&gt;sha256 $digest&lt;/code&gt;&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>
+''';
+
+      var activeMirror = '$base/mirror';
+      final checker = UpdateChecker.forTesting(
+        latestUrl: '$base/releases/latest',
+        atomUrl: '$base/releases.atom',
+        currentVersion: '1.9.5',
+        currentBuild: 95,
+        apkUrlBuilder: (tag) => '$base/download/$tag/INF-${stripTagPrefix(tag)}.apk',
+        mirrorPrefixProvider: () => activeMirror,
+      );
+      addTearDown(checker.dispose);
+
+      expect(await checker.check(), UpdatePhase.available);
+      expect(checker.latest?.tag, '1.9.8');
+      expect(checker.latest?.notes, '镜像通道说明。');
+      expect(atomHits, 1);
+      expect(requestedPaths.any((p) => p.startsWith('/mirror/')), isTrue);
+
+      await checker.loadDetails();
+      expect(atomHits, 1);
+
+      activeMirror = '$base/mirror2';
+      final downloaded = await checker.download();
+      expect(downloaded, isNotNull);
+      expect(requestedPaths.any((p) => p.startsWith('/mirror2/')), isTrue);
+    });
+
+    test('checkIfDue respects autoCheckEnabledProvider and 24-hour interval', () async {
+      SharedPreferences.setMockInitialValues({});
+      await Prefs.instance.init();
+      redirectLocation = 'https://github.com/NothOne/INF/releases/tag/1.9.9';
+
+      var autoEnabled = false;
+      final checker = UpdateChecker.forTesting(
+        latestUrl: '$base/releases/latest',
+        atomUrl: '$base/releases.atom',
+        currentVersion: '1.9.5',
+        currentBuild: 95,
+        persistCheckTime: true,
+        autoCheckEnabledProvider: () => autoEnabled,
+      );
+      addTearDown(checker.dispose);
+
+      // Disabled: skips network and stays idle.
+      expect(await checker.checkIfDue(), UpdatePhase.idle);
+      expect(requestedPaths, isEmpty);
+
+      // Enabled and never checked: checks and records timestamp.
+      autoEnabled = true;
+      expect(await checker.checkIfDue(), UpdatePhase.available);
+      expect(Prefs.instance.lastUpdateCheckAt, isNotNull);
+      final hitsAfterFirst = requestedPaths.length;
+
+      // Checked less than 24h ago: skips network and returns idle (no repeated popup).
+      expect(await checker.checkIfDue(), UpdatePhase.idle);
+      expect(requestedPaths.length, hitsAfterFirst);
+
+      // Older than 24h: checks again and returns available.
+      await Prefs.instance.setLastUpdateCheckAt(DateTime.now().subtract(const Duration(hours: 25)));
+      expect(await checker.checkIfDue(), UpdatePhase.available);
+      expect(requestedPaths.length, greaterThan(hitsAfterFirst));
     });
   });
 }

@@ -23,6 +23,7 @@ import '../../core/share.dart';
 import '../../core/system_bars.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
+import '../../core/widgets/inf_icons.dart';
 import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
 import '../../core/widgets/common.dart';
@@ -538,6 +539,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                           child: Text(
                             '${_pageIndex.value + 1} / ${_images.length}',
                             style: const TextStyle(
+                              fontFamily: 'InfDisplay',
                               color: Colors.white,
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -1802,7 +1804,7 @@ class _LiveChip extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.motion_photos_on_rounded, size: 15, color: playing ? Colors.black : Colors.white),
+                InfLiveGlyph(size: 14, color: playing ? Colors.black : Colors.white),
                 const SizedBox(width: 4),
                 Text('实况', style: TextStyle(color: playing ? Colors.black : Colors.white, fontSize: 12, height: 1.2)),
               ],
