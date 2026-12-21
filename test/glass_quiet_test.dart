@@ -109,6 +109,31 @@ void main() {
     expect(find.byType(GlassButton), findsNothing);
     expect(find.byType(GlassMerge), findsNothing);
     expect(find.text('写评论…'), findsOneWidget);
+
+    // Selected pill in quiet segmented controls must match GlassSegmentedControl's white pill
+    // (never primary-tinted), even under a non-blue accent such as orange.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: infTheme(Brightness.light, AccentTheme.orange, const InfLook(VisualStyle.liquid)),
+        home: GlassQuiet(
+          quiet: true,
+          child: Scaffold(
+            body: DiscussionSwitch(
+              reposts: 2,
+              comments: 5,
+              showingReposts: false,
+              onShowReposts: () {},
+              onShowComments: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final selectedContainer = tester.widget<Container>(
+      find.ancestor(of: find.text('评论 5'), matching: find.byType(Container)).first,
+    );
+    final selectedDecoration = selectedContainer.decoration as BoxDecoration;
+    expect(selectedDecoration.color, Colors.white);
   });
 }
 

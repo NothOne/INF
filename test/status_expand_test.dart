@@ -189,4 +189,66 @@ void main() {
     expect(find.text('全文'), findsNothing);
     expect(find.text('收起'), findsNothing);
   });
+
+  testWidgets('collapsing a scrolled expanded post shrinks from top downward and anchors the toggle',
+      (tester) async {
+    final fullText = List.generate(40, (i) => '第${i + 1}行：这是一段用于测试从上往下收起锚定效果的长微博正文内容。').join('\n');
+    StatusStore.instance.longTextLoader = (id) async => (
+          text: fullText,
+          links: const <String, WeiboLink>{},
+        );
+
+    final status = _post(id: 'long-scroll', text: '预览第一行\n预览第二行\n预览第三行\n预览第四行\n预览第五行\n预览第六行');
+    final trailing = _post(id: 'tail-1', text: '下一条微博', isLongText: false);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 600,
+            child: ListView(
+              controller: controller,
+              children: [
+                const SizedBox(height: 300),
+                StatusCard(status: status, heroScope: 's-long', onToggleLike: () {}),
+                StatusCard(status: trailing, heroScope: 's-tail', onToggleLike: () {}),
+                const SizedBox(height: 600),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final topBeforeExpand = tester.getTopLeft(find.byType(StatusCard).first).dy;
+    await tester.tap(find.text('全文'));
+    await tester.pumpAndSettle();
+
+    // Expanding keeps the top pinned and grows downward.
+    expect(tester.getTopLeft(find.byType(StatusCard).first).dy, closeTo(topBeforeExpand, 0.5));
+    expect(find.text('收起'), findsOneWidget);
+
+    // Scroll down until the 收起 toggle sits near the lower half of the 600px viewport.
+    final toggleTopBeforeScroll = tester.getTopLeft(find.text('收起')).dy;
+    controller.jumpTo(toggleTopBeforeScroll - 400);
+    await tester.pumpAndSettle();
+    final offsetBeforeCollapse = controller.offset;
+    final toggleYBeforeCollapse = tester.getTopLeft(find.text('收起')).dy;
+    expect(offsetBeforeCollapse, greaterThan(200));
+
+    await tester.tap(find.text('收起'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // Mid-collapse: scroll offset has moved back and the toggle stays anchored in place.
+    expect(controller.offset, lessThan(offsetBeforeCollapse));
+    expect(tester.getTopLeft(find.text('全文')).dy, closeTo(toggleYBeforeCollapse, 1.0));
+
+    await tester.pumpAndSettle();
+    expect(find.text('全文'), findsOneWidget);
+    expect(controller.offset, lessThan(offsetBeforeCollapse));
+    expect(tester.getTopLeft(find.text('全文')).dy, closeTo(toggleYBeforeCollapse, 1.5));
+  });
 }

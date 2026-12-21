@@ -13,9 +13,13 @@ import '../../core/parse.dart';
 import '../../core/prefs.dart';
 import '../../core/temp_files.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/shell_top_bar.dart';
 
 class DraftsPage extends StatefulWidget {
-  const DraftsPage({super.key});
+  const DraftsPage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route; false when hosted as a root shell tab.
+  final bool standalone;
 
   @override
   State<DraftsPage> createState() => _DraftsPageState();
@@ -113,17 +117,22 @@ class _DraftsPageState extends State<DraftsPage> {
       builder: (context, _) {
         final drafts = Prefs.instance.drafts;
         final scheme = Theme.of(context).colorScheme;
+        final appBar = AppBar(
+          title: const Text('草稿箱'),
+          flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+        );
         return Scaffold(
-          backgroundColor: scheme.surface,
-          extendBodyBehindAppBar: InfChrome.of(context).extendsBehindBars,
-          appBar: AppBar(title: const Text('草稿箱'), flexibleSpace: lookBarBackground(context)),
+          backgroundColor: widget.standalone ? scheme.surface : Colors.transparent,
+          extendBodyBehindAppBar: widget.standalone ? InfChrome.of(context).extendsBehindBars : true,
+          appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
           body: drafts.isEmpty
               ? const EmptyHint(text: '草稿箱是空的', icon: Icons.edit_note_rounded)
               : Builder(
                   builder: (context) => ListView.separated(
                     padding: EdgeInsets.only(
                       top: MediaQuery.paddingOf(context).top,
-                      bottom: 24 + MediaQuery.paddingOf(context).bottom,
+                      bottom: ShellLayout.clearance(context, widget.standalone ? 24 : 92) +
+                          MediaQuery.paddingOf(context).bottom,
                       left: contentGutter(context),
                       right: contentGutter(context),
                     ),

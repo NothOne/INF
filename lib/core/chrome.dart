@@ -40,14 +40,19 @@ abstract class InfChrome {
   /// Height of [barTabs], for the AppBar's `bottom`.
   static const barTabsHeight = 47.0;
 
+  /// Shared frame around [barTabs]. Liquid glass draws the capsule once here so switching inner
+  /// tab groups (e.g. `InboxPage`) never fades or replaces the glass surface itself.
+  Widget barTabsFrame(BuildContext context, {required Widget child}) => child;
+
   /// The row of tabs under a top bar's title.
   Widget barTabs(
     BuildContext context, {
     required TabController controller,
     required List<Widget> labels,
     EdgeInsetsGeometry? labelPadding,
+    bool framed = true,
   }) {
-    return TabBar(
+    final bar = TabBar(
       controller: controller,
       indicatorSize: TabBarIndicatorSize.label,
       // The indicator slides between tabs rather than jumping, which matches how the bar's own
@@ -57,6 +62,7 @@ abstract class InfChrome {
       labelPadding: labelPadding,
       tabs: [for (final label in labels) Tab(height: barTabsHeight - 1, child: label)],
     );
+    return framed ? barTabsFrame(context, child: bar) : bar;
   }
 
   /// What every page is laid on (see `PaperBackground`).

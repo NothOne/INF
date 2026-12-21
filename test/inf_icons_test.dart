@@ -47,6 +47,8 @@ void main() {
                 const InfCommentIcon(active: true),
                 const InfLikeIcon(liked: false),
                 const InfLikeIcon(liked: true),
+                const InfFavoriteIcon(favorited: false),
+                const InfFavoriteIcon(favorited: true),
                 const InfSuperTopicIcon(),
                 const InfImageGlyph(),
                 for (final kind in LinkKind.values) InfLinkIcon(kind: kind),
@@ -137,7 +139,8 @@ void main() {
     expect(expired.vip, isNull);
   });
 
-  testWidgets('StatusCard shows V badge + VIP without gender; CommentTile shows V badge + gender', (tester) async {
+  testWidgets('StatusCard shows V badge + VIP without gender and includes favorite button; CommentTile reply/like icons match size',
+      (tester) async {
     const author = User(
       id: '7',
       screenName: '发博人',
@@ -177,6 +180,8 @@ void main() {
     expect(find.descendant(of: card, matching: find.byType(VipMark)), findsOneWidget);
     expect(find.descendant(of: card, matching: find.byType(GenderMark)), findsNothing);
     expect(find.descendant(of: card, matching: find.byType(InfPinBadge)), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byType(InfFavoriteIcon)), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('收藏')), findsOneWidget);
     final cardAvatar = tester.widget<Avatar>(find.descendant(of: card, matching: find.byType(Avatar)));
     expect(cardAvatar.verifiedBadge, VerifiedBadge.blue);
 
@@ -184,6 +189,24 @@ void main() {
     expect(find.descendant(of: tile, matching: find.byType(GenderMark)), findsOneWidget);
     final tileAvatar = tester.widget<Avatar>(find.descendant(of: tile, matching: find.byType(Avatar)));
     expect(tileAvatar.verifiedBadge, VerifiedBadge.blue);
+    final commentIconSize = tester.getSize(find.descendant(of: tile, matching: find.byType(InfCommentIcon)));
+    final likeIconSize = tester.getSize(find.descendant(of: tile, matching: find.byType(InfLikeIcon)));
+    expect(commentIconSize, const Size(14, 14));
+    expect(likeIconSize, const Size(14, 14));
+  });
+
+  testWidgets('InfVipGlyph uses bright Weibo yellow for regular VIP', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: infTheme(Brightness.light, AccentTheme.brand),
+        home: const Scaffold(
+          body: VipMark(vip: VipIcon('', 1.6, kind: 'vip', level: 4)),
+        ),
+      ),
+    );
+    final box = tester.widget<Container>(find.descendant(of: find.byType(InfVipGlyph), matching: find.byType(Container)));
+    final decoration = box.decoration as BoxDecoration;
+    expect(decoration.color, const Color(0xFFFFC21A));
   });
 
   test('infDisplayStyle applies InfDisplay font family and tabular figures', () {

@@ -6,7 +6,6 @@ import '../../core/error_text.dart';
 import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/models.dart';
-import '../../core/motion.dart';
 import '../../core/parse.dart';
 import '../../core/navigation.dart';
 import '../../core/session.dart';
@@ -189,6 +188,11 @@ class _StatusCardState extends State<StatusCard> {
     if (mounted) showMessage(context, message);
   }
 
+  Future<void> _toggleFavorite(Status status) async {
+    final message = await StatusStore.instance.toggleFavorite(status);
+    if (mounted) showMessage(context, message);
+  }
+
   /// Opens the post's menu from where the finger went down. All three styles share this, and each
   /// draws the panel itself.
   ///
@@ -263,25 +267,29 @@ class _StatusCardState extends State<StatusCard> {
                 onTap: widget.detail ? null : () => _openSelf(status.id),
                 onLongPress: () => _openMenu(status),
                 child: () {
-                  final rich = RichStatusText(
-                    text: displayText,
-                    links: displayLinks,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                    maxLines: expanded ? 1000 : (status.isLongText ? 6 : 1000),
-                    onMention: widget.onOpenUser,
-                    onTopic: widget.onOpenTopic,
-                    onUrl: _urlHandler(status, displayLinks),
-                    inlineImages: status.repostOf == null,
-                    onOpenImages: widget.onOpenMedia == null
-                        ? null
-                        : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
-                  );
-                  if (!status.isLongText) return rich;
-                  return AnimatedSize(
-                    duration: InfMotion.feedback,
-                    curve: InfMotion.emphasized,
-                    alignment: Alignment.topLeft,
-                    child: rich,
+                  RichStatusText richText(bool isExpanded) {
+                    final links = isExpanded && long != null ? displayLinks : status.links;
+                    return RichStatusText(
+                      text: isExpanded && long != null ? long.text : status.text,
+                      links: links,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                      maxLines: isExpanded ? 1000 : (status.isLongText ? 6 : 1000),
+                      onMention: widget.onOpenUser,
+                      onTopic: widget.onOpenTopic,
+                      onUrl: _urlHandler(status, links),
+                      inlineImages: status.repostOf == null,
+                      onOpenImages: widget.onOpenMedia == null
+                          ? null
+                          : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
+                    );
+                  }
+
+                  if (!status.isLongText) return richText(expanded);
+                  return CollapsibleStatusText(
+                    itemId: status.id,
+                    expanded: expanded,
+                    collapsedChild: richText(false),
+                    expandedChild: richText(true),
                   );
                 }(),
               ),
@@ -363,6 +371,7 @@ class _StatusCardState extends State<StatusCard> {
               _ActionBar(
                 status: status,
                 onToggleLike: () => _toggleLike(status),
+                onToggleFavorite: widget.interactive ? () => _toggleFavorite(status) : null,
                 onRepost: widget.onRepost,
                 onComment: widget.onComment,
               ),
@@ -527,12 +536,14 @@ class _ActionBar extends StatelessWidget {
   const _ActionBar({
     required this.status,
     required this.onToggleLike,
+    this.onToggleFavorite,
     this.onRepost,
     this.onComment,
   });
 
   final Status status;
   final VoidCallback onToggleLike;
+  final VoidCallback? onToggleFavorite;
   final void Function(BuildContext anchor)? onRepost;
   final void Function(BuildContext anchor)? onComment;
 
@@ -565,6 +576,15 @@ class _ActionBar extends StatelessWidget {
             count: status.likesCount,
             active: status.liked,
             onTap: (_) => onToggleLike(),
+          ),
+        ),
+        Expanded(
+          child: _ActionItem(
+            iconBuilder: (color) => InfFavoriteIcon(favorited: status.favorited, size: 18, color: color),
+            label: '收藏',
+            count: 0,
+            active: status.favorited,
+            onTap: onToggleFavorite == null ? null : (_) => onToggleFavorite!(),
           ),
         ),
       ],

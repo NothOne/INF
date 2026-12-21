@@ -8,9 +8,13 @@ import '../../core/prefs.dart';
 import '../../core/status_store.dart';
 import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/shell_top_bar.dart';
 
 class ViewedPage extends StatelessWidget {
-  const ViewedPage({super.key});
+  const ViewedPage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route; false when hosted as a root shell tab.
+  final bool standalone;
 
   @override
   Widget build(BuildContext context) {
@@ -19,28 +23,29 @@ class ViewedPage extends StatelessWidget {
       animation: Prefs.instance.viewedNotifier,
       builder: (context, _) {
         final entries = Prefs.instance.viewed;
+        final appBar = AppBar(
+          flexibleSpace: standalone ? lookBarBackground(context) : null,
+          title: const Text('浏览记录'),
+          actions: [
+            if (entries.isNotEmpty)
+              TextButton(
+                onPressed: () => StatusStore.instance.clearViewed(),
+                child: const Text('清空'),
+              ),
+            const SizedBox(width: 4),
+          ],
+        );
         return Scaffold(
-          backgroundColor: scheme.surface,
-          extendBodyBehindAppBar: InfChrome.of(context).extendsBehindBars,
-          appBar: AppBar(
-            flexibleSpace: lookBarBackground(context),
-            title: const Text('浏览记录'),
-            actions: [
-              if (entries.isNotEmpty)
-                TextButton(
-                  onPressed: () => StatusStore.instance.clearViewed(),
-                  child: const Text('清空'),
-                ),
-              const SizedBox(width: 4),
-            ],
-          ),
+          backgroundColor: standalone ? scheme.surface : Colors.transparent,
+          extendBodyBehindAppBar: standalone ? InfChrome.of(context).extendsBehindBars : true,
+          appBar: standalone ? appBar : ShellTopBar(child: appBar),
           body: entries.isEmpty
               ? const EmptyHint(text: '还没有浏览记录', icon: Icons.history_rounded)
               : Builder(
                   builder: (context) => ListView.separated(
                     padding: EdgeInsets.only(
                       top: MediaQuery.paddingOf(context).top,
-                      bottom: 24 + MediaQuery.paddingOf(context).bottom,
+                      bottom: ShellLayout.clearance(context, standalone ? 24 : 92) + MediaQuery.paddingOf(context).bottom,
                       left: contentGutter(context),
                       right: contentGutter(context),
                     ),

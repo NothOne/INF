@@ -12,7 +12,10 @@ import 'update_sheet.dart';
 
 /// Top-level settings directory; each category opens its own focused sub-page.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.standalone = false});
+
+  /// True when pushed as a standalone route; false when hosted as a root shell tab.
+  final bool standalone;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -90,6 +93,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
         return SettingsScaffold(
           title: '设置',
+          standalone: widget.standalone,
           children: [
             const SettingsSectionTitle('布局与功能'),
             SettingsNavTile(

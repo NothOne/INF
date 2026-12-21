@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/haptics.dart';
 import '../../core/layout.dart';
 import '../../core/look.dart';
+import '../../core/widgets/shell_top_bar.dart';
 
 /// Standard scaffold for settings pages: respects glass/liquid bar backdrop and wide-window gutters.
 class SettingsScaffold extends StatelessWidget {
@@ -11,28 +12,33 @@ class SettingsScaffold extends StatelessWidget {
     required this.title,
     required this.children,
     this.actions,
+    this.standalone = true,
   });
 
   final String title;
   final List<Widget> children;
   final List<Widget>? actions;
 
+  /// False when hosted as a root shell tab, using [ShellTopBar] and bottom-bar clearance.
+  final bool standalone;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final appBar = AppBar(
+      title: Text(title),
+      actions: actions,
+      flexibleSpace: standalone ? lookBarBackground(context) : null,
+    );
     return Scaffold(
-      backgroundColor: scheme.surface,
-      extendBodyBehindAppBar: InfChrome.of(context).extendsBehindBars,
-      appBar: AppBar(
-        title: Text(title),
-        actions: actions,
-        flexibleSpace: lookBarBackground(context),
-      ),
+      backgroundColor: standalone ? scheme.surface : Colors.transparent,
+      extendBodyBehindAppBar: standalone ? InfChrome.of(context).extendsBehindBars : true,
+      appBar: standalone ? appBar : ShellTopBar(child: appBar),
       body: Builder(
         builder: (context) => ListView(
           padding: EdgeInsets.only(
             top: MediaQuery.paddingOf(context).top,
-            bottom: 28 + MediaQuery.paddingOf(context).bottom,
+            bottom: ShellLayout.clearance(context, standalone ? 28 : 96) + MediaQuery.paddingOf(context).bottom,
             left: contentGutter(context),
             right: contentGutter(context),
           ),

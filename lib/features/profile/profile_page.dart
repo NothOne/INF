@@ -24,7 +24,6 @@ import '../../core/status_store.dart';
 import '../../core/temp_files.dart';
 import '../../core/touches.dart';
 import '../../core/widgets/inf_icons.dart';
-import '../../core/unread_monitor.dart';
 import '../../core/version.dart';
 import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
@@ -143,6 +142,11 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
       }
     } else if (session.state == SessionState.loggedOut) {
       if (_profile != null || _extras != null || _posts != null) _reset();
+    } else if (session.switchingAccount) {
+      if (_profile != null && _profile!.user.id != session.uid) _reset();
+    } else if (session.state == SessionState.unreachable) {
+      final activeUid = session.activeAccount?.uid;
+      if (_profile != null && activeUid != null && _profile!.user.id != activeUid) _reset();
     }
   }
 
@@ -215,6 +219,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   void _reset() {
     _generation++;
     _posts?.dispose();
+    if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
     setState(() {
       _profile = null;
       _extras = null;
@@ -231,29 +236,6 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     if (Session.instance.uid == null) return true;
     await _load();
     return await _posts?.refresh() ?? _loadedAt != null;
-  }
-
-  Future<void> _logout() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('退出后需要重新登录微博，确定退出吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('退出'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    await Session.instance.logout();
-    await UnreadMonitor.instance.refresh(immediately: true);
   }
 
   void _openAvatar(User user) {
@@ -417,12 +399,11 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         label: '设置',
         onTap: () => openSettings(context),
       ),
-      if (_signedIn)
+      if (_signedIn || Session.instance.accounts.isNotEmpty)
         _QuickAction(
-          icon: Icons.logout_rounded,
-          label: '退出登录',
-          onTap: () => _logout(),
-          danger: true,
+          icon: Icons.manage_accounts_outlined,
+          label: '账号管理',
+          onTap: () => openAccounts(context),
         )
       else
         _QuickAction(
@@ -723,14 +704,12 @@ class _QuickAction {
     this.glyph,
     required this.label,
     required this.onTap,
-    this.danger = false,
   });
 
   final IconData icon;
   final Widget Function(Color color)? glyph;
   final String label;
   final VoidCallback onTap;
-  final bool danger;
 }
 
 class _QuickTile extends StatelessWidget {
@@ -742,7 +721,7 @@ class _QuickTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
-    final color = action.danger ? scheme.error : scheme.primary;
+    final color = scheme.primary;
     return InkWell(
       onTap: () {
         Haptic.selection.play();
@@ -771,7 +750,7 @@ class _QuickTile extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: action.danger ? scheme.error : scheme.onSurface,
+                      color: scheme.onSurface,
                       fontWeight: FontWeight.w500,
                     ),
               ),

@@ -579,14 +579,18 @@ class FeedPageState extends State<FeedPage> {
             child: AppBar(
               centerTitle: true,
               titleSpacing: 0,
-              leadingWidth: 48,
-              leading: const SizedBox.shrink(),
-              title: HomeTabs(
-                pages: _tabs.length > 1 ? _pages : null,
-                current: _indexOf(_page),
-                onSelect: (index) => _selectPage(_tabs[index]),
-                labels: [for (final tab in _tabs) _tabLabelFor(tab)],
-                menuTabs: menuTabs,
+              automaticallyImplyLeading: false,
+              leadingWidth: topActions.isEmpty ? 0 : 48,
+              leading: topActions.isEmpty ? null : const SizedBox.shrink(),
+              title: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: HomeTabs(
+                  pages: _tabs.length > 1 ? _pages : null,
+                  current: _indexOf(_page),
+                  onSelect: (index) => _selectPage(_tabs[index]),
+                  labels: [for (final tab in _tabs) _tabLabelFor(tab)],
+                  menuTabs: menuTabs,
+                ),
               ),
               actions: topActions,
             ),

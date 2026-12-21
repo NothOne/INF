@@ -1,4 +1,7 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show GrowthDirection, RenderAbstractViewport, RenderSliver;
 
 import '../../core/api.dart';
 import '../../core/chrome.dart';
@@ -199,6 +202,172 @@ class LinkCardView extends StatelessWidget {
   }
 }
 
+/// Expands long post text downward and collapses it from the top down toward the bottom edge.
+///
+/// While collapsing, the enclosing scrollable's offset steps back by the exact height shed on each
+/// frame so the 收起/全文 toggle and the posts below stay put under the reader's thumb (clamping
+/// cleanly at `minScrollExtent`). Slivers growing in reverse — such as the `above` sliver in the
+/// feed's centered `CustomScrollView` — already anchor the bottom automatically and are left alone.
+class CollapsibleStatusText extends StatefulWidget {
+  const CollapsibleStatusText({
+    super.key,
+    required this.itemId,
+    required this.expanded,
+    required this.collapsedChild,
+    required this.expandedChild,
+  });
+
+  final String itemId;
+  final bool expanded;
+  final Widget collapsedChild;
+  final Widget expandedChild;
+
+  @override
+  State<CollapsibleStatusText> createState() => _CollapsibleStatusTextState();
+}
+
+class _CollapsibleStatusTextState extends State<CollapsibleStatusText> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(vsync: this, duration: InfMotion.feedback)
+    ..addListener(_onCollapseTick)
+    ..addStatusListener(_onCollapseStatus);
+
+  double? _collapsedHeight;
+  double? _collapsedWidth;
+  bool _collapsing = false;
+  bool _startingCollapse = false;
+  double _collapseFrom = 0;
+  double _collapseTo = 0;
+  double _lastCollapseHeight = 0;
+  Widget? _frozenExpanded;
+
+  ({double height, double maxWidth})? _measureBox() {
+    final box = context.findRenderObject();
+    return box is RenderBox && box.hasSize
+        ? (height: box.size.height, maxWidth: box.constraints.maxWidth)
+        : null;
+  }
+
+  bool _inReverseSliver() {
+    RenderObject? node = context.findRenderObject();
+    while (node != null) {
+      if (node is RenderSliver) {
+        return node.constraints.growthDirection == GrowthDirection.reverse;
+      }
+      if (node is RenderAbstractViewport) return false;
+      node = node.parent;
+    }
+    return false;
+  }
+
+  void _onCollapseTick() {
+    if (_startingCollapse || !mounted || !_collapsing) return;
+    final t = InfMotion.emphasized.transform(_controller.value);
+    final nextHeight = lerpDouble(_collapseFrom, _collapseTo, t)!;
+    final delta = _lastCollapseHeight - nextHeight;
+    _lastCollapseHeight = nextHeight;
+    if (delta > 0 && !_inReverseSliver()) {
+      final scrollable = Scrollable.maybeOf(context);
+      if (scrollable != null && scrollable.position.hasPixels) {
+        final position = scrollable.position;
+        final target = (position.pixels - delta).clamp(position.minScrollExtent, position.maxScrollExtent);
+        if ((target - position.pixels).abs() > 0.01) {
+          position.jumpTo(target);
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  void _onCollapseStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _collapsing && mounted) {
+      setState(() {
+        _collapsing = false;
+        _frozenExpanded = null;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CollapsibleStatusText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.itemId != widget.itemId) {
+      _startingCollapse = true;
+      _controller.stop();
+      _startingCollapse = false;
+      _collapsing = false;
+      _frozenExpanded = null;
+      _collapsedHeight = null;
+      _collapsedWidth = null;
+      return;
+    }
+    if (!oldWidget.expanded && widget.expanded) {
+      final metrics = _measureBox();
+      if (metrics != null) {
+        _collapsedHeight = metrics.height;
+        _collapsedWidth = metrics.maxWidth;
+      }
+      if (_collapsing) {
+        _startingCollapse = true;
+        _controller.stop();
+        _startingCollapse = false;
+        _collapsing = false;
+        _frozenExpanded = null;
+      }
+    } else if (oldWidget.expanded && !widget.expanded) {
+      final metrics = _measureBox();
+      final from = metrics?.height;
+      final width = metrics?.maxWidth;
+      final to = (_collapsedHeight != null && _collapsedWidth == width) ? _collapsedHeight : null;
+      if (from != null && to != null && from > to + 1) {
+        _collapsing = true;
+        _collapseFrom = from;
+        _collapseTo = to;
+        _lastCollapseHeight = from;
+        _frozenExpanded = oldWidget.expandedChild;
+        _startingCollapse = true;
+        _controller
+          ..duration = InfMotion.feedback
+          ..forward(from: 0);
+        _startingCollapse = false;
+      } else {
+        _collapsing = false;
+        _frozenExpanded = null;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_collapsing) {
+      final t = InfMotion.emphasized.transform(_controller.value);
+      final height = lerpDouble(_collapseFrom, _collapseTo, t)!;
+      return ClipRect(
+        child: SizedBox(
+          height: height,
+          child: OverflowBox(
+            alignment: Alignment.bottomLeft,
+            minHeight: _collapseFrom,
+            maxHeight: _collapseFrom,
+            child: _frozenExpanded,
+          ),
+        ),
+      );
+    }
+    return AnimatedSize(
+      duration: InfMotion.feedback,
+      curve: InfMotion.emphasized,
+      alignment: widget.expanded ? Alignment.topLeft : Alignment.bottomLeft,
+      child: widget.expanded ? widget.expandedChild : widget.collapsedChild,
+    );
+  }
+}
+
 /// Inline 全文 / 收起 toggle used by both [StatusCard] and [StatusRepostBlock].
 class StatusExpandToggle extends StatelessWidget {
   const StatusExpandToggle({
@@ -362,7 +531,6 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
         ? _long
         : StatusStore.instance.longTextNow(original.id);
     final showExpanded = _expanded || (!widget.interactive && widget.detail);
-    final displayText = (showExpanded && long != null) ? long.text : original.text;
     final displayLinks = (showExpanded && long != null)
         ? StatusStore.mergeLongTextLinks(original.links, long.links)
         : original.links;
@@ -399,25 +567,25 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
                     onTapDown: widget.detail ? null : (_) => _prefetch(original),
                     onTap: open,
                     child: () {
-                      final rich = RichStatusText(
-                        text: '$prefix$displayText',
-                        links: displayLinks,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                        maxLines: showExpanded ? 1000 : (original.isLongText ? 6 : 1000),
-                        onMention: widget.onOpenUser,
-                        onTopic: widget.onOpenTopic,
-                        onUrl: widget.onOpenUrl,
-                        inlineImages: true,
-                        onOpenImages: widget.onOpenMedia == null
-                            ? null
-                            : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
-                      );
-                      if (!original.isLongText) return rich;
-                      return AnimatedSize(
-                        duration: InfMotion.feedback,
-                        curve: InfMotion.emphasized,
-                        alignment: Alignment.topLeft,
-                        child: rich,
+                      RichStatusText richText(bool isExpanded) => RichStatusText(
+                            text: '$prefix${isExpanded && long != null ? long.text : original.text}',
+                            links: isExpanded && long != null ? displayLinks : original.links,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                            maxLines: isExpanded ? 1000 : (original.isLongText ? 6 : 1000),
+                            onMention: widget.onOpenUser,
+                            onTopic: widget.onOpenTopic,
+                            onUrl: widget.onOpenUrl,
+                            inlineImages: true,
+                            onOpenImages: widget.onOpenMedia == null
+                                ? null
+                                : (images, index, tag) => widget.onOpenMedia!(images, index, tag),
+                          );
+                      if (!original.isLongText) return richText(showExpanded);
+                      return CollapsibleStatusText(
+                        itemId: original.id,
+                        expanded: showExpanded,
+                        collapsedChild: richText(false),
+                        expandedChild: richText(true),
                       );
                     }(),
                   ),

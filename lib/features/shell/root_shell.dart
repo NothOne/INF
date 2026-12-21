@@ -31,9 +31,14 @@ import '../../core/unread_monitor.dart';
 import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/paper.dart';
 import '../feed/feed_page.dart';
+import '../history/drafts_page.dart';
+import '../history/viewed_page.dart';
 import '../message/message_page.dart';
 import '../notify/notify_page.dart';
 import '../profile/profile_page.dart';
+import '../settings/settings_page.dart';
+import '../topic/super_topics_page.dart';
+import '../topic/topic_page.dart';
 import 'inbox_page.dart';
 
 class RootShell extends StatefulWidget {
@@ -50,6 +55,8 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
   DateTime? _lastHomeAction;
 
   final GlobalKey<FeedPageState> _feedKey = GlobalKey<FeedPageState>();
+  final GlobalKey<SuperTopicsPageState> _superTopicsKey = GlobalKey<SuperTopicsPageState>();
+  final ValueNotifier<bool> _superTopicsSearching = ValueNotifier<bool>(false);
   late final Set<InfNavDest> _visited = {_current};
   late final Map<InfNavDest, Widget> _pages = {
     InfNavDest.home: FeedPage(key: _feedKey, onSwitchTab: _select),
@@ -57,6 +64,14 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     InfNavDest.mail: const MessagePage(),
     InfNavDest.inbox: const InboxPage(),
     InfNavDest.profile: const ProfilePage(),
+    InfNavDest.superTopics: SuperTopicsPage(
+      key: _superTopicsKey,
+      onSearchingChanged: (searching) => _superTopicsSearching.value = searching,
+    ),
+    InfNavDest.liked: const LikedTabPage(),
+    InfNavDest.viewed: const ViewedPage(),
+    InfNavDest.drafts: const DraftsPage(),
+    InfNavDest.settings: const SettingsPage(),
   };
 
   late final AnimationController _tabFade = AnimationController(
@@ -138,9 +153,13 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
         _current = Prefs.instance.defaultNavTab;
         _visited.add(_current);
         currentShellTab.value = _current;
+        _tabFade.value = 1;
+        _tabSwitching.value = false;
       }
       if (_previous != null && !_tabs.contains(_previous)) {
         _previous = null;
+        _tabFade.value = 1;
+        _tabSwitching.value = false;
       }
     });
   }
@@ -328,6 +347,7 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     WidgetsBinding.instance.removeObserver(this);
     _tabFade.dispose();
     _tabSwitching.dispose();
+    _superTopicsSearching.dispose();
     for (final open in _paneOpen.values) {
       open.dispose();
     }
@@ -441,16 +461,20 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     }
     final defaultDest = Prefs.instance.defaultNavTab;
     return ListenableBuilder(
-      listenable: Listenable.merge(_paneOpen.values),
-      builder: (context, child) => PopScope(
-        canPop: _current == defaultDest && !_paneCanGoBack,
-        onPopInvokedWithResult: (didPop, result) {
-          if (didPop) return;
-          if (_hasPane(_current) && _paneKeys[_current]?.currentState?.back() == true) return;
-          if (_current != defaultDest && _tabs.contains(defaultDest)) _select(defaultDest, tapped: false);
-        },
-        child: child!,
-      ),
+      listenable: Listenable.merge([..._paneOpen.values, _superTopicsSearching]),
+      builder: (context, child) {
+        final superSearching = _current == InfNavDest.superTopics && _superTopicsSearching.value;
+        return PopScope(
+          canPop: _current == defaultDest && !_paneCanGoBack && !superSearching,
+          onPopInvokedWithResult: (didPop, result) {
+            if (didPop) return;
+            if (_current == InfNavDest.superTopics && _superTopicsKey.currentState?.handleBack() == true) return;
+            if (_hasPane(_current) && _paneKeys[_current]?.currentState?.back() == true) return;
+            if (_current != defaultDest && _tabs.contains(defaultDest)) _select(defaultDest, tapped: false);
+          },
+          child: child!,
+        );
+      },
       child: PaperBackground(
         child: Scaffold(
           backgroundColor: Colors.transparent,
@@ -987,18 +1011,32 @@ class _LiquidBottomBar extends StatefulWidget {
 class _LiquidBottomBarState extends State<_LiquidBottomBar> {
   bool _down = false;
   int? _pending;
+  bool _pendingIsShortcut = false;
 
   @override
   void didUpdateWidget(_LiquidBottomBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.index != oldWidget.index && !_down) _pending = null;
+    if (widget.index != oldWidget.index && !_down) {
+      _pending = null;
+      _pendingIsShortcut = false;
+    }
   }
 
   void _picked(int index) {
+    final isShortcut = !widget.tabs[index].isTab;
     if (_down) {
-      setState(() => _pending = index);
+      if (isShortcut) {
+        _pending = index;
+        _pendingIsShortcut = true;
+      } else {
+        setState(() {
+          _pending = index;
+          _pendingIsShortcut = false;
+        });
+      }
     } else {
       _pending = null;
+      _pendingIsShortcut = false;
       widget.onSelect(index);
     }
   }
@@ -1007,9 +1045,12 @@ class _LiquidBottomBarState extends State<_LiquidBottomBar> {
     _down = false;
     scheduleMicrotask(() {
       final pending = _pending;
+      final shortcut = _pendingIsShortcut;
       if (pending == null || !mounted) return;
+      _pending = null;
+      _pendingIsShortcut = false;
       widget.onSelect(pending);
-      setState(() => _pending = null);
+      if (!shortcut && mounted) setState(() {});
     });
   }
 
@@ -1022,6 +1063,7 @@ class _LiquidBottomBarState extends State<_LiquidBottomBar> {
       onPointerCancel: (_) => setState(() {
         _down = false;
         _pending = null;
+        _pendingIsShortcut = false;
       }),
       child: GlassTabBar.bottom(
         key: ValueKey(widget.tabs.map((t) => t.name).join(',')),
@@ -1030,7 +1072,8 @@ class _LiquidBottomBarState extends State<_LiquidBottomBar> {
         verticalPadding: 0,
         quality: glassQualityOf(InfLook.of(context)),
         backgroundQuality: GlassQuality.standard,
-        selectedIndex: (_pending ?? widget.index).clamp(0, widget.tabs.length - 1),
+        selectedIndex: (_pendingIsShortcut ? widget.index : (_pending ?? widget.index))
+            .clamp(0, widget.tabs.length - 1),
         onTabSelected: _picked,
         selectedIconColor: scheme.primary,
         selectedLabelColor: scheme.primary,
