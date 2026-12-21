@@ -475,7 +475,7 @@ class HomeCustomizePage extends StatelessWidget {
             ],
             const Divider(),
             const SettingsSectionTitle('顶栏右侧按钮'),
-            const SettingsHint('与底部导航栏共享同一套选项；手机屏宽建议保留 1～2 个按钮。若把通知、私信、消息或我放到顶栏，在底栏时会直接切换，不在底栏时以独立页打开'),
+            const SettingsHint('与底部导航栏共享同一套选项；手机屏宽建议保留 1～2 个按钮。页面类入口（如通知、私信、消息、超话、我等）在底栏时会直接切换，不在底栏时以独立页打开'),
             if (shownActions.isEmpty)
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 8, 16, 12),

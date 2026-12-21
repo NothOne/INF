@@ -102,8 +102,8 @@ class InfVipGlyph extends StatelessWidget {
           'SVIP',
         ),
       _ => (
-          dark ? const Color(0xFFF0B03C) : const Color(0xFFC9820B),
-          dark ? const Color(0xFF1C1609) : Colors.white,
+          dark ? const Color(0xFFFFCC33) : const Color(0xFFFFC21A),
+          dark ? const Color(0xFF1F1500) : const Color(0xFF3A2500),
           Colors.transparent,
           'VIP',
         ),
@@ -359,10 +359,12 @@ class InfNavIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final fg = color ?? IconTheme.of(context).color ?? (active ? scheme.primary : scheme.onSurfaceVariant);
+    if (dest == InfNavDest.superTopics) {
+      return InfSuperTopicIcon(size: size, color: fg, solid: active);
+    }
     final shortcutIcon = switch (dest) {
       InfNavDest.search => Icons.search_rounded,
       InfNavDest.compose => Icons.edit_square,
-      InfNavDest.superTopics => Icons.tag_rounded,
       InfNavDest.liked => active ? Icons.favorite_rounded : Icons.favorite_border_rounded,
       InfNavDest.viewed => Icons.history_rounded,
       InfNavDest.drafts => Icons.edit_note_rounded,
@@ -723,6 +725,79 @@ class _HeartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HeartPainter oldDelegate) => oldDelegate.liked != liked || oldDelegate.color != color;
+}
+
+/// Unified star favorite icon following the active [AccentTheme] (`colorScheme.primary`).
+class InfFavoriteIcon extends StatelessWidget {
+  const InfFavoriteIcon({super.key, required this.favorited, this.size = 18, this.color, this.activeColor});
+
+  final bool favorited;
+  final double size;
+  final Color? color;
+  final Color? activeColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = color ?? (favorited ? (activeColor ?? scheme.primary) : scheme.onSurfaceVariant);
+    return _Glyph(size: size, painter: _StarPainter(favorited, fg));
+  }
+}
+
+class _StarPainter extends CustomPainter {
+  const _StarPainter(this.favorited, this.color);
+
+  final bool favorited;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    canvas.save();
+    canvas.scale(s, s);
+    final star = Path()
+      ..moveTo(12.0, 3.6)
+      ..lineTo(14.55, 8.78)
+      ..lineTo(20.26, 9.61)
+      ..lineTo(16.13, 13.63)
+      ..lineTo(17.1, 19.32)
+      ..lineTo(12.0, 16.64)
+      ..lineTo(6.9, 19.32)
+      ..lineTo(7.87, 13.63)
+      ..lineTo(3.74, 9.61)
+      ..lineTo(9.45, 8.78)
+      ..close();
+    if (favorited) {
+      canvas.drawPath(
+        star,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        star,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..strokeJoin = StrokeJoin.round,
+      );
+    } else {
+      canvas.drawPath(
+        star,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.85
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_StarPainter oldDelegate) => oldDelegate.favorited != favorited || oldDelegate.color != color;
 }
 
 /// Super-topic icon: clean slanted `#` (optionally inside a solid rounded square with cutout).

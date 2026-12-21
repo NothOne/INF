@@ -1,6 +1,14 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/prefs.dart';
+import 'package:inf_flutter/core/widgets/shell_top_bar.dart';
+import 'package:inf_flutter/features/history/drafts_page.dart';
+import 'package:inf_flutter/features/history/viewed_page.dart';
+import 'package:inf_flutter/features/settings/settings_page.dart';
+import 'package:inf_flutter/features/shell/inbox_page.dart';
+import 'package:inf_flutter/features/topic/super_topics_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -148,6 +156,99 @@ void main() {
       expect(prefs.hiddenRecommendChannels, {'c9'});
       expect(feedCalls, 2);
       expect(channelCalls, 2);
+    });
+  });
+
+  group('embedded shell tabs and bar transitions', () {
+    test('page destinations are real tabs while search and compose stay shortcuts', () {
+      for (final dest in [
+        InfNavDest.home,
+        InfNavDest.notify,
+        InfNavDest.mail,
+        InfNavDest.inbox,
+        InfNavDest.profile,
+        InfNavDest.superTopics,
+        InfNavDest.liked,
+        InfNavDest.viewed,
+        InfNavDest.drafts,
+        InfNavDest.settings,
+      ]) {
+        expect(dest.isTab, isTrue, reason: '$dest should use root tab switching');
+      }
+      expect(InfNavDest.search.isTab, isFalse);
+      expect(InfNavDest.compose.isTab, isFalse);
+    });
+
+    testWidgets('SuperTopicsPage, ViewedPage, DraftsPage and SettingsPage use ShellTopBar when embedded',
+        (tester) async {
+      final superKey = GlobalKey<SuperTopicsPageState>();
+      var searchingFlag = false;
+
+      Widget wrap(Widget child) => MaterialApp(home: child);
+
+      await tester.pumpWidget(wrap(SuperTopicsPage(
+        key: superKey,
+        onSearchingChanged: (value) => searchingFlag = value,
+      )));
+      expect(find.byType(ShellTopBar), findsOneWidget);
+      await tester.tap(find.byTooltip('搜索超话'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(searchingFlag, isTrue);
+      expect(superKey.currentState!.handleBack(), isTrue);
+      await tester.pumpAndSettle();
+      expect(searchingFlag, isFalse);
+      expect(superKey.currentState!.handleBack(), isFalse);
+
+      await tester.pumpWidget(wrap(const ViewedPage()));
+      expect(find.byType(ShellTopBar), findsOneWidget);
+
+      await tester.pumpWidget(wrap(const DraftsPage()));
+      expect(find.byType(ShellTopBar), findsOneWidget);
+
+      await tester.pumpWidget(wrap(const SettingsPage()));
+      expect(find.byType(ShellTopBar), findsOneWidget);
+    });
+
+    testWidgets('InboxPage animates between 通知 and 私信 instead of snapping', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: InboxPage()));
+      await tester.pump();
+
+      await tester.tap(find.text('私信'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      // Mid-transition both tab groups cross-fade inside the bar and both layers stay mounted.
+      expect(find.byKey(const ValueKey('inbox-notify-tabs')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-message-tabs')), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('inbox-message-tabs')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-notify-tabs')), findsNothing);
+    });
+
+    testWidgets('InboxPage keeps liquid glass barTabs capsule outside FadeTransition', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(extensions: const [InfLook(VisualStyle.liquid)]),
+        home: const InboxPage(),
+      ));
+      await tester.pump();
+
+      await tester.tap(find.text('私信'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final notifyTabs = find.byKey(const ValueKey('inbox-notify-tabs'));
+      final messageTabs = find.byKey(const ValueKey('inbox-message-tabs'));
+      expect(notifyTabs, findsOneWidget);
+      expect(messageTabs, findsOneWidget);
+      expect(
+        find.ancestor(of: messageTabs, matching: find.byType(AnimatedSwitcher)),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('inbox-message-tabs')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inbox-notify-tabs')), findsNothing);
     });
   });
 }

@@ -401,11 +401,18 @@ class _QuietSegmented extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    // Match GlassSegmentedControl's exact iOS 27 track and resting pill colors so the hand-off
+    // from GlassQuiet to live glass does not flash a primary-tinted pill.
+    final trackColor = isLight ? const Color(0x21767680) : const Color(0x3D787880);
+    final pillColor = isLight ? Colors.white : const Color(0x4DEBEBF5);
     return Container(
       height: height,
-      padding: const EdgeInsets.all(3),
-      decoration: quietGlassDecoration(context, borderRadius: BorderRadius.circular(height / 2)),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: trackColor,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
@@ -414,8 +421,8 @@ class _QuietSegmented extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: i == selectedIndex
                     ? BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular((height - 6) / 2),
+                        color: pillColor,
+                        borderRadius: BorderRadius.circular((height - 4) / 2),
                       )
                     : null,
                 child: Text(

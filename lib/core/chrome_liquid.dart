@@ -96,6 +96,19 @@ class LiquidChrome extends GlassChrome {
     ];
   }
 
+  static const _barTabsHeight = 38.0;
+
+  @override
+  Widget barTabsFrame(BuildContext context, {required Widget child}) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 3, 12, InfChrome.barTabsHeight - _barTabsHeight - 3),
+        child: _glass(
+          context,
+          height: _barTabsHeight,
+          radius: BorderRadius.circular(_barTabsHeight / 2),
+          child: child,
+        ),
+      );
+
   /// The tabs lie on a glass capsule, the chosen one on a tinted pill.
   @override
   Widget barTabs(
@@ -103,30 +116,23 @@ class LiquidChrome extends GlassChrome {
     required TabController controller,
     required List<Widget> labels,
     EdgeInsetsGeometry? labelPadding,
+    bool framed = true,
   }) {
-    const height = 38.0;
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 3, 12, InfChrome.barTabsHeight - height - 3),
-      child: _glass(
-        context,
-        height: height,
-        radius: BorderRadius.circular(height / 2),
-        child: TabBar(
-          controller: controller,
-          indicatorSize: TabBarIndicatorSize.tab,
-          indicatorPadding: const EdgeInsets.all(3),
-          indicator: ShapeDecoration(shape: const StadiumBorder(), color: scheme.primary.withValues(alpha: 0.14)),
-          // A custom indicator would otherwise jump from one tab to the next; its own decoration
-          // does not carry a position animation the way Material's default bar does.
-          indicatorAnimation: TabIndicatorAnimation.elastic,
-          dividerHeight: 0,
-          splashBorderRadius: BorderRadius.circular(height / 2),
-          labelPadding: labelPadding,
-          tabs: [for (final label in labels) Tab(height: height, child: label)],
-        ),
-      ),
+    final bar = TabBar(
+      controller: controller,
+      indicatorSize: TabBarIndicatorSize.tab,
+      indicatorPadding: const EdgeInsets.all(3),
+      indicator: ShapeDecoration(shape: const StadiumBorder(), color: scheme.primary.withValues(alpha: 0.14)),
+      // A custom indicator would otherwise jump from one tab to the next; its own decoration
+      // does not carry a position animation the way Material's default bar does.
+      indicatorAnimation: TabIndicatorAnimation.elastic,
+      dividerHeight: 0,
+      splashBorderRadius: BorderRadius.circular(_barTabsHeight / 2),
+      labelPadding: labelPadding,
+      tabs: [for (final label in labels) Tab(height: _barTabsHeight, child: label)],
     );
+    return framed ? barTabsFrame(context, child: bar) : bar;
   }
 
   @override

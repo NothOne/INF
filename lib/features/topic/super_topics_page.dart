@@ -14,29 +14,62 @@ import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/session.dart';
+import '../../core/shell_tabs.dart';
 import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/pager_tail.dart';
 import '../../core/widgets/refresh.dart';
+import '../../core/widgets/shell_top_bar.dart';
 import '../../core/widgets/smart_image.dart';
 
 /// Super-topic hub: followed super topics (with local pinned frequent topics & one-tap batch
 /// check-in), frequently visited super topics (`chaohua/pcmain/objs`), category discovery
 /// directory, and instant super-topic search (`weibo.com/ajax/stopic/list`).
 class SuperTopicsPage extends StatefulWidget {
-  const SuperTopicsPage({super.key});
+  const SuperTopicsPage({
+    super.key,
+    this.standalone = false,
+    this.onSearchingChanged,
+  });
+
+  /// True when pushed as a standalone route; false when hosted as a root shell tab.
+  final bool standalone;
+
+  /// Notifies `RootShell` when search mode opens/closes so system back exits search first.
+  final ValueChanged<bool>? onSearchingChanged;
 
   @override
-  State<SuperTopicsPage> createState() => _SuperTopicsPageState();
+  State<SuperTopicsPage> createState() => SuperTopicsPageState();
 }
 
-class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProviderStateMixin {
+class SuperTopicsPageState extends State<SuperTopicsPage> with TickerProviderStateMixin, ShellTabAware {
   late final TabController _tabs = TabController(
     length: 3,
     initialIndex: Session.instance.state == SessionState.loggedIn ? 0 : 2,
     vsync: this,
   );
+  late final AnimationController _searchAnim = AnimationController(
+    vsync: this,
+    duration: InfMotion.scale(const Duration(milliseconds: 220)),
+  );
+  late final CurvedAnimation _searchCurve = CurvedAnimation(
+    parent: _searchAnim,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  String? _accountUid;
+  bool _shown = false;
+
+  @override
+  InfNavDest get shellTab => InfNavDest.superTopics;
+
+  /// Closes search mode if open; returns true when handled.
+  bool handleBack() {
+    if (!_searching) return false;
+    _toggleSearch(false);
+    return true;
+  }
 
   late final PagingController<SuperTopic> _minePager = PagingController<SuperTopic>(
     fetch: (cursor) => WeiboApi.instance.superTopics(cursor),
@@ -74,9 +107,19 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   @override
   void initState() {
     super.initState();
+    _accountUid = Session.instance.uid;
     _tabs.addListener(_onTabChanged);
     _minePager.addListener(_onMinePagerChanged);
     _visitedPager.addListener(_onVisitedPagerChanged);
+    _searchAnim.addStatusListener(_onSearchAnimStatus);
+    Session.instance.addListener(_onSessionChanged);
+    if (widget.standalone) {
+      _shown = true;
+      _ensureInitialLoad();
+    }
+  }
+
+  void _ensureInitialLoad() {
     if (Session.instance.state == SessionState.loggedIn) {
       unawaited(SuperTopicStore.instance.ensureLoaded().then((_) {
         final pinned = SuperTopicStore.instance.pinnedTopics;
@@ -84,16 +127,70 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
           unawaited(SuperTopicStore.instance.hydrateCheckInStates(pinned));
         }
       }));
-      _minePager.refresh();
+      if (_minePager.refreshedAt == null && !_minePager.loading) {
+        _minePager.refresh();
+      }
+      if (_tabs.index == 1 && !_visitedStarted) {
+        _visitedStarted = true;
+        _visitedPager.refresh();
+      }
     }
-    if (_tabs.index == 2) {
+    if (_tabs.index == 2 && _cates.isEmpty && !_catesLoading) {
       _loadCates();
+    }
+  }
+
+  @override
+  void onTabShown({required bool first}) {
+    if (widget.standalone) return;
+    _shown = true;
+    _ensureInitialLoad();
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final nextUid = Session.instance.uid;
+    if (Session.instance.state == SessionState.loggedOut) {
+      if (_accountUid != null || _minePager.items.isNotEmpty || _visitedPager.items.isNotEmpty) {
+        _accountUid = null;
+        _visitedStarted = false;
+        _minePager.clear();
+        _visitedPager.clear();
+        setState(() {});
+      }
+      return;
+    }
+    if (nextUid != null && nextUid != _accountUid) {
+      _accountUid = nextUid;
+      _visitedStarted = false;
+      _minePager.clear();
+      _visitedPager.clear();
+      if (_shown) _ensureInitialLoad();
+      setState(() {});
+    }
+  }
+
+  void _onSearchAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !_searching && mounted) {
+      _searchDebounce?.cancel();
+      _searchController.clear();
+      if (_searchQuery.isNotEmpty || _searchPager != null) {
+        setState(() {
+          _searchQuery = '';
+          _searchPager?.dispose();
+          _searchPager = null;
+        });
+      }
     }
   }
 
   @override
   void dispose() {
     _batchCancel = true;
+    Session.instance.removeListener(_onSessionChanged);
+    _searchAnim.removeStatusListener(_onSearchAnimStatus);
+    _searchCurve.dispose();
+    _searchAnim.dispose();
     _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
     _minePager.removeListener(_onMinePagerChanged);
@@ -111,7 +208,11 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   }
 
   void _onTabChanged() {
-    if (_tabs.indexIsChanging) Haptic.selection.play();
+    if (_tabs.indexIsChanging) {
+      Haptic.selection.play();
+      if (!widget.standalone) showShellBars();
+    }
+    if (!_shown) return;
     if (_tabs.index == 1 && !_visitedStarted && Session.instance.state == SessionState.loggedIn) {
       _visitedStarted = true;
       _visitedPager.refresh();
@@ -198,21 +299,25 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   }
 
   void _toggleSearch(bool active) {
+    if (_searching == active) return;
     Haptic.selection.play();
+    if (!widget.standalone) showShellBars();
+    _searchAnim.duration = InfMotion.scale(const Duration(milliseconds: 220));
     setState(() {
       _searching = active;
       if (!active) {
         _searchDebounce?.cancel();
-        _searchController.clear();
-        _searchQuery = '';
-        _searchPager?.dispose();
-        _searchPager = null;
+        _searchFocus.unfocus();
       }
     });
+    widget.onSearchingChanged?.call(active);
     if (active) {
+      _searchAnim.forward();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _searchFocus.requestFocus();
+        if (mounted && _searching) _searchFocus.requestFocus();
       });
+    } else {
+      _searchAnim.reverse();
     }
   }
 
@@ -490,67 +595,103 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      extendBodyBehindAppBar: InfChrome.of(context).extendsBehindBars,
-      appBar: AppBar(
-        flexibleSpace: lookBarBackground(context),
-        title: _searching
-            ? TextField(
-                controller: _searchController,
-                focusNode: _searchFocus,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: '搜索超话…',
-                  border: InputBorder.none,
-                  isDense: true,
-                  hintStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-                onChanged: _onSearchChanged,
-                onSubmitted: _runSearch,
-              )
-            : const Text('超话'),
-        actions: [
-          if (_searching)
-            IconButton(
-              onPressed: () {
-                if (_searchController.text.isNotEmpty) {
-                  _searchController.clear();
-                  _onSearchChanged('');
-                } else {
-                  _toggleSearch(false);
-                }
-              },
-              tooltip: '关闭搜索',
-              icon: const Icon(Icons.close_rounded),
-            )
-          else
-            IconButton(
-              onPressed: () => _toggleSearch(true),
-              tooltip: '搜索超话',
-              icon: const Icon(Icons.search_rounded),
-            ),
-          const SizedBox(width: 4),
+    final tabBar = ContentColumn(
+      child: InfChrome.of(context).barTabs(
+        context,
+        controller: _tabs,
+        labels: const [
+          Text('我的超话', style: TextStyle(fontSize: 13.5)),
+          Text('经常访问', style: TextStyle(fontSize: 13.5)),
+          Text('发现广场', style: TextStyle(fontSize: 13.5)),
         ],
-        bottom: _searching
-            ? null
-            : ContentBar(
-                child: TabBar(
-                  controller: _tabs,
-                  indicatorSize: TabBarIndicatorSize.label,
-                  tabs: const [
-                    Tab(height: 46, child: Text('我的超话')),
-                    Tab(height: 46, child: Text('经常访问')),
-                    Tab(height: 46, child: Text('发现广场')),
-                  ],
-                ),
-              ),
       ),
-      body: Builder(
-        // Builder reads Scaffold's MediaQuery (status bar + AppBar + TabBar when extendBodyBehindAppBar).
-        builder: (context) => _searching
-            ? _buildSearchBody(context)
-            : TabBarView(
+    );
+    final scaffold = AnimatedBuilder(
+      animation: _searchCurve,
+      builder: (context, body) {
+        final searchProgress = _searchCurve.value;
+        final appBar = AppBar(
+          flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+          title: AnimatedSwitcher(
+            duration: InfMotion.feedback,
+            switchInCurve: InfMotion.emphasized,
+            switchOutCurve: Curves.easeInCubic,
+            child: _searching
+                ? TextField(
+                    key: const ValueKey('super-search-field'),
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: '搜索超话…',
+                      border: InputBorder.none,
+                      isDense: true,
+                      hintStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    onChanged: _onSearchChanged,
+                    onSubmitted: _runSearch,
+                  )
+                : const Align(
+                    key: ValueKey('super-title'),
+                    alignment: Alignment.centerLeft,
+                    child: Text('超话'),
+                  ),
+          ),
+          actions: [
+            AnimatedSwitcher(
+              duration: InfMotion.feedback,
+              child: _searching
+                  ? IconButton(
+                      key: const ValueKey('super-search-close'),
+                      onPressed: () {
+                        if (_searchController.text.isNotEmpty) {
+                          _searchController.clear();
+                          _onSearchChanged('');
+                        } else {
+                          _toggleSearch(false);
+                        }
+                      },
+                      tooltip: '关闭搜索',
+                      icon: const Icon(Icons.close_rounded),
+                    )
+                  : IconButton(
+                      key: const ValueKey('super-search-open'),
+                      onPressed: () => _toggleSearch(true),
+                      tooltip: '搜索超话',
+                      icon: const Icon(Icons.search_rounded),
+                    ),
+            ),
+            const SizedBox(width: 4),
+          ],
+          bottom: _AnimatedTabBottom(
+            progress: 1 - searchProgress,
+            child: Material(color: Colors.transparent, child: tabBar),
+          ),
+        );
+        return Scaffold(
+          backgroundColor: widget.standalone ? scheme.surface : Colors.transparent,
+          extendBodyBehindAppBar: widget.standalone ? InfChrome.of(context).extendsBehindBars : true,
+          appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
+          body: body,
+        );
+      },
+      child: Builder(
+        // Builder reads Scaffold's MediaQuery (status bar + AppBar + animated TabBar).
+        builder: (context) => Stack(
+          children: [
+            AnimatedBuilder(
+              animation: _searchCurve,
+              builder: (context, child) {
+                final t = _searchCurve.value;
+                return Offstage(
+                  offstage: t >= 1 && _searching,
+                  child: IgnorePointer(
+                    ignoring: _searching,
+                    child: Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: child),
+                  ),
+                );
+              },
+              child: TabBarView(
                 controller: _tabs,
                 children: [
                   KeepAlivePage(child: Builder(builder: _buildMineTab)),
@@ -558,7 +699,32 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
                   KeepAlivePage(child: Builder(builder: _buildDiscoverTab)),
                 ],
               ),
+            ),
+            AnimatedBuilder(
+              animation: _searchCurve,
+              builder: (context, _) {
+                final t = _searchCurve.value;
+                if (!_searching && t <= 0) return const SizedBox.shrink();
+                return IgnorePointer(
+                  ignoring: !_searching,
+                  child: Opacity(
+                    opacity: t.clamp(0.0, 1.0),
+                    child: _buildSearchBody(context),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
+    );
+    if (!widget.standalone) return scaffold;
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _searching) _toggleSearch(false);
+      },
+      child: scaffold,
     );
   }
 
@@ -576,6 +742,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
       emptyText: '没有找到与「$_searchQuery」相关的超话',
       onTap: _open,
       onLongPress: _showTopicActions,
+      standalone: widget.standalone,
     );
   }
 
@@ -608,6 +775,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
       onLongPress: _showTopicActions,
       checkingIds: _checkingIds,
       onCheckIn: _checkIn,
+      standalone: widget.standalone,
       headerBuilder: (context, items) {
         final unchecked = countUncheckedSuperTopics(items, SuperTopicStore.instance.checkedIdsSnapshot());
         return _BatchCheckInBar(
@@ -655,6 +823,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
       onLongPress: _showTopicActions,
       checkingIds: _checkingIds,
       onCheckIn: _checkIn,
+      standalone: widget.standalone,
     );
   }
 
@@ -723,10 +892,44 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> with SingleTickerProv
                     emptyText: '这个分类下暂时没有超话',
                     onTap: _open,
                     onLongPress: _showTopicActions,
+                    standalone: widget.standalone,
                   ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AnimatedTabBottom extends StatelessWidget implements PreferredSizeWidget {
+  const _AnimatedTabBottom({
+    required this.progress,
+    required this.child,
+  });
+
+  final double progress;
+  final Widget child;
+
+  @override
+  Size get preferredSize => Size.fromHeight(InfChrome.barTabsHeight * progress);
+
+  @override
+  Widget build(BuildContext context) {
+    if (progress <= 0.001) return const SizedBox.shrink();
+    final content = SizedBox(height: InfChrome.barTabsHeight, child: child);
+    final fades = InfChrome.of(context).panelsCanFade;
+    return ClipRect(
+      child: Align(
+        alignment: Alignment.topCenter,
+        heightFactor: progress,
+        // Keep glass capsules out of an Opacity layer (blur inside a fade layer turns clear).
+        child: fades
+            ? Opacity(opacity: progress.clamp(0.0, 1.0), child: content)
+            : Transform.translate(
+                offset: Offset(0, -InfChrome.barTabsHeight * (1 - progress)),
+                child: content,
+              ),
+      ),
     );
   }
 }
@@ -743,6 +946,7 @@ class _SuperTopicList extends StatelessWidget {
     this.checkingIds = const {},
     this.onCheckIn,
     this.headerBuilder,
+    this.standalone = true,
   });
 
   final PagingController<SuperTopic> pager;
@@ -754,6 +958,7 @@ class _SuperTopicList extends StatelessWidget {
   final Set<String> checkingIds;
   final ValueChanged<SuperTopic>? onCheckIn;
   final Widget Function(BuildContext context, List<SuperTopic> items)? headerBuilder;
+  final bool standalone;
 
   @override
   Widget build(BuildContext context) {
@@ -793,7 +998,7 @@ class _SuperTopicList extends StatelessWidget {
                 14 + gutter,
                 8 + top,
                 14 + gutter,
-                24 + MediaQuery.paddingOf(context).bottom,
+                ShellLayout.clearance(context, standalone ? 24 : 92) + MediaQuery.paddingOf(context).bottom,
               ),
               itemCount: items.length + headerOffset + 1,
               separatorBuilder: (_, _) => const SizedBox(height: 8),

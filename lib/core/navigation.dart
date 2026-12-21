@@ -30,6 +30,7 @@ import '../features/message/group_notice_page.dart';
 import '../features/message/message_page.dart';
 import '../features/notify/notify_page.dart';
 import '../features/place/place_sheet.dart';
+import '../features/profile/accounts_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/relations/relations_page.dart';
 import '../features/search/search_page.dart';
@@ -230,7 +231,7 @@ Future<void> openEditStatus(BuildContext context, Status status) =>
 Future<void> openEditHistory(BuildContext context, Status status) =>
     pushInf(context, EditHistoryPage(status: status));
 
-Future<void> openSettings(BuildContext context) => pushInf(context, const SettingsPage());
+Future<void> openSettings(BuildContext context) => pushInf(context, const SettingsPage(standalone: true));
 
 Future<void> openSettingsAppearance(BuildContext context) => pushInf(context, const SettingsAppearancePage());
 
@@ -252,7 +253,7 @@ Future<void> openCustomizeFab(BuildContext context) => pushInf(context, const Fa
 
 Future<void> openCustomizeFeedFilters(BuildContext context) => pushInf(context, const FeedFiltersCustomizePage());
 
-Future<void> openSuperTopics(BuildContext context) => pushInf(context, const SuperTopicsPage());
+Future<void> openSuperTopics(BuildContext context) => pushInf(context, const SuperTopicsPage(standalone: true));
 
 /// Opens a Weibo super topic (`100808…`) with its full header, channels, check-in, follow, and
 /// posting entry.
@@ -283,9 +284,9 @@ Future<void> openRelations(
 Future<void> openLiked(BuildContext context, String uid) =>
     pushInf(context, TopicPage(name: '', likedUid: uid, title: '赞过', emptyText: '还没有赞过微博'));
 
-Future<void> openViewed(BuildContext context) => pushInf(context, const ViewedPage());
+Future<void> openViewed(BuildContext context) => pushInf(context, const ViewedPage(standalone: true));
 
-Future<void> openDrafts(BuildContext context) => pushInf(context, const DraftsPage());
+Future<void> openDrafts(BuildContext context) => pushInf(context, const DraftsPage(standalone: true));
 
 Future<void> openNotify(BuildContext context) => pushInf(context, const NotifyPage(standalone: true));
 
@@ -294,6 +295,8 @@ Future<void> openMessages(BuildContext context) => pushInf(context, const Messag
 Future<void> openInbox(BuildContext context) => pushInf(context, const InboxPage(standalone: true));
 
 Future<void> openProfile(BuildContext context) => pushInf(context, const ProfilePage(standalone: true));
+
+Future<void> openAccounts(BuildContext context) => pushInf(context, const AccountsPage());
 
 Future<void> openChat(
   BuildContext context, {

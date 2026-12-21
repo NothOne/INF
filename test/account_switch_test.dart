@@ -1,12 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/cookie_vault.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/page_cache.dart';
 import 'package:inf_flutter/core/paging.dart';
+import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/session.dart';
+import 'package:inf_flutter/core/theme.dart';
+import 'package:inf_flutter/features/profile/accounts_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Multi-account VaultData', () {
@@ -261,6 +267,150 @@ void main() {
 
       await cache.clearScope('20002');
       expect(cache.read('20002', 'feed'), isNull);
+    });
+  });
+
+  group('AccountsPage UI', () {
+    const nativeChannel = MethodChannel('app.inf.flutter/native');
+
+    setUp(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      await Prefs.instance.init();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (_) async => true);
+      Session.instance.resetForTest();
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, null);
+      Session.instance.resetForTest();
+    });
+
+    Widget host() => MaterialApp(
+          theme: infTheme(Brightness.light, AccentTheme.brand),
+          home: const AccountsPage(),
+        );
+
+    VaultData multiVault() => VaultData(
+          activeUid: '10001',
+          accounts: {
+            '10001': AccountVault(
+              uid: '10001',
+              screenName: 'Alice',
+              cookies: {
+                '.weibo.cn': {'SUB': '_2A25subA'},
+              },
+              gsid: '_2A25gsidA',
+              lastUsedAtMs: 2000,
+            ),
+            '20002': AccountVault(
+              uid: '20002',
+              screenName: 'Bob',
+              cookies: {
+                '.weibo.cn': {'SUB': '_2A25subB'},
+              },
+              lastUsedAtMs: 1000,
+            ),
+          },
+        );
+
+    testWidgets('shows empty hint and login entry when no accounts are saved', (tester) async {
+      await tester.pumpWidget(host());
+
+      expect(find.text('账号管理'), findsOneWidget);
+      expect(find.text('当前还没有已保存的账号'), findsOneWidget);
+      expect(find.text('登录账号'), findsOneWidget);
+      expect(find.text('退出登录'), findsNothing);
+      expect(find.text('退出当前账号'), findsNothing);
+      expect(find.text('退出全部账号'), findsNothing);
+    });
+
+    testWidgets('renders single-account logout action', (tester) async {
+      Session.instance.seedVaultForTest(
+        VaultData(
+          activeUid: '10001',
+          accounts: {
+            '10001': AccountVault(
+              uid: '10001',
+              screenName: 'Alice',
+              cookies: {
+                '.weibo.cn': {'SUB': '_2A25subA'},
+              },
+              gsid: '_2A25gsidA',
+            ),
+          },
+        ),
+      );
+      await tester.pumpWidget(host());
+
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.text('UID 10001 · 当前使用'), findsOneWidget);
+      expect(find.text('长效'), findsOneWidget);
+      expect(find.text('添加账号'), findsOneWidget);
+      expect(find.text('退出登录'), findsOneWidget);
+      expect(find.text('退出全部账号'), findsNothing);
+    });
+
+    testWidgets('renders multiple accounts and supports removing inactive account via menu', (tester) async {
+      Session.instance.seedVaultForTest(multiVault());
+      await tester.pumpWidget(host());
+
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.text('Bob'), findsOneWidget);
+      expect(find.text('退出当前账号'), findsOneWidget);
+      expect(find.text('退出全部账号'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('切换至此账号'), findsOneWidget);
+      expect(find.text('移除此账号'), findsOneWidget);
+
+      await tester.tap(find.text('移除此账号'));
+      await tester.pumpAndSettle();
+      expect(find.text('移除账号'), findsOneWidget);
+
+      await tester.tap(find.text('移除'));
+      await tester.pumpAndSettle();
+
+      expect(Session.instance.accounts.map((a) => a.uid), ['10001']);
+      expect(Session.instance.state, SessionState.loggedIn);
+      expect(find.text('Bob'), findsNothing);
+      expect(find.text('退出登录'), findsOneWidget);
+      expect(find.text('退出全部账号'), findsNothing);
+    });
+
+    testWidgets('logout current account keeps other saved account available', (tester) async {
+      Session.instance.seedVaultForTest(multiVault());
+      await tester.pumpWidget(host());
+
+      await tester.tap(find.text('退出当前账号'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出'));
+      await tester.pumpAndSettle();
+
+      expect(Session.instance.state, SessionState.loggedOut);
+      expect(Session.instance.accounts.map((a) => a.uid), ['20002']);
+      expect(find.text('Alice'), findsNothing);
+      expect(find.text('Bob'), findsOneWidget);
+      expect(find.text('UID 20002 · 轻触切换'), findsOneWidget);
+      expect(find.text('退出当前账号'), findsNothing);
+      expect(find.text('退出登录'), findsNothing);
+    });
+
+    testWidgets('logout all accounts clears every saved account', (tester) async {
+      Session.instance.seedVaultForTest(multiVault());
+      await tester.pumpWidget(host());
+
+      await tester.tap(find.text('退出全部账号'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部退出'));
+      await tester.pumpAndSettle();
+
+      expect(Session.instance.state, SessionState.loggedOut);
+      expect(Session.instance.accounts, isEmpty);
+      expect(find.text('当前还没有已保存的账号'), findsOneWidget);
     });
   });
 }

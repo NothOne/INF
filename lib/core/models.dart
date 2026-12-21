@@ -1997,11 +1997,11 @@ enum InfNavDest {
   profile('我', '个人主页、快捷入口与设置', true, false, ''),
   search('搜索', '打开搜索页', false, false, ''),
   compose('发微博', '打开编辑页发布微博', false, false, ''),
-  superTopics('超话', '进入超话中心', false, false, ''),
-  liked('赞过', '查看我赞过的微博', false, false, ''),
-  viewed('浏览记录', '查看最近看过的微博', false, false, ''),
-  drafts('草稿箱', '查看本地草稿', false, false, ''),
-  settings('设置', '打开应用设置', false, false, '');
+  superTopics('超话', '进入超话中心', true, false, ''),
+  liked('赞过', '查看我赞过的微博', true, false, ''),
+  viewed('浏览记录', '查看最近看过的微博', true, false, ''),
+  drafts('草稿箱', '查看本地草稿', true, false, ''),
+  settings('设置', '打开应用设置', true, false, '');
 
   final String label;
   final String description;

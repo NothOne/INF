@@ -210,9 +210,15 @@ class CommentTile extends StatelessWidget {
                                 constraints: const BoxConstraints(minWidth: 42, minHeight: 26),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 7),
-                                  child: InfCommentIcon(
-                                    size: 14,
-                                    color: scheme.onSurfaceVariant,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      InfCommentIcon(
+                                        size: 14,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
