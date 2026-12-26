@@ -16,6 +16,7 @@ import '../../core/status_store.dart';
 import 'audio_card.dart';
 import 'common.dart';
 import 'image_grid.dart';
+import 'live_card.dart';
 import 'rich_text.dart';
 import 'smart_image.dart';
 import 'vote_card.dart';
@@ -228,17 +229,20 @@ class CollapsibleStatusText extends StatefulWidget {
 
 class _CollapsibleStatusTextState extends State<CollapsibleStatusText> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(vsync: this, duration: InfMotion.feedback)
-    ..addListener(_onCollapseTick)
-    ..addStatusListener(_onCollapseStatus);
+    ..addListener(_onAnimTick)
+    ..addStatusListener(_onAnimStatus);
 
   double? _collapsedHeight;
   double? _collapsedWidth;
   bool _collapsing = false;
-  bool _startingCollapse = false;
-  double _collapseFrom = 0;
-  double _collapseTo = 0;
-  double _lastCollapseHeight = 0;
+  bool _expanding = false;
+  bool _startingAnim = false;
+  double _animFrom = 0;
+  double _animTo = 0;
+  double _lastAnimHeight = 0;
   Widget? _frozenExpanded;
+  final GlobalKey _measureKey = GlobalKey();
+  bool _measureScheduled = false;
 
   ({double height, double maxWidth})? _measureBox() {
     final box = context.findRenderObject();
@@ -259,42 +263,81 @@ class _CollapsibleStatusTextState extends State<CollapsibleStatusText> with Sing
     return false;
   }
 
-  void _onCollapseTick() {
-    if (_startingCollapse || !mounted || !_collapsing) return;
+  void _onAnimTick() {
+    if (_startingAnim || !mounted) return;
+    if (!_collapsing && !_expanding) return;
     final t = InfMotion.emphasized.transform(_controller.value);
-    final nextHeight = lerpDouble(_collapseFrom, _collapseTo, t)!;
-    final delta = _lastCollapseHeight - nextHeight;
-    _lastCollapseHeight = nextHeight;
-    if (delta > 0 && !_inReverseSliver()) {
-      final scrollable = Scrollable.maybeOf(context);
-      if (scrollable != null && scrollable.position.hasPixels) {
+    final nextHeight = lerpDouble(_animFrom, _animTo, t)!;
+    final scrollable = Scrollable.maybeOf(context);
+    if (_collapsing) {
+      final delta = _lastAnimHeight - nextHeight;
+      _lastAnimHeight = nextHeight;
+      if (delta > 0 && !_inReverseSliver() && scrollable != null && scrollable.position.hasPixels) {
         final position = scrollable.position;
         final target = (position.pixels - delta).clamp(position.minScrollExtent, position.maxScrollExtent);
         if ((target - position.pixels).abs() > 0.01) {
           position.jumpTo(target);
         }
       }
+    } else if (_expanding) {
+      final delta = nextHeight - _lastAnimHeight;
+      _lastAnimHeight = nextHeight;
+      // Adjusting before setState means Viewport.performLayout reads the shifted offset AND the
+      // expanded extent in the very same pass, keeping the top edge pinned with zero frame drift.
+      if (delta > 0 && scrollable != null && scrollable.position.hasPixels) {
+        scrollable.position.correctBy(-delta);
+      }
     }
     setState(() {});
   }
 
-  void _onCollapseStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _collapsing && mounted) {
+  void _onAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted && (_collapsing || _expanding)) {
       setState(() {
         _collapsing = false;
+        _expanding = false;
         _frozenExpanded = null;
       });
     }
+  }
+
+  void _startReverseExpand(double from) {
+    _collapsing = false;
+    _expanding = true;
+    _animFrom = from;
+    _animTo = from;
+    _lastAnimHeight = from;
+    _frozenExpanded = null;
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      if (!mounted || !_expanding || !widget.expanded) return;
+      final measured = _measureKey.currentContext?.findRenderObject();
+      if (measured is! RenderBox || !measured.hasSize || measured.size.height <= from + 1) {
+        setState(() => _expanding = false);
+        return;
+      }
+      _animTo = measured.size.height;
+      _lastAnimHeight = from;
+      _startingAnim = true;
+      _controller
+        ..duration = InfMotion.feedback
+        ..forward(from: 0);
+      _startingAnim = false;
+      setState(() {});
+    });
   }
 
   @override
   void didUpdateWidget(covariant CollapsibleStatusText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.itemId != widget.itemId) {
-      _startingCollapse = true;
+      _startingAnim = true;
       _controller.stop();
-      _startingCollapse = false;
+      _startingAnim = false;
       _collapsing = false;
+      _expanding = false;
       _frozenExpanded = null;
       _collapsedHeight = null;
       _collapsedWidth = null;
@@ -302,33 +345,44 @@ class _CollapsibleStatusTextState extends State<CollapsibleStatusText> with Sing
     }
     if (!oldWidget.expanded && widget.expanded) {
       final metrics = _measureBox();
-      if (metrics != null) {
+      if (!_collapsing && !_expanding && metrics != null) {
         _collapsedHeight = metrics.height;
         _collapsedWidth = metrics.maxWidth;
       }
-      if (_collapsing) {
-        _startingCollapse = true;
+      final from = metrics?.height;
+      if (_collapsing || _expanding) {
+        _startingAnim = true;
         _controller.stop();
-        _startingCollapse = false;
+        _startingAnim = false;
         _collapsing = false;
+        _expanding = false;
         _frozenExpanded = null;
+      }
+      if (from != null && _inReverseSliver()) {
+        _startReverseExpand(from);
       }
     } else if (oldWidget.expanded && !widget.expanded) {
       final metrics = _measureBox();
       final from = metrics?.height;
       final width = metrics?.maxWidth;
+      if (_expanding) {
+        _startingAnim = true;
+        _controller.stop();
+        _startingAnim = false;
+        _expanding = false;
+      }
       final to = (_collapsedHeight != null && _collapsedWidth == width) ? _collapsedHeight : null;
       if (from != null && to != null && from > to + 1) {
         _collapsing = true;
-        _collapseFrom = from;
-        _collapseTo = to;
-        _lastCollapseHeight = from;
+        _animFrom = from;
+        _animTo = to;
+        _lastAnimHeight = from;
         _frozenExpanded = oldWidget.expandedChild;
-        _startingCollapse = true;
+        _startingAnim = true;
         _controller
           ..duration = InfMotion.feedback
           ..forward(from: 0);
-        _startingCollapse = false;
+        _startingAnim = false;
       } else {
         _collapsing = false;
         _frozenExpanded = null;
@@ -346,15 +400,33 @@ class _CollapsibleStatusTextState extends State<CollapsibleStatusText> with Sing
   Widget build(BuildContext context) {
     if (_collapsing) {
       final t = InfMotion.emphasized.transform(_controller.value);
-      final height = lerpDouble(_collapseFrom, _collapseTo, t)!;
+      final height = lerpDouble(_animFrom, _animTo, t)!;
       return ClipRect(
         child: SizedBox(
           height: height,
           child: OverflowBox(
             alignment: Alignment.bottomLeft,
-            minHeight: _collapseFrom,
-            maxHeight: _collapseFrom,
+            minHeight: _animFrom,
+            maxHeight: _animFrom,
             child: _frozenExpanded,
+          ),
+        ),
+      );
+    }
+    if (_expanding) {
+      final t = InfMotion.emphasized.transform(_controller.value);
+      final height = lerpDouble(_animFrom, _animTo, t)!;
+      return ClipRect(
+        child: SizedBox(
+          height: height,
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minHeight: 0,
+            maxHeight: double.infinity,
+            child: KeyedSubtree(
+              key: _measureKey,
+              child: widget.expandedChild,
+            ),
           ),
         ),
       );
@@ -596,6 +668,10 @@ class _StatusRepostBlockState extends State<StatusRepostBlock> {
                       onTapDown: _expanded || _loadingLong ? null : () => _prefetch(original),
                       onTap: () => _toggleExpanded(original),
                     ),
+                  if (original.live != null) ...[
+                    const SizedBox(height: 8),
+                    LiveCard(live: original.live!, interactive: widget.interactive),
+                  ],
                   if (original.audio != null) ...[
                     const SizedBox(height: 8),
                     AudioCard(audio: original.audio!, statusId: original.id),

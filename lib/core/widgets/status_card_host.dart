@@ -9,6 +9,7 @@ import '../models.dart';
 import '../navigation.dart';
 import '../parse.dart';
 import '../prefs.dart';
+import '../share.dart' show statusRepostText;
 import '../status_store.dart';
 import 'comment_sheet.dart';
 import 'status_card.dart';
@@ -92,7 +93,16 @@ Widget buildStatusCard(
       }
     },
     onToggleLike: onToggleLike,
-    onRepost: (_) => openCompose(context, type: DraftType.repost, statusId: status.id),
+    onRepost: (_) {
+      final current = StatusStore.instance.apply(status);
+      final long = StatusStore.instance.longTextNow(current.id, editCount: current.editCount);
+      openCompose(
+        context,
+        type: DraftType.repost,
+        statusId: current.id,
+        initialText: statusRepostText(current, fullText: long?.text),
+      );
+    },
     onComment: (anchor) {
       final current = StatusStore.instance.apply(status);
       if (detail) {

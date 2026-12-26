@@ -106,6 +106,7 @@ class Entities {
     final article = incoming.article ?? existing.article;
     final card = incoming.card ?? existing.card;
     final audio = incoming.audio ?? existing.audio;
+    final live = incoming.live ?? existing.live;
     final vote = incoming.vote ?? existing.vote;
     final hasVote = incoming.hasVote || existing.hasVote;
     final repostOf = (existing.repostOf != null &&
@@ -128,6 +129,9 @@ class Entities {
         article?.url == existing.article?.url &&
         card?.url == existing.card?.url &&
         audio?.url == existing.audio?.url &&
+        live?.liveId == existing.live?.liveId &&
+        live?.status == existing.live?.status &&
+        live?.viewerCount == existing.live?.viewerCount &&
         _sameVote(vote, existing.vote) &&
         hasVote == existing.hasVote &&
         identical(repostOf, existing.repostOf) &&
@@ -165,6 +169,7 @@ class Entities {
       article: article,
       card: card,
       audio: audio,
+      live: live,
       vote: vote,
       hasVote: hasVote,
       links: links,

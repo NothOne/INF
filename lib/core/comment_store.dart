@@ -6,6 +6,7 @@ import 'api.dart';
 import 'failure.dart';
 import 'haptics.dart';
 import 'models.dart';
+import 'prefs.dart';
 import 'session.dart';
 import 'status_store.dart';
 import 'temp_files.dart';
@@ -41,8 +42,58 @@ class CommentStore extends ChangeNotifier {
   /// the next refresh naturally omits them.
   final Set<String> _deletedIds = {};
 
-  /// Drops unsent/unconfirmed local comments on sign-out or account switch.
+  /// Unsent comment/reply drafts kept across closing the comment sheet and app restarts, keyed by
+  /// [draftKey]. Bounded to [maxCommentDrafts] most-recently-updated entries.
+  static const int maxCommentDrafts = 60;
+  Map<String, String>? _drafts;
+
+  static String draftKey({required String statusId, String? commentId, String? rootId}) =>
+      commentId == null ? 's:$statusId' : 'r:$statusId:${rootId ?? commentId}:$commentId';
+
+  Map<String, String> _ensureDrafts() => _drafts ??= Map<String, String>.from(Prefs.instance.commentDrafts);
+
+  String? draftFor({required String statusId, String? commentId, String? rootId}) {
+    final value = _ensureDrafts()[draftKey(statusId: statusId, commentId: commentId, rootId: rootId)];
+    return (value == null || value.trim().isEmpty) ? null : value;
+  }
+
+  void saveDraft({
+    required String statusId,
+    String? commentId,
+    String? rootId,
+    required String text,
+  }) {
+    final key = draftKey(statusId: statusId, commentId: commentId, rootId: rootId);
+    final drafts = _ensureDrafts();
+    if (text.trim().isEmpty) {
+      if (drafts.remove(key) != null) {
+        Prefs.instance.saveCommentDrafts(drafts);
+      }
+      return;
+    }
+    if (drafts[key] == text) return;
+    drafts.remove(key);
+    drafts[key] = text;
+    while (drafts.length > maxCommentDrafts) {
+      drafts.remove(drafts.keys.first);
+    }
+    Prefs.instance.saveCommentDrafts(drafts);
+  }
+
+  void clearDraft({required String statusId, String? commentId, String? rootId}) {
+    final key = draftKey(statusId: statusId, commentId: commentId, rootId: rootId);
+    final drafts = _ensureDrafts();
+    if (drafts.remove(key) != null) {
+      Prefs.instance.saveCommentDrafts(drafts);
+    }
+  }
+
+  /// Drops unsent/unconfirmed local comments and drafts on sign-out or account switch.
   void reset() {
+    final hadDrafts = (_drafts?.isNotEmpty ?? false) || Prefs.instance.commentDrafts.isNotEmpty;
+    _drafts?.clear();
+    _drafts = null;
+    if (hadDrafts) Prefs.instance.saveCommentDrafts(const {});
     if (_pending.isEmpty && _pendingReplies.isEmpty && _deletedIds.isEmpty) return;
     _pending.clear();
     _pendingReplies.clear();

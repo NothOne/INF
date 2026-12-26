@@ -7,7 +7,7 @@ import '../haptics.dart';
 import '../media_save.dart';
 import '../models.dart';
 import '../native.dart';
-import '../navigation.dart' show openEditHistory, openEditStatus, openWeb;
+import '../navigation.dart' show openCopyText, openEditHistory, openEditStatus, openWeb;
 import '../parse.dart';
 import '../relation_store.dart';
 import '../session.dart';
@@ -87,7 +87,14 @@ List<StatusAction> statusActions(
     StatusAction(
       icon: Icons.copy_rounded,
       label: '复制文本',
-      run: () async => copy(status.text),
+      run: () async => openCopyText(
+        context,
+        text: current.text,
+        title: '复制正文',
+        statusId: current.id,
+        editCount: current.editCount,
+        isLongText: current.isLongText,
+      ),
     ),
     StatusAction(
       icon: Icons.link_rounded,

@@ -368,11 +368,6 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         onTap: () => openDrafts(context),
       ),
       _QuickAction(
-        icon: Icons.article_outlined,
-        label: '我的微博',
-        onTap: () => needsLogin(() => openUser(context, uid!)),
-      ),
-      _QuickAction(
         icon: Icons.history_rounded,
         label: '浏览记录',
         onTap: () => openViewed(context),
@@ -393,6 +388,11 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         glyph: (color) => InfSuperTopicIcon(size: 20, color: color),
         label: '超话',
         onTap: () => openSuperTopics(context),
+      ),
+      _QuickAction(
+        icon: Icons.live_tv_rounded,
+        label: '直播',
+        onTap: () => openLiveSquare(context),
       ),
       _QuickAction(
         icon: Icons.settings_outlined,
@@ -667,9 +667,10 @@ class _QuickGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = InfChrome.of(context);
-    Widget row(List<_QuickAction> items) => Row(
+    Widget row(List<_QuickAction?> items) => Row(
           children: [
-            for (final action in items) Expanded(child: _QuickTile(action: action)),
+            for (final action in items)
+              Expanded(child: action == null ? const SizedBox.shrink() : _QuickTile(action: action)),
           ],
         );
     return ContentColumn(
@@ -681,15 +682,20 @@ class _QuickGrid extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
-              row(actions.sublist(0, 4)),
-              Divider(
-                height: 1,
-                thickness: 0.6,
-                indent: 14,
-                endIndent: 14,
-                color: scheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-              row(actions.sublist(4)),
+              for (var i = 0; i < actions.length; i += 4) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    indent: 14,
+                    endIndent: 14,
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
+                row([
+                  ...actions.sublist(i, (i + 4) > actions.length ? actions.length : i + 4),
+                  for (var pad = actions.length - i; pad < 4; pad++) null,
+                ]),
+              ],
             ],
           ),
         ),

@@ -320,6 +320,7 @@ class Prefs extends ChangeNotifier {
   final ValueNotifier<int> homeLayoutNotifier = ValueNotifier(0);
   final ValueNotifier<int> feedSourcesPrefsNotifier = ValueNotifier(0);
   final ValueNotifier<int> recommendChannelsPrefsNotifier = ValueNotifier(0);
+  final ValueNotifier<int> liveHistoryNotifier = ValueNotifier(0);
 
   SharedPreferences get _prefs {
     assert(_ready, 'Prefs used before Prefs.instance.init(). main() awaits it; a test must '
@@ -848,6 +849,30 @@ class Prefs extends ChangeNotifier {
     draftsNotifier.value++;
   }
 
+  Map<String, String> get commentDrafts {
+    final raw = _prefs.getString('comment_drafts');
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String && entry.value is String && (entry.value as String).trim().isNotEmpty)
+            entry.key as String: entry.value as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> saveCommentDrafts(Map<String, String> drafts) async {
+    if (drafts.isEmpty) {
+      await _prefs.remove('comment_drafts');
+      return;
+    }
+    await _prefs.setString('comment_drafts', jsonEncode(drafts));
+  }
+
   int get nextDraftId {
     final value = _prefs.getInt('next_draft_id') ?? 1;
     _prefs.setInt('next_draft_id', value + 1);
@@ -869,6 +894,93 @@ class Prefs extends ChangeNotifier {
   Future<void> saveViewed(List<ViewedStatus> entries) async {
     await _prefs.setString('viewed', jsonEncode(entries.map((e) => e.toJson()).toList()));
     viewedNotifier.value++;
+  }
+
+  // --- Weibo Live preferences & watch history ---
+
+  bool get liveDanmakuEnabled => _prefs.getBool('live_danmaku_enabled') ?? true;
+
+  Future<void> setLiveDanmakuEnabled(bool value) async {
+    await _prefs.setBool('live_danmaku_enabled', value);
+  }
+
+  double get liveDanmakuOpacity => (_prefs.getDouble('live_danmaku_opacity') ?? 0.90).clamp(0.3, 1.0);
+
+  Future<void> setLiveDanmakuOpacity(double value) async {
+    await _prefs.setDouble('live_danmaku_opacity', value.clamp(0.3, 1.0));
+  }
+
+  double get liveDanmakuFontSize => (_prefs.getDouble('live_danmaku_font_size') ?? 14.5).clamp(12.0, 20.0);
+
+  Future<void> setLiveDanmakuFontSize(double value) async {
+    await _prefs.setDouble('live_danmaku_font_size', value.clamp(12.0, 20.0));
+  }
+
+  double get liveDanmakuSpeed => (_prefs.getDouble('live_danmaku_speed') ?? 1.0).clamp(0.6, 1.6);
+
+  Future<void> setLiveDanmakuSpeed(double value) async {
+    await _prefs.setDouble('live_danmaku_speed', value.clamp(0.6, 1.6));
+  }
+
+  /// Fraction of the player height used for danmaku (`0.3` top / `0.5` half / `0.85` full).
+  double get liveDanmakuArea => (_prefs.getDouble('live_danmaku_area') ?? 0.5).clamp(0.25, 0.9);
+
+  Future<void> setLiveDanmakuArea(double value) async {
+    await _prefs.setDouble('live_danmaku_area', value.clamp(0.25, 0.9));
+  }
+
+  bool get liveCoverVideo => _prefs.getBool('live_cover_video') ?? true;
+
+  Future<void> setLiveCoverVideo(bool value) async {
+    await _prefs.setBool('live_cover_video', value);
+  }
+
+  String? get livePreferredQuality {
+    final raw = _prefs.getString('live_preferred_quality');
+    return raw == null || raw.isEmpty ? null : raw;
+  }
+
+  Future<void> setLivePreferredQuality(String? label) async {
+    if (label == null || label.isEmpty) {
+      await _prefs.remove('live_preferred_quality');
+    } else {
+      await _prefs.setString('live_preferred_quality', label);
+    }
+  }
+
+  List<LiveRoomSummary> get liveHistory {
+    final raw = _prefs.getString('live_history');
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      return (jsonDecode(raw) as List)
+          .map((e) => LiveRoomSummary.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((room) => room.liveId.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> recordLiveHistory(LiveRoomSummary room) async {
+    if (room.liveId.isEmpty) return;
+    final next = [
+      room,
+      ...liveHistory.where((existing) => existing.liveId != room.liveId),
+    ];
+    if (next.length > 50) next.removeRange(50, next.length);
+    await _prefs.setString('live_history', jsonEncode(next.map((e) => e.toJson()).toList()));
+    liveHistoryNotifier.value++;
+  }
+
+  Future<void> removeLiveHistory(String liveId) async {
+    final next = liveHistory.where((existing) => existing.liveId != liveId).toList();
+    await _prefs.setString('live_history', jsonEncode(next.map((e) => e.toJson()).toList()));
+    liveHistoryNotifier.value++;
+  }
+
+  Future<void> clearLiveHistory() async {
+    await _prefs.remove('live_history');
+    liveHistoryNotifier.value++;
   }
 
   bool get didShowWelcome => _prefs.getBool('welcome') ?? false;

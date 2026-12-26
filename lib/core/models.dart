@@ -188,7 +188,250 @@ class AudioClip {
 }
 
 /// What a link in a post points at, as far as its address and Weibo's little icon tell.
-enum LinkKind { web, video, audio, article, place, superTopic, vote, lottery, group }
+enum LinkKind { web, video, audio, article, place, superTopic, vote, lottery, group, live }
+
+/// State of a Weibo live room as reported by `status` / `live_status`.
+enum LiveStatus {
+  scheduled,
+  live,
+  replay,
+  ended,
+  unknown;
+
+  static LiveStatus fromCode(int? code, {bool hasReplay = false, int? playSwitch}) {
+    if (playSwitch == 0) return LiveStatus.ended;
+    return switch (code) {
+      0 => LiveStatus.scheduled,
+      1 => LiveStatus.live,
+      3 => hasReplay ? LiveStatus.replay : LiveStatus.ended,
+      2 || 4 || 5 => LiveStatus.ended,
+      _ => hasReplay ? LiveStatus.replay : LiveStatus.unknown,
+    };
+  }
+
+  String get label => switch (this) {
+        LiveStatus.scheduled => '未开播',
+        LiveStatus.live => '直播中',
+        LiveStatus.replay => '回放',
+        LiveStatus.ended => '已结束',
+        LiveStatus.unknown => '直播',
+      };
+}
+
+/// One playable HLS stream quality variant for a live room.
+class LiveQuality {
+  final String label;
+  final String url;
+
+  const LiveQuality({required this.label, required this.url});
+}
+
+/// Lightweight live room card carried by feed posts (`Status.live`) and the live square directory.
+class LiveRoomSummary {
+  final String liveId;
+  final String title;
+  final String? coverUrl;
+  final User host;
+  final LiveStatus status;
+  final String? mid;
+  final int? viewerCount;
+  final DateTime? startTime;
+  final int width;
+  final int height;
+
+  const LiveRoomSummary({
+    required this.liveId,
+    required this.title,
+    this.coverUrl,
+    required this.host,
+    this.status = LiveStatus.unknown,
+    this.mid,
+    this.viewerCount,
+    this.startTime,
+    this.width = 0,
+    this.height = 0,
+  });
+
+  String get webUrl => 'https://weibo.com/l/wblive/p/show/$liveId';
+  String get appUrl => 'sinaweibo://wblive?live_id=${Uri.encodeQueryComponent(liveId)}';
+  bool get isLive => status == LiveStatus.live;
+  bool get isReplay => status == LiveStatus.replay;
+  double get aspectRatio => width > 0 && height > 0 ? width / height : 16 / 9;
+
+  Map<String, dynamic> toJson() => {
+        'liveId': liveId,
+        'title': title,
+        if (coverUrl != null) 'coverUrl': coverUrl,
+        'host': host.toJson(),
+        'status': status.name,
+        if (mid != null) 'mid': mid,
+        if (viewerCount != null) 'viewerCount': viewerCount,
+        if (startTime != null) 'startTime': startTime!.millisecondsSinceEpoch,
+        'width': width,
+        'height': height,
+      };
+
+  static LiveRoomSummary fromJson(Map<String, dynamic> json) {
+    final statusName = json['status'] as String?;
+    final status = LiveStatus.values.firstWhere(
+      (value) => value.name == statusName,
+      orElse: () => LiveStatus.unknown,
+    );
+    final startMs = (json['startTime'] as num?)?.toInt();
+    return LiveRoomSummary(
+      liveId: json['liveId'] as String? ?? '',
+      title: json['title'] as String? ?? '微博直播',
+      coverUrl: json['coverUrl'] as String?,
+      host: User.fromJson(Map<String, dynamic>.from((json['host'] as Map?) ?? const {})),
+      status: status,
+      mid: json['mid'] as String?,
+      viewerCount: (json['viewerCount'] as num?)?.toInt(),
+      startTime: startMs == null ? null : DateTime.fromMillisecondsSinceEpoch(startMs),
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Full live room state returned by `l/pc/anchor/live` (and enriched with `show_pc_live.json`).
+class LiveRoom {
+  final String liveId;
+  final String title;
+  final String? coverUrl;
+  final LiveStatus status;
+  final String? mid;
+  final int width;
+  final int height;
+  final bool landscape;
+  final User host;
+  final String? verifiedReason;
+  final DateTime? startTime;
+  final DateTime? endTime;
+  final String? hlsUrl;
+  final String? flvUrl;
+  final String? replayUrl;
+  final List<LiveQuality> qualities;
+  final int? viewerCount;
+  final int repostsCount;
+  final int commentsCount;
+  final int attitudesCount;
+  final bool following;
+  final bool liked;
+  final int watchLimit;
+  final bool paid;
+  final int playSwitch;
+
+  const LiveRoom({
+    required this.liveId,
+    required this.title,
+    this.coverUrl,
+    this.status = LiveStatus.unknown,
+    this.mid,
+    this.width = 0,
+    this.height = 0,
+    this.landscape = true,
+    required this.host,
+    this.verifiedReason,
+    this.startTime,
+    this.endTime,
+    this.hlsUrl,
+    this.flvUrl,
+    this.replayUrl,
+    this.qualities = const [],
+    this.viewerCount,
+    this.repostsCount = 0,
+    this.commentsCount = 0,
+    this.attitudesCount = 0,
+    this.following = false,
+    this.liked = false,
+    this.watchLimit = 0,
+    this.paid = true,
+    this.playSwitch = 1,
+  });
+
+  bool get isLive => status == LiveStatus.live;
+  bool get isReplay => status == LiveStatus.replay;
+  bool get isScheduled => status == LiveStatus.scheduled;
+  bool get isEnded => status == LiveStatus.ended;
+  bool get hasReplay => replayUrl != null && replayUrl!.isNotEmpty;
+  bool get isPayRestricted => watchLimit == 8 || (watchLimit > 0 && !paid);
+  String get webUrl => 'https://weibo.com/l/wblive/p/show/$liveId';
+  String get appUrl => 'sinaweibo://wblive?live_id=${Uri.encodeQueryComponent(liveId)}';
+  double get aspectRatio {
+    if (width > 0 && height > 0) return width / height;
+    return landscape ? 16 / 9 : 9 / 16;
+  }
+
+  /// Best HLS URL for playback: active stream when live, replay stream when replay.
+  String? get playableUrl {
+    if (isLive) {
+      if (qualities.isNotEmpty) return qualities.first.url;
+      if (hlsUrl != null && hlsUrl!.isNotEmpty) return hlsUrl;
+    }
+    if (isReplay || hasReplay) {
+      if (replayUrl != null && replayUrl!.isNotEmpty) return replayUrl;
+    }
+    if (isEnded || isScheduled) return null;
+    if (qualities.isNotEmpty) return qualities.first.url;
+    return (hlsUrl != null && hlsUrl!.isNotEmpty) ? hlsUrl : null;
+  }
+
+  LiveRoom copyWith({
+    LiveStatus? status,
+    int? viewerCount,
+    bool? following,
+    bool? liked,
+    int? attitudesCount,
+    int? commentsCount,
+    int? repostsCount,
+    String? replayUrl,
+    String? hlsUrl,
+    List<LiveQuality>? qualities,
+  }) =>
+      LiveRoom(
+        liveId: liveId,
+        title: title,
+        coverUrl: coverUrl,
+        status: status ?? this.status,
+        mid: mid,
+        width: width,
+        height: height,
+        landscape: landscape,
+        host: host,
+        verifiedReason: verifiedReason,
+        startTime: startTime,
+        endTime: endTime,
+        hlsUrl: hlsUrl ?? this.hlsUrl,
+        flvUrl: flvUrl,
+        replayUrl: replayUrl ?? this.replayUrl,
+        qualities: qualities ?? this.qualities,
+        viewerCount: viewerCount ?? this.viewerCount,
+        repostsCount: repostsCount ?? this.repostsCount,
+        commentsCount: commentsCount ?? this.commentsCount,
+        attitudesCount: attitudesCount ?? this.attitudesCount,
+        following: following ?? this.following,
+        liked: liked ?? this.liked,
+        watchLimit: watchLimit,
+        paid: paid,
+        playSwitch: playSwitch,
+      );
+
+  LiveRoomSummary toSummary() => LiveRoomSummary(
+        liveId: liveId,
+        title: title,
+        coverUrl: coverUrl,
+        host: host,
+        status: status,
+        mid: mid,
+        viewerCount: viewerCount,
+        startTime: startTime,
+        width: width,
+        height: height,
+      );
+}
+
+/// Real-time status & viewer count from `l/lua/pc/room/status`.
+typedef LiveRoomStatus = ({LiveStatus status, int? viewerCount});
 
 /// A link as the post shows it: the address, and the words and kind Weibo draws in its place.
 class WeiboLink {
@@ -318,6 +561,7 @@ class Status {
   final Article? article;
   final LinkCard? card;
   final AudioClip? audio;
+  final LiveRoomSummary? live;
   final Vote? vote;
 
   /// True when the post carries a poll even if the m.weibo.cn feed only sent `is_vote: 1` without
@@ -356,6 +600,7 @@ class Status {
     this.article,
     this.card,
     this.audio,
+    this.live,
     this.vote,
     this.hasVote = false,
     this.links = const {},
@@ -385,6 +630,7 @@ class Status {
     bool? isLongText,
     String? source,
     Map<String, WeiboLink>? links,
+    LiveRoomSummary? live,
     Vote? vote,
     bool? hasVote,
     int? editCount,
@@ -408,6 +654,7 @@ class Status {
         article: article,
         card: card,
         audio: audio,
+        live: live ?? this.live,
         vote: vote ?? this.vote,
         hasVote: hasVote ?? this.hasVote,
         links: links ?? this.links,
@@ -524,6 +771,8 @@ class NotificationItem {
   final DateTime createdAt;
   final String? statusId;
   final String? commentId;
+  final String? rootCommentId;
+  final Status? targetStatus;
   final String? targetText;
   final String? targetImage;
 
@@ -535,9 +784,23 @@ class NotificationItem {
     required this.createdAt,
     this.statusId,
     this.commentId,
+    this.rootCommentId,
+    this.targetStatus,
     this.targetText,
     this.targetImage,
   });
+
+  bool get isCommentNotification =>
+      kind == NotificationKind.comment || kind == NotificationKind.mentionInComment;
+
+  /// True when this notification refers to a reply nested inside a comment floor rather than a
+  /// top-level comment.
+  bool get isFloorReply =>
+      isCommentNotification &&
+      commentId != null &&
+      rootCommentId != null &&
+      rootCommentId != '0' &&
+      rootCommentId != commentId;
 }
 
 class Conversation {
@@ -1998,6 +2261,7 @@ enum InfNavDest {
   search('搜索', '打开搜索页', false, false, ''),
   compose('发微博', '打开编辑页发布微博', false, false, ''),
   superTopics('超话', '进入超话中心', true, false, ''),
+  live('直播', '浏览正在直播与直播间', true, false, ''),
   liked('赞过', '查看我赞过的微博', true, false, ''),
   viewed('浏览记录', '查看最近看过的微博', true, false, ''),
   drafts('草稿箱', '查看本地草稿', true, false, ''),

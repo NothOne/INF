@@ -78,7 +78,12 @@ class _WebPageState extends State<WebPage> {
         // A tap on 在微博中查看 and the like: a post, a person or a topic opens on INF's own page.
         if (scheme == 'sinaweibo') {
           final target = linkTargetOf(request.url);
-          if (target is StatusTarget || target is UserTarget || target is TopicTarget || target is SuperTopicTarget) {
+          if (target is StatusTarget ||
+              target is UserTarget ||
+              target is TopicTarget ||
+              target is SuperTopicTarget ||
+              target is LiveTarget ||
+              target is LiveSquareTarget) {
             openLink(context, request.url);
             return NavigationDecision.prevent;
           }

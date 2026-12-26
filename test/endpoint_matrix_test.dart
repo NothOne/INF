@@ -57,6 +57,7 @@ void main() {
     // attaches the session's cookie to that host.
     final byPrefix = <String, EndpointHost>{
       'https://weibo.com/ajax/': EndpointHost.weiboCom,
+      'https://weibo.com/l/': EndpointHost.weiboComLive,
       'https://passport.weibo.com/': EndpointHost.passport,
       'https://m.s.weibo.com/': EndpointHost.msWeibo,
       'https://ai.s.weibo.com/': EndpointHost.aiWeibo,

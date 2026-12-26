@@ -34,6 +34,8 @@ class DiscussionLists extends StatefulWidget {
     required this.onShowComments,
     required this.onComment,
     this.commentBarKey,
+    this.highlightCommentId,
+    this.pinnedComment,
   });
 
   final Status status;
@@ -46,6 +48,8 @@ class DiscussionLists extends StatefulWidget {
   final VoidCallback onShowComments;
   final void Function(BuildContext anchor) onComment;
   final GlobalKey? commentBarKey;
+  final String? highlightCommentId;
+  final Comment? pinnedComment;
 
   @override
   State<DiscussionLists> createState() => _DiscussionListsState();
@@ -69,6 +73,24 @@ class _DiscussionListsState extends State<DiscussionLists> {
   static const double _edgeGuard = 24;
   double _swipeDistance = 0;
   bool _swipeFromEdge = false;
+  final GlobalKey _highlightKey = GlobalKey();
+  bool _highlightScrolled = false;
+
+  void _maybeScrollToHighlight() {
+    if (_highlightScrolled || widget.highlightCommentId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _highlightScrolled) return;
+      final target = _highlightKey.currentContext;
+      if (target == null) return;
+      _highlightScrolled = true;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.25,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -275,7 +297,13 @@ class _DiscussionListsState extends State<DiscussionLists> {
       for (final item in comments.items)
         if (!pendingIds.contains(item.id) && !CommentStore.instance.isDeleted(item.id)) item,
     ];
-    if (loaded.isEmpty && pending.isEmpty) {
+    final pinned = widget.pinnedComment;
+    final showPinned = pinned != null &&
+        !pendingIds.contains(pinned.id) &&
+        !loaded.any((item) => item.id == pinned.id) &&
+        !CommentStore.instance.isDeleted(pinned.id);
+    final displayLoaded = showPinned ? [pinned, ...loaded] : loaded;
+    if (displayLoaded.isEmpty && pending.isEmpty) {
       if (comments.loading) {
         return _pagedList(primary: primary, count: 0, item: (_, _) => const SizedBox.shrink(), tail: _initialLoading('正在加载评论…'));
       }
@@ -301,7 +329,12 @@ class _DiscussionListsState extends State<DiscussionLists> {
       );
     }
     final skipIntro = InfLook.of(context).liquidUltra;
-    final count = pending.length + loaded.length;
+    final count = pending.length + displayLoaded.length;
+    final highlightId = widget.highlightCommentId;
+    if (highlightId != null &&
+        displayLoaded.any((c) => c.id == highlightId || c.replies.any((r) => r.id == highlightId))) {
+      _maybeScrollToHighlight();
+    }
     return _pagedList(
       primary: primary,
       count: count,
@@ -339,34 +372,44 @@ class _DiscussionListsState extends State<DiscussionLists> {
             ],
           );
         }
-        final comment = loaded[index - pending.length];
+        final comment = displayLoaded[index - pending.length];
+        final isHighlighted = highlightId != null &&
+            (comment.id == highlightId ||
+                comment.id == widget.pinnedComment?.id ||
+                comment.replies.any((r) => r.id == highlightId));
+        final tile = CommentTile(
+          comment: comment,
+          postAuthorId: status.author.id,
+          onOpenUser: (uid) => openUser(context, uid),
+          onOpenTopic: (name) => openTopic(context, name),
+          onOpenUrl: (url) => openLink(context, url),
+          onOpenFloor: () => openCommentFloor(context, status: status, root: comment),
+          onReply: (anchor) => _reply(anchor, comment),
+          onTap: (anchor) => _reply(anchor, comment),
+          onLongPress: (anchor, point) => showCommentActions(
+            context,
+            comment: comment,
+            status: status,
+            anchor: anchor,
+            pointer: point,
+            onReply: () => _reply(anchor, comment),
+          ),
+          onOpenImage: (images, imageIndex, tag) {
+            openImage(context, media: images, index: imageIndex, heroTag: tag);
+          },
+        );
         return AppearIn(
           key: ValueKey(comment.id),
           animate: !skipIntro && _playIntro(_commentIntro, _commentPlayed, comment.id),
           grow: false,
           child: Column(
             children: [
-              CommentTile(
-                comment: comment,
-                postAuthorId: status.author.id,
-                onOpenUser: (uid) => openUser(context, uid),
-                onOpenTopic: (name) => openTopic(context, name),
-                onOpenUrl: (url) => openLink(context, url),
-                onOpenFloor: () => openCommentFloor(context, status: status, root: comment),
-                onReply: (anchor) => _reply(anchor, comment),
-                onTap: (anchor) => _reply(anchor, comment),
-                onLongPress: (anchor, point) => showCommentActions(
-                  context,
-                  comment: comment,
-                  status: status,
-                  anchor: anchor,
-                  pointer: point,
-                  onReply: () => _reply(anchor, comment),
-                ),
-                onOpenImage: (images, imageIndex, tag) {
-                  openImage(context, media: images, index: imageIndex, heroTag: tag);
-                },
-              ),
+              isHighlighted
+                  ? KeyedSubtree(
+                      key: _highlightKey,
+                      child: CommentHighlightFlash(child: tile),
+                    )
+                  : tile,
               const Divider(indent: 64),
             ],
           ),

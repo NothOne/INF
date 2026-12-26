@@ -8,6 +8,7 @@ import '../core/pane.dart';
 import '../core/prefs.dart';
 import '../core/status_store.dart';
 import '../core/system_bars.dart';
+import '../core/widgets/copy_text_page.dart';
 import '../core/widgets/covered_snapshot.dart';
 import '../core/widgets/viewer_hero.dart';
 import '../features/captcha/captcha_dialog.dart';
@@ -18,6 +19,8 @@ import '../features/detail/status_detail_page.dart';
 import '../features/friends/friends_page.dart';
 import '../features/history/drafts_page.dart';
 import '../features/history/viewed_page.dart';
+import '../features/live/live_room_page.dart';
+import '../features/live/live_square_page.dart';
 import '../features/login/login_page.dart';
 import '../features/longimage/long_image_page.dart';
 import '../features/media/image_viewer_page.dart';
@@ -120,6 +123,7 @@ Future<void> openStatus(
   required String statusId,
   Status? seed,
   bool jumpToComments = false,
+  String? highlightCommentId,
 }) {
   // Lists pass the post they show, also when the tap was on the original it reposts.
   final matching = seed?.id == statusId ? seed : (seed?.repostOf?.id == statusId ? seed?.repostOf : null);
@@ -136,18 +140,55 @@ Future<void> openStatus(
     StatusDetailPage(
       statusId: statusId,
       seed: matching,
-      jumpToComments: jumpToComments,
+      jumpToComments: jumpToComments || highlightCommentId != null,
+      highlightCommentId: highlightCommentId,
     ),
     pane: 'status:$statusId',
     origin: origin,
   );
 }
 
-/// The replies under one comment of a post.
-Future<void> openCommentFloor(BuildContext context, {required Status status, required Comment root}) => pushInf(
+/// The replies under one comment of a post. Pass [root] when already loaded, or [rootId] when
+/// jumping directly from a notification.
+Future<void> openCommentFloor(
+  BuildContext context, {
+  required Status status,
+  Comment? root,
+  String? rootId,
+  String? highlightCommentId,
+}) {
+  final id = root?.id ?? rootId;
+  assert(id != null && id.isNotEmpty, 'openCommentFloor requires root or rootId');
+  return pushInf(
+    context,
+    CommentFloorPage(
+      status: status,
+      commentId: id!,
+      root: root,
+      highlightCommentId: highlightCommentId,
+    ),
+    pane: 'floor:$id',
+  );
+}
+
+/// Opens a dedicated free-selection screen for copying part or all of a post / comment.
+Future<void> openCopyText(
+  BuildContext context, {
+  required String text,
+  String title = '复制文本',
+  String? statusId,
+  int editCount = 0,
+  bool isLongText = false,
+}) =>
+    pushInf(
       context,
-      CommentFloorPage(status: status, commentId: root.id, root: root),
-      pane: 'floor:${root.id}',
+      CopyTextPage(
+        text: text,
+        title: title,
+        statusId: statusId,
+        editCount: editCount,
+        isLongText: isLongText,
+      ),
     );
 
 Future<void> openUser(BuildContext context, String uid) =>
@@ -370,6 +411,10 @@ Future<void> openLink(BuildContext context, String url, {String? title}) async {
       return openTopic(context, name);
     case SuperTopicTarget(:final containerId, :final name):
       return openSuperTopic(context, containerId: containerId, name: name);
+    case LiveTarget(:final liveId):
+      return openLive(context, liveId);
+    case LiveSquareTarget():
+      return openLiveSquare(context);
     case WebTarget(:final url):
       return openWeb(context, url);
     case AppOnlyTarget(:final url):
@@ -390,6 +435,12 @@ Future<void> openPlace(BuildContext context, Place place) => showPlaceSheet(cont
 /// [statusId] is the post the video came with, fetched again for a fresh address if [url] fails.
 Future<void> openVideo(BuildContext context, String url, {String? coverUrl, String? statusId}) =>
     pushInf(context, VideoPage(url: url, coverUrl: coverUrl, statusId: statusId), overlay: true);
+
+Future<void> openLive(BuildContext context, String liveId, {LiveRoomSummary? seed}) =>
+    pushInf(context, LiveRoomPage(liveId: liveId, seed: seed));
+
+Future<void> openLiveSquare(BuildContext context) =>
+    pushInf(context, const LiveSquarePage(standalone: true));
 
 Future<void> openImage(
   BuildContext context, {

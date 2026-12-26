@@ -168,6 +168,7 @@ void main() {
         InfNavDest.inbox,
         InfNavDest.profile,
         InfNavDest.superTopics,
+        InfNavDest.live,
         InfNavDest.liked,
         InfNavDest.viewed,
         InfNavDest.drafts,

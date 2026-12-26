@@ -34,7 +34,7 @@ import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/viewer_hero.dart';
-import 'video_page.dart' show VideoSpeedBoostPill;
+import 'video_page.dart' show VideoSpeedBoostController, VideoSpeedBoostPill;
 
 class ImageViewerPage extends StatefulWidget {
   const ImageViewerPage({
@@ -1063,7 +1063,9 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
   bool _error = false;
   bool _refreshed = false;
   bool _controls = false;
-  bool _boosting = false;
+  late final VideoSpeedBoostController _boost = VideoSpeedBoostController(onChanged: () {
+    if (mounted) setState(() {});
+  });
   bool _wasPlaying = false;
   bool _screenHeld = false;
   bool _handedOff = false;
@@ -1142,6 +1144,7 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
     Playback.instance.release(this);
     _hideTimer?.cancel();
     _saveTimer?.cancel();
+    _boost.dispose();
     _settle.dispose();
     if (!_handedOff) {
       _savePosition();
@@ -1193,8 +1196,8 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
   void _deactivate() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
-    if (_boosting) {
-      _boosting = false;
+    if (_boost.holding || _boost.locked) {
+      _boost.clearLock();
       _controller?.setPlaybackSpeed(1);
     }
     _savePosition();
@@ -1440,13 +1443,23 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
             onLongPressStart: (_) {
               if (Touches.multiTouch || !_ready || controller == null) return;
               Haptic.longPress.play();
-              controller.setPlaybackSpeed(2);
-              setState(() => _boosting = true);
+              controller.setPlaybackSpeed(_boost.start());
+            },
+            onLongPressMoveUpdate: (details) {
+              if (!_boost.holding) return;
+              if (_boost.update(details.offsetFromOrigin.dy)) {
+                Haptic.selection.play();
+              }
             },
             onLongPressEnd: (_) {
-              if (!_boosting) return;
-              controller?.setPlaybackSpeed(1);
-              setState(() => _boosting = false);
+              final result = _boost.end(baseSpeed: 1);
+              if (result == null) return;
+              if (result.toggled) Haptic.selection.play();
+              controller?.setPlaybackSpeed(result.speed);
+            },
+            onLongPressCancel: () {
+              final speed = _boost.cancel(baseSpeed: 1);
+              if (speed != null) controller?.setPlaybackSpeed(speed);
             },
             onVerticalDragStart: _onDragStart,
             onVerticalDragUpdate: (details) => _onDragUpdate(details, screen.height),
@@ -1489,13 +1502,19 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
               ],
             ),
           ),
-        if (_boosting && _drag == 0)
+        if (_boost.pill case final pill? when _drag == 0)
           Positioned(
             top: padding.top + 12,
             left: 0,
             right: 0,
-            child: const IgnorePointer(
-              child: Center(child: VideoSpeedBoostPill()),
+            child: IgnorePointer(
+              child: Center(
+                child: VideoSpeedBoostPill(
+                  label: pill.label,
+                  icon: pill.icon,
+                  accent: pill.accent,
+                ),
+              ),
             ),
           ),
         if (_ready && controller != null && _drag == 0)

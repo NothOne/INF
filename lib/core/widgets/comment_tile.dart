@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../core/chrome.dart';
 import '../../core/comment_store.dart';
@@ -7,7 +6,7 @@ import '../../core/container_route.dart';
 import '../../core/haptics.dart';
 import '../../core/image_url.dart';
 import '../../core/models.dart';
-import '../../core/navigation.dart' show openCompose, openWeb;
+import '../../core/navigation.dart' show openCompose, openCopyText, openWeb;
 import '../../core/parse.dart';
 import '../../core/session.dart';
 import '../../core/share.dart' show commentReportLink, commentRepostText;
@@ -152,24 +151,26 @@ class CommentTile extends StatelessWidget {
                         const SizedBox(width: 4),
                         GenderMark(female: comment.author.gender == 'f'),
                       ],
-                      // Show our own 「博主」 pill when this comment is by the post author and Weibo
-                      // did not already include a `blogger` badge.
-                      if (isPostAuthor && !hasBloggerBadge) ...[
+                      // Unify 「博主」 across top-level comments, inline reply previews, and floor
+                      // threads using the same local pill instead of mixing Weibo's image badge
+                      // with our pill when endpoints omit `comment_badge`.
+                      if (isPostAuthor || hasBloggerBadge) ...[
                         const SizedBox(width: 5),
                         const _AuthorBadge(),
                       ],
-                      // 金粉 / 铁粉 / 钻粉 / 博主: Weibo's own pictures, drawn slightly taller than the
+                      // 金粉 / 铁粉 / 钻粉: Weibo's own pictures, drawn slightly taller than the
                       // name because the PNG assets carry transparent top/bottom padding.
-                      for (final badge in comment.badges) ...[
-                        const SizedBox(width: 5),
-                        SmartImage(
-                          url: badge.url,
-                          width: 19 * badge.aspect,
-                          height: 19,
-                          fit: BoxFit.contain,
-                          placeholderColor: Colors.transparent,
-                        ),
-                      ],
+                      for (final badge in comment.badges)
+                        if (badge.name != 'blogger') ...[
+                          const SizedBox(width: 5),
+                          SmartImage(
+                            url: badge.url,
+                            width: 19 * badge.aspect,
+                            height: 19,
+                            fit: BoxFit.contain,
+                            placeholderColor: Colors.transparent,
+                          ),
+                        ],
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -416,7 +417,8 @@ class _InlineReplies extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 3),
                     child: _ReplyPreview(
                       reply: reply,
-                      isPostAuthor: postAuthorId != null && postAuthorId!.isNotEmpty && reply.author.id == postAuthorId,
+                      isPostAuthor: (postAuthorId != null && postAuthorId!.isNotEmpty && reply.author.id == postAuthorId) ||
+                          reply.badges.any((badge) => badge.name == 'blogger'),
                       style: style,
                       onOpenImage: onOpenImage,
                       onOpenUser: onOpenUser,
@@ -559,11 +561,11 @@ Future<void> showCommentActions(
       StatusAction(
         icon: Icons.copy_rounded,
         label: '复制',
-        run: () async {
-          await Clipboard.setData(ClipboardData(text: comment.text));
-          Haptic.selection.play();
-          if (context.mounted) showMessage(context, '已复制评论');
-        },
+        run: () async => openCopyText(
+          context,
+          text: comment.text,
+          title: '复制评论',
+        ),
       ),
       StatusAction(
         icon: Icons.chat_bubble_outline_rounded,
@@ -652,5 +654,42 @@ Future<void> _confirmDeleteComment(
   } else {
     onDeleted?.call();
     showMessage(context, '已删除评论');
+  }
+}
+
+/// Brief subtle tint drawn behind a comment jumped to from a notification, fading away after a
+/// short pause so the target stands out without lingering permanently.
+class CommentHighlightFlash extends StatefulWidget {
+  const CommentHighlightFlash({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<CommentHighlightFlash> createState() => _CommentHighlightFlashState();
+}
+
+class _CommentHighlightFlashState extends State<CommentHighlightFlash> {
+  bool _lit = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Future<void>.delayed(const Duration(milliseconds: 1400), () {
+        if (mounted) setState(() => _lit = false);
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = Theme.of(context).colorScheme.primaryContainer;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 650),
+      curve: Curves.easeOutCubic,
+      color: _lit ? tint.withValues(alpha: 0.45) : tint.withValues(alpha: 0),
+      child: widget.child,
+    );
   }
 }

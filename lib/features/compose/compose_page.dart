@@ -12,6 +12,7 @@ import '../../core/models.dart';
 import '../../core/navigation.dart';
 import '../../core/parse.dart';
 import '../../core/prefs.dart';
+import '../../core/share.dart' show statusRepostText;
 import '../../core/status_store.dart';
 import '../../core/temp_files.dart';
 import '../../core/widgets/common.dart';
@@ -184,7 +185,25 @@ class _ComposePageState extends State<ComposePage> {
     if (statusId != null) {
       try {
         final status = await WeiboApi.instance.status(statusId);
-        if (mounted) setState(() => _target = status);
+        if (mounted) {
+          setState(() {
+            _target = status;
+            if (status != null &&
+                _isRepost &&
+                _draftId == 0 &&
+                widget.initialText == null &&
+                _text.text.isEmpty) {
+              final long = status.isLongText
+                  ? StatusStore.instance.longTextNow(status.id, editCount: status.editCount)
+                  : null;
+              final chain = statusRepostText(status, fullText: long?.text);
+              if (chain != null) {
+                _text.text = chain;
+                _text.selection = const TextSelection.collapsed(offset: 0);
+              }
+            }
+          });
+        }
       } catch (_) {}
     }
     if (!mounted) return;

@@ -11,6 +11,7 @@ import '../../core/motion.dart';
 import '../../core/navigation.dart';
 import '../../core/paging.dart';
 import '../../core/prefs.dart';
+import '../../core/share.dart' show statusRepostText;
 import '../../core/status_store.dart';
 import '../../core/widgets/comment_sheet.dart';
 import '../../core/widgets/common.dart';
@@ -37,6 +38,7 @@ class StatusDetailPage extends StatefulWidget {
     this.seed,
     this.cachedComments,
     this.jumpToComments = false,
+    this.highlightCommentId,
   });
 
   final String statusId;
@@ -49,6 +51,9 @@ class StatusDetailPage extends StatefulWidget {
   /// When opened from a feed card's comment button on a post that already has comments, scroll
   /// straight to the comment header so the discussion shows first.
   final bool jumpToComments;
+
+  /// Comment to scroll to and briefly highlight (used when jumping from notifications).
+  final String? highlightCommentId;
 
   @override
   State<StatusDetailPage> createState() => _StatusDetailPageState();
@@ -85,6 +90,8 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
   CommentSort _sort = CommentSort.hot;
   bool _showingReposts = false;
   bool _repostsStarted = false;
+  Comment? _pinnedComment;
+  bool _highlightLookupStarted = false;
 
   PagingController<Comment> _commentsPager(CommentSort sort) => PagingController<Comment>(
     fetch: (cursor) async {
@@ -95,11 +102,28 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
       );
       // A pending comment that this page contains is now the server's copy; one it does not
       // contain (a hot-ordered first page often omits what was just written) stays on screen.
-      if (cursor == null) CommentStore.instance.settle(widget.statusId, loaded: page.items);
+      if (cursor == null) {
+        CommentStore.instance.settle(widget.statusId, loaded: page.items);
+        _ensureHighlightedComment(page.items);
+      }
       return page;
     },
     id: (comment) => comment.id,
   );
+
+  /// When jumping from a notification to a comment that is not on page 1, fetch it directly via
+  /// `replyThread` so it still surfaces at the top of the discussion.
+  void _ensureHighlightedComment(List<Comment> items) {
+    final targetId = widget.highlightCommentId;
+    if (targetId == null || _highlightLookupStarted) return;
+    if (items.any((c) => c.id == targetId || c.replies.any((r) => r.id == targetId))) return;
+    _highlightLookupStarted = true;
+    WeiboApi.instance.replyThread(widget.statusId, targetId, null).then((result) {
+      final root = result.$2;
+      if (!mounted || root == null) return;
+      setState(() => _pinnedComment = root);
+    }, onError: (_, _) {});
+  }
 
   @override
   void initState() {
@@ -390,9 +414,17 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
             liked: applied?.liked ?? false,
             enabled: status != null,
             onComment: _comment,
-            onRepost: () => status == null
-                ? null
-                : openCompose(context, type: DraftType.repost, statusId: status.id),
+            onRepost: () {
+              final current = applied ?? status;
+              if (current == null) return;
+              final long = StatusStore.instance.longTextNow(current.id, editCount: current.editCount);
+              openCompose(
+                context,
+                type: DraftType.repost,
+                statusId: current.id,
+                initialText: statusRepostText(current, fullText: long?.text),
+              );
+            },
             onLike: _toggleLike,
           ),
           body: Stack(
@@ -513,6 +545,8 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
                 onShowComments: () => _showReposts(false),
                 onComment: _comment,
                 commentBarKey: _commentBarKey,
+                highlightCommentId: widget.highlightCommentId,
+                pinnedComment: _pinnedComment,
               )
             : const SizedBox.shrink(),
       ),

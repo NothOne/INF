@@ -17,7 +17,7 @@ Future<void> openChatLink(BuildContext context, String url) async {
     if (!context.mounted) return;
   }
   switch (linkTargetOf(target)) {
-    case StatusTarget() || UserTarget() || TopicTarget() || SuperTopicTarget():
+    case StatusTarget() || UserTarget() || TopicTarget() || SuperTopicTarget() || LiveTarget() || LiveSquareTarget():
       await openLink(context, target);
     case WebTarget() || AppOnlyTarget() || ClientPageTarget() || ShortLinkTarget():
       await showChatLinkSheet(context, target);

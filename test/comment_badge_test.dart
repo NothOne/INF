@@ -140,7 +140,10 @@ void main() {
       final badgeImages = tester.widgetList<SmartImage>(find.byType(SmartImage)).where(
             (img) => img.url == 'https://example.com/gold_fan.png' || img.url == 'https://example.com/blogger.png',
           );
-      expect(badgeImages, hasLength(2));
+      // Fan badge uses Weibo's image; `blogger` is unified onto the local 「博主」 pill.
+      expect(badgeImages, hasLength(1));
+      expect(badgeImages.single.url, 'https://example.com/gold_fan.png');
+      expect(find.text('博主'), findsOneWidget);
     });
 
     testWidgets('showCommentActions offers 复制, 回复, 转发, 点赞, 投诉', (tester) async {
@@ -260,7 +263,7 @@ void main() {
       expect(find.text('博主'), findsOneWidget);
     });
 
-    testWidgets('does not duplicate 博主 text pill when Weibo already sent a blogger badge', (tester) async {
+    testWidgets('replaces Weibo blogger image badge with unified 博主 text pill without duplication', (tester) async {
       final comment = Comment(
         id: 'c-author-2',
         statusId: 's1',
@@ -290,7 +293,11 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('博主'), findsNothing);
+      expect(find.text('博主'), findsOneWidget);
+      final bloggerImages = tester.widgetList<SmartImage>(find.byType(SmartImage)).where(
+            (img) => img.url == 'https://example.com/blogger.png',
+          );
+      expect(bloggerImages, isEmpty);
     });
 
     testWidgets('shows 博主 badge in inline reply preview when reply is by post author', (tester) async {

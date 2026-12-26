@@ -95,6 +95,8 @@ class _CommentSheetState extends State<CommentSheet> {
   final ImagePicker _picker = ImagePicker();
   bool _crossPost = false;
   bool _sending = false;
+  bool _sent = false;
+  bool _restoredDraft = false;
   final EmojiKeyboard _keyboard = EmojiKeyboard();
   String? _error;
   final HapticThreshold _limit = HapticThreshold();
@@ -120,6 +122,18 @@ class _CommentSheetState extends State<CommentSheet> {
   @override
   void initState() {
     super.initState();
+    final draft = CommentStore.instance.draftFor(
+      statusId: widget.status.id,
+      commentId: widget.commentId,
+      rootId: widget.rootId,
+    );
+    if (draft != null) {
+      _restoredDraft = true;
+      _text.value = TextEditingValue(
+        text: draft,
+        selection: TextSelection.collapsed(offset: draft.length),
+      );
+    }
     _text.addListener(_changed);
     _keyboard.addListener(_onKeyboard);
     _focus.addListener(_onFocus);
@@ -128,6 +142,14 @@ class _CommentSheetState extends State<CommentSheet> {
 
   @override
   void dispose() {
+    if (!_sent) {
+      CommentStore.instance.saveDraft(
+        statusId: widget.status.id,
+        commentId: widget.commentId,
+        rootId: widget.rootId,
+        text: _text.text,
+      );
+    }
     _text.removeListener(_changed);
     _keyboard.removeListener(_onKeyboard);
     _focus.removeListener(_onFocus);
@@ -146,8 +168,29 @@ class _CommentSheetState extends State<CommentSheet> {
   void _onFocus() => _keyboard.onFocusChanged(_focus.hasFocus);
 
   void _changed() {
+    if (!_sending && !_sent) {
+      CommentStore.instance.saveDraft(
+        statusId: widget.status.id,
+        commentId: widget.commentId,
+        rootId: widget.rootId,
+        text: _text.text,
+      );
+    }
+    if (_restoredDraft && _text.text.trim().isEmpty) {
+      _restoredDraft = false;
+    }
     _limit.update(_length > 140 ? 1 : 0);
     setState(() {});
+  }
+
+  void _clearDraft() {
+    _restoredDraft = false;
+    _text.clear();
+    CommentStore.instance.clearDraft(
+      statusId: widget.status.id,
+      commentId: widget.commentId,
+      rootId: widget.rootId,
+    );
   }
 
   /// Puts [value] where the cursor is, leaving the caret [caretBack] characters before its end —
@@ -194,6 +237,12 @@ class _CommentSheetState extends State<CommentSheet> {
       });
       return;
     }
+    _sent = true;
+    CommentStore.instance.clearDraft(
+      statusId: widget.status.id,
+      commentId: widget.commentId,
+      rootId: widget.rootId,
+    );
     Haptic.success.play();
     final doneText = _isReply
         ? (crossPost ? '已回复并转发' : '回复成功')
@@ -293,14 +342,35 @@ class _CommentSheetState extends State<CommentSheet> {
                         counterText: '',
                       ),
                     ),
-                    Align(
-                      alignment: Alignment.bottomRight,
-                      child: Text(
-                        '$_length/140',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: over ? scheme.error : scheme.onSurfaceVariant,
+                    Row(
+                      children: [
+                        if (_restoredDraft && _text.text.trim().isNotEmpty) ...[
+                          Text(
+                            '已恢复草稿',
+                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: _sending ? null : _clearDraft,
+                            child: Text(
+                              '清除',
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                             ),
-                      ),
+                          ),
+                        ],
+                        const Spacer(),
+                        Text(
+                          '$_length/140',
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                color: over ? scheme.error : scheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -5,21 +5,33 @@ import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import 'image_url.dart';
+import 'models.dart';
 import 'playback.dart';
 import 'prefs.dart';
 import 'video_surface.dart';
 
-/// One video as the feed or the floating window knows it: enough to open it full screen later, and
-/// to recognise the same clip again — [Prefs.videoKey] drops the signature that changes each load.
+/// One video (or live stream) as the feed or the floating window knows it: enough to open it full
+/// screen later, and to recognise the same clip again — [Prefs.videoKey] drops the signature that
+/// changes each load.
 @immutable
 class VideoClip {
-  const VideoClip({required this.url, this.coverUrl, this.statusId});
+  const VideoClip({
+    required this.url,
+    this.coverUrl,
+    this.statusId,
+    this.liveId,
+    this.liveSeed,
+  });
 
   final String url;
   final String? coverUrl;
   final String? statusId;
+  final String? liveId;
+  final LiveRoomSummary? liveSeed;
 
-  String get key => Prefs.videoKey(url);
+  bool get isLiveStream => liveId != null && (liveSeed?.isReplay != true);
+
+  String get key => liveId != null ? 'live:$liveId' : Prefs.videoKey(url);
 }
 
 /// Where the video that is not in the full-screen page is being shown.
@@ -148,7 +160,7 @@ class VideoSession extends ChangeNotifier {
     final controller = _controller;
     final clip = _clip;
     if (controller == null || clip == null) return null;
-    if (clip.key != Prefs.videoKey(url)) {
+    if (clip.liveId != null || clip.key != Prefs.videoKey(url)) {
       close();
       return null;
     }
@@ -156,6 +168,22 @@ class VideoSession extends ChangeNotifier {
     _release();
     _changed();
     return controller;
+  }
+
+  /// Takes back a minimized live room controller matching [liveId] (regardless of selected quality).
+  (VideoPlayerController, String)? takeLiveForPage(String liveId) {
+    final controller = _controller;
+    final clip = _clip;
+    if (controller == null || clip == null) return null;
+    if (clip.liveId != liveId) {
+      close();
+      return null;
+    }
+    final url = clip.url;
+    savePosition();
+    _release();
+    _changed();
+    return (controller, url);
   }
 
   /// Stops and lets the player go.
@@ -199,7 +227,9 @@ class VideoSession extends ChangeNotifier {
     final controller = _controller;
     final clip = _clip;
     if (controller == null || clip == null || !controller.value.isInitialized) return;
-    Prefs.instance.setVideoPosition(clip.url, resumePointOf(controller.value));
+    if (clip.isLiveStream) return;
+    final key = clip.liveId != null ? 'live-replay:${clip.liveId}' : clip.url;
+    Prefs.instance.setVideoPosition(key, resumePointOf(controller.value));
   }
 
   Future<void> _begin(VideoPlayerController controller, VideoClip clip) async {

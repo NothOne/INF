@@ -332,6 +332,7 @@ IconData linkKindIcon(LinkKind kind) => switch (kind) {
       LinkKind.vote => Icons.how_to_vote_outlined,
       LinkKind.lottery => Icons.redeem_outlined,
       LinkKind.group => Icons.groups_outlined,
+      LinkKind.live => Icons.live_tv_rounded,
     };
 
 /// A link reads as its own words when the post gave some, and a super topic says that it is one.

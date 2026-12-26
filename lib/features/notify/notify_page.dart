@@ -326,7 +326,31 @@ class _NotifyListState extends State<_NotifyList> with AutomaticKeepAliveClientM
                 ids: [if (item.statusId != null) 'status:${item.statusId}'],
                 child: _NotifyItem(
                 item: item,
-                onOpenStatus: (statusId) => openStatus(context, statusId: statusId),
+                onOpenStatus: (statusId) {
+                  if (item.isFloorReply) {
+                    final status = item.targetStatus ??
+                        Status(
+                          id: statusId,
+                          author: item.user,
+                          text: item.targetText ?? '',
+                          createdAt: item.createdAt,
+                        );
+                    openCommentFloor(
+                      context,
+                      status: status,
+                      rootId: item.rootCommentId!,
+                      highlightCommentId: item.commentId,
+                    );
+                    return;
+                  }
+                  openStatus(
+                    context,
+                    statusId: statusId,
+                    seed: item.targetStatus,
+                    jumpToComments: item.isCommentNotification,
+                    highlightCommentId: item.isCommentNotification ? item.commentId : null,
+                  );
+                },
                 onOpenUser: (uid) => openUser(context, uid),
                 onOpenTopic: (name) => openTopic(context, name),
                 onOpenUrl: (url) => openLink(context, url),
