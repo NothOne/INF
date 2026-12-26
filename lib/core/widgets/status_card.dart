@@ -18,6 +18,7 @@ import 'common.dart';
 import 'compose_options.dart';
 import 'image_grid.dart';
 import 'inf_icons.dart';
+import 'live_card.dart';
 import 'rich_text.dart';
 import 'status_actions.dart';
 import 'status_card_blocks.dart';
@@ -300,6 +301,10 @@ class _StatusCardState extends State<StatusCard> {
                   onTapDown: _expanded || _loadingLong ? null : () => _prefetch(status),
                   onTap: () => _toggleExpanded(status),
                 ),
+              if (status.live != null) ...[
+                const SizedBox(height: 9),
+                LiveCard(live: status.live!, interactive: widget.interactive),
+              ],
               if (status.audio != null) ...[
                 const SizedBox(height: 9),
                 AudioCard(audio: status.audio!, statusId: status.id),

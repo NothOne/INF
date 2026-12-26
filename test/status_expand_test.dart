@@ -251,4 +251,72 @@ void main() {
     expect(controller.offset, lessThan(offsetBeforeCollapse));
     expect(tester.getTopLeft(find.text('全文')).dy, closeTo(toggleYBeforeCollapse, 1.5));
   });
+
+  testWidgets('expanding a post in a reverse sliver (feed above center) pins top and grows downward',
+      (tester) async {
+    final fullText = List.generate(24, (i) => '第${i + 1}行：反向 sliver 中展开长微博正文应该向下展开而不是把顶部顶出屏幕。').join('\n');
+    StatusStore.instance.longTextLoader = (id) async => (
+          text: fullText,
+          links: const <String, WeiboLink>{},
+        );
+
+    final abovePost = _post(id: 'above-long', text: '预览1\n预览2\n预览3\n预览4\n预览5\n预览6');
+    final belowPost = _post(id: 'below-anchor', text: '中心锚点微博', isLongText: false);
+    final belowKey = UniqueKey();
+    final controller = ScrollController(initialScrollOffset: -420);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 640,
+            child: CustomScrollView(
+              controller: controller,
+              center: belowKey,
+              slivers: [
+                SliverList(
+                  delegate: SliverChildListDelegate([
+                    StatusCard(status: abovePost, heroScope: 'rev-above', onToggleLike: () {}),
+                  ]),
+                ),
+                SliverList(
+                  key: belowKey,
+                  delegate: SliverChildListDelegate([
+                    StatusCard(status: belowPost, heroScope: 'rev-below', onToggleLike: () {}),
+                    const SizedBox(height: 800),
+                  ]),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final topBefore = tester.getTopLeft(find.byType(StatusCard).first).dy;
+    final bottomBefore = tester.getBottomLeft(find.byType(StatusCard).first).dy;
+
+    await tester.tap(find.text('全文'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+
+    final topMid = tester.getTopLeft(find.byType(StatusCard).first).dy;
+    expect(topMid, closeTo(topBefore, 1.5));
+
+    await tester.pumpAndSettle();
+
+    final topAfter = tester.getTopLeft(find.byType(StatusCard).first).dy;
+    final bottomAfter = tester.getBottomLeft(find.byType(StatusCard).first).dy;
+    expect(topAfter, closeTo(topBefore, 1.5));
+    expect(bottomAfter, greaterThan(bottomBefore + 100));
+    expect(find.text('收起'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('收起'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(find.text('全文'), findsOneWidget);
+  });
 }

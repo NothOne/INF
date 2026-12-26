@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:inf_flutter/core/comment_store.dart';
 import 'package:inf_flutter/core/models.dart';
 import 'package:inf_flutter/core/prefs.dart';
 import 'package:inf_flutter/core/widgets/comment_sheet.dart';
@@ -18,6 +19,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await Prefs.instance.init();
+    CommentStore.instance.reset();
   });
 
   Status post() => Status(

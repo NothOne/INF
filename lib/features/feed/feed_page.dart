@@ -492,6 +492,8 @@ class FeedPageState extends State<FeedPage> {
         openCompose(context);
       case InfNavDest.superTopics:
         openSuperTopics(context);
+      case InfNavDest.live:
+        openLiveSquare(context);
       case InfNavDest.liked:
         final uid = Session.instance.uid;
         if (uid == null) {

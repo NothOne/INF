@@ -20,10 +20,10 @@ import '../../core/temp_files.dart';
 import '../../core/touches.dart';
 import '../../core/video_session.dart';
 import '../../core/video_surface.dart';
+import '../../core/widgets/cast_sheet.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/covered_snapshot.dart';
 import '../../core/widgets/smart_image.dart';
-import 'cast_sheet.dart';
 
 class VideoPage extends StatefulWidget {
   const VideoPage({super.key, required this.url, this.coverUrl, this.statusId});
@@ -65,7 +65,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   CancelToken? _downloadCancel;
   double _downloadProgress = 0;
   double _speed = 1;
-  bool _boosting = false;
+  late final VideoSpeedBoostController _boost = VideoSpeedBoostController(onChanged: _refreshBoost);
+
+  void _refreshBoost() {
+    if (mounted) setState(() {});
+  }
 
   /// Entered with the button; a phone turned sideways is shown the same way without it.
   bool _fullscreen = false;
@@ -203,6 +207,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     _skipTimer?.cancel();
     _resumeTimer?.cancel();
     _downloadCancel?.cancel();
+    _boost.dispose();
     if (!_handedOff) {
       _savePosition();
       _controller.removeListener(_onTick);
@@ -656,13 +661,24 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                     onLongPressStart: (_) {
                       if (Touches.multiTouch || !_ready) return;
                       Haptic.longPress.play();
-                      _controller.setPlaybackSpeed(2);
-                      setState(() => _boosting = true);
+                      final speed = _boost.start();
+                      _controller.setPlaybackSpeed(speed);
+                    },
+                    onLongPressMoveUpdate: (details) {
+                      if (!_boost.holding) return;
+                      if (_boost.update(details.offsetFromOrigin.dy)) {
+                        Haptic.selection.play();
+                      }
                     },
                     onLongPressEnd: (_) {
-                      if (!_boosting) return;
-                      _controller.setPlaybackSpeed(_speed);
-                      setState(() => _boosting = false);
+                      final result = _boost.end(baseSpeed: _speed);
+                      if (result == null) return;
+                      if (result.toggled) Haptic.selection.play();
+                      _controller.setPlaybackSpeed(result.speed);
+                    },
+                    onLongPressCancel: () {
+                      final speed = _boost.cancel(baseSpeed: _speed);
+                      if (speed != null) _controller.setPlaybackSpeed(speed);
                     },
                     onHorizontalDragStart: _onHorizontalStart,
                     onHorizontalDragUpdate: (details) => _onHorizontalUpdate(details, size.width),
@@ -703,13 +719,19 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                 ),
               ),
             if (hud != null) Positioned.fill(child: IgnorePointer(child: Center(child: hud))),
-            if (_boosting && !_pip && _dismissDy == 0)
+            if (_boost.pill case final pill? when !_pip && _dismissDy == 0)
               Positioned(
                 top: padding.top + (barsVisible ? 52 : 12),
                 left: 0,
                 right: 0,
-                child: const IgnorePointer(
-                  child: Center(child: VideoSpeedBoostPill()),
+                child: IgnorePointer(
+                  child: Center(
+                    child: VideoSpeedBoostPill(
+                      label: pill.label,
+                      icon: pill.icon,
+                      accent: pill.accent,
+                    ),
+                  ),
                 ),
               ),
             if (!_ready && !_error && !_pip)
@@ -861,8 +883,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                                 ),
                                 const Spacer(),
                                 PopupMenuButton<double>(
-                                  initialValue: _speed,
+                                  initialValue: _boost.locked ? 2.0 : _speed,
                                   onSelected: (speed) {
+                                    _boost.clearLock();
                                     setState(() => _speed = speed);
                                     _controller.setPlaybackSpeed(speed);
                                   },
@@ -873,13 +896,18 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                                         value: speed,
                                         child: Text(
                                           '$speed×',
-                                          style: TextStyle(color: speed == _speed ? Colors.amber : Colors.white),
+                                          style: TextStyle(
+                                            color: speed == (_boost.locked ? 2.0 : _speed) ? Colors.amber : Colors.white,
+                                          ),
                                         ),
                                       ),
                                   ],
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                    child: Text('$_speed×', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                                    child: Text(
+                                      '${_boost.locked ? 2.0 : _speed}×',
+                                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                                    ),
                                   ),
                                 ),
                                 IconButton(
@@ -926,34 +954,149 @@ class _Fade extends StatelessWidget {
   }
 }
 
-/// Compact top pill shown while holding down for 2× playback, kept small and away from the
-/// centre so the picture stays unobstructed.
+/// State machine for long-press 2× speed playback with slide-down lock / unlock.
+class VideoSpeedBoostController {
+  VideoSpeedBoostController({this.onChanged, this.boostSpeed = 2.0, this.lockDragThreshold = 56.0});
+
+  final VoidCallback? onChanged;
+  final double boostSpeed;
+  final double lockDragThreshold;
+
+  bool holding = false;
+  bool locked = false;
+  bool armed = false;
+  ({String label, IconData icon, bool accent})? _notice;
+  Timer? _noticeTimer;
+
+  ({String label, IconData icon, bool accent})? get pill {
+    if (holding) {
+      if (locked) {
+        return armed
+            ? (label: '松手解除锁定', icon: Icons.lock_open_rounded, accent: true)
+            : (label: '2× 已锁定 · 下滑解除', icon: Icons.lock_rounded, accent: false);
+      }
+      return armed
+          ? (label: '松手锁定 2×', icon: Icons.lock_rounded, accent: true)
+          : (label: '2× · 下滑锁定', icon: Icons.fast_forward_rounded, accent: false);
+    }
+    if (_notice != null) return _notice;
+    if (locked) {
+      return (label: '2× 已锁定', icon: Icons.lock_rounded, accent: false);
+    }
+    return null;
+  }
+
+  double start() {
+    _noticeTimer?.cancel();
+    _notice = null;
+    holding = true;
+    armed = false;
+    onChanged?.call();
+    return boostSpeed;
+  }
+
+  /// Updates the vertical offset relative to where the long press started. Returns true when
+  /// crossing the lock/unlock threshold so the caller can play a selection haptic.
+  bool update(double offsetDy) {
+    if (!holding) return false;
+    final nextArmed = offsetDy >= lockDragThreshold;
+    if (nextArmed == armed) return false;
+    armed = nextArmed;
+    onChanged?.call();
+    return true;
+  }
+
+  /// Finishes a long press. Returns null if no long press was active.
+  ({double speed, bool toggled})? end({required double baseSpeed}) {
+    if (!holding) return null;
+    final toggled = armed;
+    holding = false;
+    armed = false;
+    if (toggled) {
+      locked = !locked;
+      _showNotice(
+        locked
+            ? (label: '已锁定 2×', icon: Icons.lock_rounded, accent: true)
+            : (label: '已解除锁定', icon: Icons.lock_open_rounded, accent: false),
+      );
+    } else {
+      onChanged?.call();
+    }
+    return (speed: locked ? boostSpeed : baseSpeed, toggled: toggled);
+  }
+
+  /// Cancels an interrupted long press without toggling the lock.
+  double? cancel({required double baseSpeed}) {
+    if (!holding) return null;
+    holding = false;
+    armed = false;
+    onChanged?.call();
+    return locked ? boostSpeed : baseSpeed;
+  }
+
+  void clearLock() {
+    _noticeTimer?.cancel();
+    _notice = null;
+    final changed = holding || locked || armed;
+    holding = false;
+    locked = false;
+    armed = false;
+    if (changed) onChanged?.call();
+  }
+
+  void _showNotice(({String label, IconData icon, bool accent}) notice) {
+    _noticeTimer?.cancel();
+    _notice = notice;
+    onChanged?.call();
+    _noticeTimer = Timer(const Duration(milliseconds: 1400), () {
+      _notice = null;
+      onChanged?.call();
+    });
+  }
+
+  void dispose() {
+    _noticeTimer?.cancel();
+    _notice = null;
+  }
+}
+
+/// Compact top pill shown while holding down for 2× playback (or when 2× is locked), kept small
+/// and away from the centre so the picture stays unobstructed.
 class VideoSpeedBoostPill extends StatelessWidget {
-  const VideoSpeedBoostPill({super.key, this.label = '2× 倍速播放中'});
+  const VideoSpeedBoostPill({
+    super.key,
+    this.label = '2× 倍速播放中',
+    this.icon = Icons.fast_forward_rounded,
+    this.accent = false,
+  });
 
   final String label;
+  final IconData icon;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
+    final tint = accent ? Colors.amber : Colors.white;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.52),
+        color: Colors.black.withValues(alpha: accent ? 0.68 : 0.52),
         borderRadius: BorderRadius.circular(14),
+        border: accent ? Border.all(color: Colors.amber.withValues(alpha: 0.7), width: 0.8) : null,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.fast_forward_rounded, color: Colors.white, size: 14),
+          Icon(icon, color: tint, size: 14),
           const SizedBox(width: 4),
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'InfDisplay',
-              color: Colors.white,
+              color: tint,
               fontSize: 12,
               fontWeight: FontWeight.w500,
-              fontFeatures: [FontFeature.tabularFigures()],
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],

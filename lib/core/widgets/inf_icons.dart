@@ -365,6 +365,7 @@ class InfNavIcon extends StatelessWidget {
     final shortcutIcon = switch (dest) {
       InfNavDest.search => Icons.search_rounded,
       InfNavDest.compose => Icons.edit_square,
+      InfNavDest.live => active ? Icons.live_tv_rounded : Icons.live_tv_outlined,
       InfNavDest.liked => active ? Icons.favorite_rounded : Icons.favorite_border_rounded,
       InfNavDest.viewed => Icons.history_rounded,
       InfNavDest.drafts => Icons.edit_note_rounded,
@@ -510,6 +511,7 @@ class _NavPainter extends CustomPainter {
       case InfNavDest.search:
       case InfNavDest.compose:
       case InfNavDest.superTopics:
+      case InfNavDest.live:
       case InfNavDest.liked:
       case InfNavDest.viewed:
       case InfNavDest.drafts:
@@ -969,6 +971,14 @@ class _LinkKindPainter extends CustomPainter {
           ..moveTo(15.6, 14.3)
           ..cubicTo(17.9, 14.3, 19.6, 15.6, 20.2, 18.2);
         canvas.drawPath(b, stroke..strokeWidth = 1.9);
+      case LinkKind.live:
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(const Rect.fromLTWH(4.0, 7.2, 16.0, 12.2), const Radius.circular(2.8)),
+          fill,
+        );
+        canvas.drawLine(const Offset(9.2, 4.4), const Offset(12.0, 7.2), stroke..strokeWidth = 1.9);
+        canvas.drawLine(const Offset(14.8, 4.4), const Offset(12.0, 7.2), stroke..strokeWidth = 1.9);
+        canvas.drawCircle(const Offset(12.0, 13.3), 2.3, Paint()..color = cutout);
     }
     canvas.restore();
   }

@@ -162,7 +162,11 @@ class _VideoMiniWindowState extends State<VideoMiniWindow> with WidgetsBindingOb
         // This widget sits above the navigator, so its own context cannot find it.
         final navigator = rootNavigatorKey.currentContext;
         if (navigator != null) {
-          openVideo(navigator, clip.url, coverUrl: clip.coverUrl, statusId: clip.statusId);
+          if (clip.liveId != null) {
+            openLive(navigator, clip.liveId!, seed: clip.liveSeed);
+          } else {
+            openVideo(navigator, clip.url, coverUrl: clip.coverUrl, statusId: clip.statusId);
+          }
         }
       },
       onPanStart: (_) => setState(() => _drag = _room?.at(_x, _y)),
@@ -182,6 +186,22 @@ class _VideoMiniWindowState extends State<VideoMiniWindow> with WidgetsBindingOb
             VideoCover(controller: controller),
             if (!value.isInitialized)
               const Center(child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.2)),
+            if (clip.isLiveStream)
+              Positioned(
+                top: 6,
+                left: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE6E53935),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    '直播中',
+                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
             Positioned(
               top: 2,
               right: 2,
@@ -198,25 +218,26 @@ class _VideoMiniWindowState extends State<VideoMiniWindow> with WidgetsBindingOb
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                child: ValueListenableBuilder<VideoPlayerValue>(
-                  valueListenable: controller,
-                  builder: (context, value, _) {
-                    final total = value.duration.inMilliseconds;
-                    return LinearProgressIndicator(
-                      value: total <= 0 ? 0 : (value.position.inMilliseconds / total).clamp(0.0, 1.0),
-                      minHeight: 2,
-                      color: Colors.white,
-                      backgroundColor: Colors.white24,
-                    );
-                  },
+            if (!clip.isLiveStream)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) {
+                      final total = value.duration.inMilliseconds;
+                      return LinearProgressIndicator(
+                        value: total <= 0 ? 0 : (value.position.inMilliseconds / total).clamp(0.0, 1.0),
+                        minHeight: 2,
+                        color: Colors.white,
+                        backgroundColor: Colors.white24,
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

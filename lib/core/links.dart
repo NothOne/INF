@@ -30,6 +30,15 @@ class SuperTopicTarget extends LinkTarget {
   const SuperTopicTarget(this.containerId, this.name);
 }
 
+class LiveTarget extends LinkTarget {
+  final String liveId;
+  const LiveTarget(this.liveId);
+}
+
+class LiveSquareTarget extends LinkTarget {
+  const LiveSquareTarget();
+}
+
 /// t.cn: where it goes is only known after asking.
 class ShortLinkTarget extends LinkTarget {
   final String url;
@@ -78,6 +87,66 @@ String? _columnId(List<String> parts) {
 const _weiboHosts = {'m.weibo.cn', 'weibo.cn', 'weibo.com', 'www.weibo.com', 'm.weibo.com', 'd.weibo.com'};
 final _numeric = RegExp(r'^\d+$');
 final _bid = RegExp(r'^[0-9A-Za-z]{8,10}$');
+final _liveIdPattern = RegExp(r'^(?:\d+:)?\d{15,24}$');
+
+/// Extracts a normalized Weibo live room id (`1022:232132...`) from a room URL, scheme, or bare id.
+String? extractLiveId(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (_liveIdPattern.hasMatch(trimmed)) {
+    if (trimmed.contains(':')) return trimmed;
+    return trimmed.startsWith('232132') ? '1022:$trimmed' : null;
+  }
+  final uri = Uri.tryParse(unwrapWeiboRedirect(trimmed));
+  if (uri == null) return null;
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+  if (scheme == 'sinaweibo') {
+    if (host == 'wblive' || host == 'chatroom') {
+      final id = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
+      if (id != null && id.isNotEmpty) return extractLiveId(id) ?? id;
+      final cid = uri.queryParameters['container_id'];
+      if (cid != null && cid.startsWith('232132')) return '1022:$cid';
+    }
+    return null;
+  }
+  if (scheme != 'http' && scheme != 'https') return null;
+  final parts = uri.pathSegments.where((p) => p.isNotEmpty).toList();
+  // https://weibo.com/l/wblive/p/show/1022:232132...
+  if (host.endsWith('weibo.com') || host.endsWith('weibo.cn')) {
+    final showIdx = parts.indexOf('show');
+    if (showIdx >= 0 &&
+        showIdx + 1 < parts.length &&
+        (parts.contains('wblive') || host == 'live.weibo.com')) {
+      final id = Uri.decodeComponent(parts[showIdx + 1]);
+      if (id.isNotEmpty) return extractLiveId(id) ?? id;
+    }
+    final qId = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
+    if (qId != null &&
+        qId.isNotEmpty &&
+        (host == 'live.weibo.com' ||
+            host == 'wblive-out.api.weibo.com' ||
+            parts.contains('wblive'))) {
+      return extractLiveId(qId) ?? qId;
+    }
+  }
+  return null;
+}
+
+/// True when [url] points at the Weibo Live directory (`weibo.com/l/wblive/p`).
+bool isLiveSquareUrl(String url) {
+  final uri = Uri.tryParse(unwrapWeiboRedirect(url.trim()));
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  final path = uri.path.toLowerCase().replaceAll(RegExp(r'/+$'), '');
+  if (host == 'live.weibo.com' && (path.isEmpty || path == '/index')) return true;
+  return (host.endsWith('weibo.com') || host.endsWith('weibo.cn')) &&
+      (path == '/l/wblive/p' ||
+          path == '/l/wblive/p/index' ||
+          path == '/l/wblive/m' ||
+          path == '/l/wblive/m/index' ||
+          path == '/l/wblive');
+}
 
 /// The super-topic containers: `100808` plus a hex id.
 bool isSuperTopicContainer(String? containerId) => containerId != null && containerId.startsWith('100808');
@@ -106,6 +175,9 @@ LinkTarget linkTargetOf(String raw) {
 
   final host = uri.host.toLowerCase();
   if (host == 't.cn') return ShortLinkTarget(url);
+  final liveId = extractLiveId(url);
+  if (liveId != null) return LiveTarget(liveId);
+  if (isLiveSquareUrl(url)) return const LiveSquareTarget();
   if (!_weiboHosts.contains(host)) return WebTarget(url);
 
   final parts = uri.pathSegments.where((part) => part.isNotEmpty).toList();
@@ -165,6 +237,9 @@ LinkTarget _appSchemeTarget(Uri uri, String url) {
       if (object != null && object.isNotEmpty) {
         return WebTarget('https://video.weibo.com/show?fid=${Uri.encodeQueryComponent(object)}');
       }
+    case 'wblive' || 'chatroom':
+      final liveId = extractLiveId(url);
+      if (liveId != null) return LiveTarget(liveId);
   }
   return AppOnlyTarget(url);
 }
@@ -316,11 +391,13 @@ LinkKind linkKindOf(String url, {String? iconUrl}) {
   if (icon.contains('card_small_music') || icon.contains('card_small_audio') || icon.contains('card_small_podcast')) {
     return LinkKind.audio;
   }
+  if (icon.contains('card_small_live')) return LinkKind.live;
   final uri = Uri.tryParse(unwrapWeiboRedirect(url));
   if (uri == null) return LinkKind.web;
   final host = uri.host.toLowerCase();
   final path = uri.path.toLowerCase();
   final container = uri.queryParameters['containerid'] ?? (path.startsWith('/p/') ? path.substring(3) : '');
+  if (extractLiveId(url) != null || isLiveSquareUrl(url) || host == 'live.weibo.com') return LinkKind.live;
   if (host == 'video.weibo.com' || (host.endsWith('weibo.com') && path.startsWith('/tv/'))) return LinkKind.video;
   if (_audioHosts.any((site) => host == site || host.endsWith('.$site'))) return LinkKind.audio;
   if (host == 'vote.weibo.com') return LinkKind.vote;
@@ -346,6 +423,7 @@ String linkKindLabel(LinkKind kind) => switch (kind) {
       LinkKind.vote => '投票',
       LinkKind.lottery => '抽奖详情',
       LinkKind.group => '群聊',
+      LinkKind.live => '直播',
     };
 
 /// Asks t.cn where it points without following it there. Null when it does not say.

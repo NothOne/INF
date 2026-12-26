@@ -29,6 +29,18 @@ String commentRepostText(Comment comment, Status status, {Comment? rootComment})
   return parts.join(' ');
 }
 
+/// Prefilled repost text when forwarding a post that is itself a repost, keeping the intermediate
+/// `//@author:text` chain intact. Both `m.weibo.cn/api/statuses/repost` and
+/// `weibo.com/ajax/statuses/normal_repost` attach the new repost to the root post, so omitting this
+/// chain drops the forwarded comment(s) above the original post.
+String? statusRepostText(Status status, {String? fullText}) {
+  if (status.repostOf == null) return null;
+  final body = (fullText ?? status.text).trim();
+  if (body.isEmpty || body == '转发微博' || body == 'Repost') return null;
+  final author = status.author.screenName.isEmpty ? status.author.id : status.author.screenName;
+  return '//@$author:$body';
+}
+
 String statusShareText(Status status) {
   final author = status.author.screenName.isEmpty ? status.author.id : status.author.screenName;
   final body = status.text.trim();

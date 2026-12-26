@@ -26,6 +26,7 @@ part 'api_notify_message.dart';
 part 'api_relations.dart';
 part 'api_comments.dart';
 part 'api_writes.dart';
+part 'api_live.dart';
 
 class LoginRequiredException implements Exception {
   final String? loginUrl;

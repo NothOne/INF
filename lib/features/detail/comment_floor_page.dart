@@ -30,6 +30,7 @@ class CommentFloorPage extends StatefulWidget {
     required this.status,
     required this.commentId,
     this.root,
+    this.highlightCommentId,
   });
 
   /// The post the thread hangs off. Comments and replies are addressed by it, and a reply sent from
@@ -41,17 +42,66 @@ class CommentFloorPage extends StatefulWidget {
   /// The comment as the list showed it; the thread's own copy replaces it once loaded.
   final Comment? root;
 
+  /// Optional reply (or root comment) to scroll to and briefly highlight when opened from a
+  /// notification.
+  final String? highlightCommentId;
+
   @override
   State<CommentFloorPage> createState() => _CommentFloorPageState();
 }
 
 class _CommentFloorPageState extends State<CommentFloorPage> {
+  static const int _maxHighlightPages = 5;
   final GlobalKey _commentBarKey = GlobalKey();
+  final GlobalKey _highlightKey = GlobalKey();
+  bool _highlightScrolled = false;
+  int _highlightPagesWalked = 1;
+  bool _highlightWalkScheduled = false;
   late Comment? _root = widget.root;
   late final PagingController<Comment> _replies = PagingController<Comment>(
     fetch: _fetch,
     id: (comment) => comment.id,
   );
+
+  void _maybeScrollToHighlight() {
+    if (_highlightScrolled || widget.highlightCommentId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _highlightScrolled) return;
+      final target = _highlightKey.currentContext;
+      if (target == null) return;
+      _highlightScrolled = true;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.25,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  void _maybeFetchNextForHighlight(List<Comment> loaded) {
+    final targetId = widget.highlightCommentId;
+    if (targetId == null || targetId == widget.commentId) return;
+    if (loaded.any((r) => r.id == targetId)) {
+      _maybeScrollToHighlight();
+      return;
+    }
+    if (_highlightWalkScheduled ||
+        _replies.loading ||
+        _replies.loadingMore ||
+        !_replies.hasMore ||
+        _replies.moreError != null ||
+        _highlightPagesWalked >= _maxHighlightPages) {
+      return;
+    }
+    _highlightWalkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _highlightWalkScheduled = false;
+      if (!mounted) return;
+      _highlightPagesWalked++;
+      await _replies.loadMore();
+    });
+  }
 
   @override
   void initState() {
@@ -183,6 +233,11 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
             for (final reply in _replies.items)
               if (!pendingIds.contains(reply.id) && !CommentStore.instance.isDeleted(reply.id)) reply,
           ];
+          final highlightId = widget.highlightCommentId;
+          _maybeFetchNextForHighlight(loaded);
+          if (highlightId != null && highlightId == widget.commentId && root != null) {
+            _maybeScrollToHighlight();
+          }
           final totalLoaded = pending.length + loaded.length;
           final baseCount = root == null ? 0 : root.repliesCount + pending.length;
           final count = baseCount > totalLoaded ? baseCount : totalLoaded;
@@ -219,10 +274,17 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
                 itemCount: 1 + (state == null ? totalLoaded + 1 : 1),
                 itemBuilder: (context, index) {
                   if (index == 0) {
+                    final rootTile = root == null ? null : _tile(root, root: true);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (root != null) _tile(root, root: true),
+                        if (rootTile != null)
+                          highlightId != null && highlightId == widget.commentId
+                              ? KeyedSubtree(
+                                  key: _highlightKey,
+                                  child: CommentHighlightFlash(child: rootTile),
+                                )
+                              : rootTile,
                         Container(height: 8, color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerHigh, 0.55)),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -240,10 +302,17 @@ class _CommentFloorPageState extends State<CommentFloorPage> {
                   final reply = itemIndex < pending.length
                       ? pending[itemIndex]
                       : loaded[itemIndex - pending.length];
+                  final tile = _tile(reply, awaitable: CommentStore.instance.isPending(reply));
+                  final isHighlighted = highlightId != null && reply.id == highlightId;
                   return Column(
                     children: [
                       if (itemIndex > 0) const Divider(indent: 64),
-                      _tile(reply, awaitable: CommentStore.instance.isPending(reply)),
+                      isHighlighted
+                          ? KeyedSubtree(
+                              key: _highlightKey,
+                              child: CommentHighlightFlash(child: tile),
+                            )
+                          : tile,
                     ],
                   );
                 },

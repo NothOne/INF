@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/cast.dart';
-import '../../core/haptics.dart';
-import '../../core/widgets/common.dart';
+import '../cast.dart';
+import '../haptics.dart';
+import 'common.dart';
 
 Future<void> showCastSheet(BuildContext context, String videoUrl) {
   return showModalBottomSheet<void>(

@@ -33,6 +33,7 @@ import '../../core/widgets/paper.dart';
 import '../feed/feed_page.dart';
 import '../history/drafts_page.dart';
 import '../history/viewed_page.dart';
+import '../live/live_square_page.dart';
 import '../message/message_page.dart';
 import '../notify/notify_page.dart';
 import '../profile/profile_page.dart';
@@ -68,6 +69,7 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
       key: _superTopicsKey,
       onSearchingChanged: (searching) => _superTopicsSearching.value = searching,
     ),
+    InfNavDest.live: const LiveSquarePage(),
     InfNavDest.liked: const LikedTabPage(),
     InfNavDest.viewed: const ViewedPage(),
     InfNavDest.drafts: const DraftsPage(),
@@ -234,6 +236,8 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
         openCompose(context);
       case InfNavDest.superTopics:
         openSuperTopics(context);
+      case InfNavDest.live:
+        openLiveSquare(context);
       case InfNavDest.liked:
         final uid = Session.instance.uid;
         if (uid == null) {

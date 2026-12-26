@@ -101,11 +101,13 @@ Status? toStatus(dynamic element) {
   }.toList();
 
   final sourceText = textOf(json['source']);
+  final author = toUser(json['user']) ?? const User(id: '', screenName: '');
   final vote = _voteOf(pageInfo);
+  final live = _liveFrom(pageInfo, fallbackAuthor: author, fallbackMid: id);
   final hasVote = vote != null || intOf(json['is_vote']) == 1 || boolOf(json['is_vote']);
   return Status(
     id: id,
-    author: toUser(json['user']) ?? const User(id: '', screenName: ''),
+    author: author,
     text: convertedText,
     createdAt: parseWeiboTime(textOf(json['created_at'])),
     source: sourceText == null ? null : weiboHtmlToText(sourceText).trim(),
@@ -127,8 +129,9 @@ Status? toStatus(dynamic element) {
           )
         : null,
     article: _articleCard(pageInfo),
-    card: vote != null ? null : _linkCard(pageInfo),
+    card: (vote != null || live != null) ? null : _linkCard(pageInfo),
     audio: _voiceOf(asMap(json['blog_audio'])) ?? _audioFrom(pageInfo) ?? _voiceFromStub(html),
+    live: live,
     vote: vote,
     hasVote: hasVote,
     links: links,
@@ -506,9 +509,11 @@ bool _quotedHasVideo(Status? quoted, Media video) {
 
 Media? _videoFrom(Map<String, dynamic>? pageInfo) {
   // weibo.com numbers `type` and names the kind in `object_type`.
-  if (pageInfo == null || (textOf(pageInfo['type']) != 'video' && textOf(pageInfo['object_type']) != 'video')) {
-    return null;
-  }
+  if (pageInfo == null) return null;
+  final type = textOf(pageInfo['type']);
+  final objectType = textOf(pageInfo['object_type']);
+  if (type == 'live' || type == '26' || objectType == 'live') return null;
+  if (type != 'video' && objectType != 'video') return null;
   final urls = asMap(pageInfo['urls']);
   final mediaInfo = asMap(pageInfo['media_info']);
   final candidates = [
@@ -594,7 +599,10 @@ AudioClip? _voiceFromStub(String html) {
 final _voiceLength = RegExp(r'''^(?:(\d+)')?(\d+)''');
 
 /// http → https: Android plays no cleartext media.
-String _secureUrl(String url) => url.startsWith('http://') ? 'https://${url.substring(7)}' : url;
+String _secureUrl(String url) {
+  if (url.startsWith('//')) return 'https:$url';
+  return url.startsWith('http://') ? 'https://${url.substring(7)}' : url;
+}
 
 Article? _articleCard(Map<String, dynamic>? pageInfo) {
   if (pageInfo == null) return null;
@@ -730,7 +738,7 @@ Vote? _voteOf(Map<String, dynamic>? pageInfo) {
 /// still open.
 LinkCard? _linkCard(Map<String, dynamic>? pageInfo) {
   if (pageInfo == null || _videoFrom(pageInfo) != null || _articleCard(pageInfo) != null) return null;
-  if (_audioFrom(pageInfo) != null) return null;
+  if (_audioFrom(pageInfo) != null || _liveFrom(pageInfo) != null) return null;
   final banner = _bannerCard(pageInfo);
   if (banner != null) return banner;
   final type = textOf(pageInfo['type']) ?? '';
@@ -1067,6 +1075,7 @@ NotificationItem? _toNotification(Map<String, dynamic> json, NotificationKind ki
   Map<String, dynamic>? target;
   String? statusId;
   String? commentId;
+  String? rootCommentId;
   if (kind == NotificationKind.mentionInStatus) {
     target = asMap(json['retweeted_status']);
     statusId = id;
@@ -1074,6 +1083,20 @@ NotificationItem? _toNotification(Map<String, dynamic> json, NotificationKind ki
     target = asMap(json['status']);
     statusId = idOf(target?['id']) ?? idOf(target?['mid']);
     commentId = kind == NotificationKind.like ? null : id;
+    if (kind == NotificationKind.comment || kind == NotificationKind.mentionInComment) {
+      final reply = asMap(json['reply_comment']);
+      final candidateRoot = idOf(json['rootid']) ??
+          idOf(json['rootidstr']) ??
+          idOf(json['root_id']) ??
+          idOf(reply?['rootid']) ??
+          idOf(reply?['rootidstr']) ??
+          idOf(reply?['root_id']) ??
+          idOf(reply?['id']) ??
+          idOf(reply?['mid']);
+      if (candidateRoot != null && candidateRoot != '0' && candidateRoot != commentId) {
+        rootCommentId = candidateRoot;
+      }
+    }
   }
   final targetStatus = toStatus(target);
   String? targetImage;
@@ -1102,6 +1125,8 @@ NotificationItem? _toNotification(Map<String, dynamic> json, NotificationKind ki
     createdAt: parseWeiboTime(textOf(json['created_at'])),
     statusId: statusId,
     commentId: commentId,
+    rootCommentId: rootCommentId,
+    targetStatus: targetStatus,
     targetText: targetText,
     targetImage: targetImage,
   );
@@ -3085,4 +3110,355 @@ AiSearchResult parseAiSearchResult(dynamic data, String query) {
     blocks: blocks,
     linkList: linkList,
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Live (weibo.com/l/*)
+
+/// Extracts a live room summary from a post's `page_info` (`type: live` on m.weibo.cn,
+/// `type: '26'` / `object_type: 'live'` on weibo.com).
+LiveRoomSummary? _liveFrom(
+  Map<String, dynamic>? pageInfo, {
+  User? fallbackAuthor,
+  String? fallbackMid,
+}) {
+  if (pageInfo == null) return null;
+  final type = textOf(pageInfo['type']) ?? '';
+  final objectType = textOf(pageInfo['object_type']) ?? '';
+  final isLive = type == 'live' || type == '26' || objectType == 'live';
+  if (!isLive) return null;
+
+  final media = asMap(pageInfo['media_info']);
+  final candidates = [
+    idOf(media?['live_id']),
+    idOf(pageInfo['object_id']),
+    extractLiveId(textOf(pageInfo['page_url']) ?? ''),
+    extractLiveId(textOf(media?['open_scheme']) ?? ''),
+    extractLiveId(textOf(media?['stream_url']) ?? ''),
+    idOf(pageInfo['page_id']),
+  ];
+  String? liveId;
+  for (final candidate in candidates) {
+    if (candidate != null && candidate.isNotEmpty) {
+      liveId = extractLiveId(candidate) ?? candidate;
+      break;
+    }
+  }
+  if (liveId == null || liveId.isEmpty) return null;
+
+  final pagePic = pageInfo['page_pic'];
+  final cover = pagePic is Map ? textOf(pagePic['url']) : textOf(pagePic);
+  final width = (pagePic is Map ? intOf(pagePic['width']) : null) ?? 0;
+  final height = (pagePic is Map ? intOf(pagePic['height']) : null) ?? 0;
+  final title = textOf(pageInfo['content2']) ??
+      textOf(pageInfo['page_desc']) ??
+      textOf(pageInfo['page_title']) ??
+      textOf(pageInfo['content1']) ??
+      '微博直播';
+  final hasReplay = (textOf(media?['replay_hd']) ?? textOf(media?['replay_ld']) ?? '').isNotEmpty;
+  final rawStatus = intOf(media?['live_status']) ?? intOf(media?['real_status']);
+  final viewers = intOf(media?['real_chatroom_users']) ?? intOf(media?['live_replay_counts']);
+  final startSec = intOf(media?['live_start_time']);
+  final startTime = startSec != null && startSec > 0
+      ? DateTime.fromMillisecondsSinceEpoch(startSec > 100000000000 ? startSec : startSec * 1000)
+      : null;
+
+  final host = fallbackAuthor != null && fallbackAuthor.screenName.isNotEmpty
+      ? fallbackAuthor
+      : User(
+          id: idOf(pageInfo['oid']) ?? '',
+          screenName: textOf(pageInfo['page_title'])?.replaceFirst(RegExp(r'的微博直播$'), '') ?? '',
+        );
+
+  return LiveRoomSummary(
+    liveId: liveId,
+    title: title,
+    coverUrl: cover != null && cover.isNotEmpty ? _secureUrl(cover) : null,
+    host: host,
+    status: LiveStatus.fromCode(rawStatus, hasReplay: hasReplay),
+    mid: fallbackMid,
+    viewerCount: viewers != null && viewers > 0 ? viewers : null,
+    startTime: startTime,
+    width: width,
+    height: height,
+  );
+}
+
+DateTime? _liveEpoch(dynamic raw) {
+  final value = intOf(raw);
+  if (value == null || value <= 0) return null;
+  return DateTime.fromMillisecondsSinceEpoch(value > 100000000000 ? value : value * 1000);
+}
+
+final _liveQualitySuffix = RegExp(r'^(https://[^?#]+?)(?:_wb\d+avc)?\.m3u8(\?.*)?$', caseSensitive: false);
+
+/// Derives selectable HLS stream variants (`原画` / `1080P` / `720P` / `480P`) from a Weibo Live
+/// `plwb*.live.weibo.com` m3u8 URL. Non-matching URLs return a single `默认` entry.
+List<LiveQuality> buildLiveQualities(String? hlsUrl) {
+  final clean = hlsUrl == null || hlsUrl.isEmpty ? '' : _secureUrl(hlsUrl);
+  if (clean.isEmpty) return const [];
+  final match = _liveQualitySuffix.firstMatch(clean);
+  if (match == null || !clean.contains('.live.weibo.com/')) {
+    return [LiveQuality(label: '默认', url: clean)];
+  }
+  final base = match.group(1)!;
+  final query = match.group(2) ?? '';
+  final list = <LiveQuality>[
+    LiveQuality(label: '原画', url: '$base.m3u8$query'),
+    LiveQuality(label: '1080P', url: '${base}_wb1080avc.m3u8$query'),
+    LiveQuality(label: '720P', url: '${base}_wb720avc.m3u8$query'),
+    LiveQuality(label: '480P', url: '${base}_wb480avc.m3u8$query'),
+  ];
+  if (!list.any((q) => q.url == clean)) {
+    return [LiveQuality(label: '默认', url: clean), ...list];
+  }
+  return list;
+}
+
+String? _normalizeLiveHlsUrl(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final clean = _secureUrl(raw.trim());
+  // `show_pc_live.json` mistakenly returns a `.flv` address in `live_origin_hls_url`.
+  if (clean.toLowerCase().contains('.flv')) {
+    return clean.replaceFirstMapped(
+      RegExp(r'\.flv(\?|$)', caseSensitive: false),
+      (match) => '.m3u8${match.group(1) ?? ''}',
+    );
+  }
+  return clean;
+}
+
+User _parseLiveUser(Map<String, dynamic>? raw) {
+  if (raw == null) return const User(id: '', screenName: '');
+  final uid = idOf(raw['uid']) ?? idOf(raw['idstr']) ?? idOf(raw['id']) ?? '';
+  final name = textOf(raw['screen_name']) ?? textOf(raw['screenName']) ?? textOf(raw['name']) ?? '';
+  final avatar = textOf(raw['avatar_hd']) ??
+      textOf(raw['avatar']) ??
+      textOf(raw['avatar_large']) ??
+      textOf(raw['profile_image_url']) ??
+      textOf(raw['profileImageUrl']);
+  final verified = boolOf(raw['verified']) || intOf(raw['verified']) == 1;
+  final verifiedType = intOf(raw['verified_type']) ?? intOf(raw['verifiedType']);
+  final verifiedTypeExt = intOf(raw['verified_type_ext']) ?? intOf(raw['verifiedTypeExt']);
+  final followers = intOf(raw['followers_count']) ?? intOf(raw['friends_count']) ?? 0;
+  final gender = textOf(raw['gender']);
+  return User(
+    id: uid,
+    screenName: name,
+    avatarUrl: avatar == null || avatar.isEmpty ? null : _secureUrl(avatar),
+    verified: verified,
+    verifiedBadge: _verifiedBadgeFromFields(verified: verified, type: verifiedType, ext: verifiedTypeExt),
+    gender: gender == 'm' || gender == 'f' ? gender : null,
+    followersCount: followers,
+  );
+}
+
+VerifiedBadge? _verifiedBadgeFromFields({required bool verified, int? type, int? ext}) {
+  if (!verified && (type == null || type < 0)) return null;
+  if (type == 0) return ext == 1 || ext == 2 ? VerifiedBadge.gold : VerifiedBadge.yellow;
+  if (type == 1 || type == 2 || type == 3 || type == 4 || type == 5 || type == 6 || type == 7) {
+    return VerifiedBadge.blue;
+  }
+  return verified ? VerifiedBadge.yellow : null;
+}
+
+/// Parses `weibo.com/l/!/2/wblive/pc_recommend/list.json` `data` field.
+List<LiveRoomSummary> parseLiveRecommendList(dynamic data) {
+  final map = asMap(data);
+  final rawList = asList(map?['data'] ?? (data is List ? data : null));
+  final rooms = <LiveRoomSummary>[];
+  final seen = <String>{};
+  for (final element in rawList) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final liveId = idOf(item['liveid']) ?? idOf(item['live_id']);
+    if (liveId == null || liveId.isEmpty || !seen.add(liveId)) continue;
+    final uid = idOf(item['uid']) ?? '';
+    final nickname = textOf(item['nickname']) ?? textOf(item['screen_name']) ?? '';
+    final cover = textOf(item['cover']);
+    final title = textOf(item['title']) ?? (nickname.isNotEmpty ? '$nickname的微博直播' : '微博直播');
+    rooms.add(LiveRoomSummary(
+      liveId: liveId,
+      title: title,
+      coverUrl: cover != null && cover.isNotEmpty ? _secureUrl(cover) : null,
+      host: User(id: uid, screenName: nickname),
+      status: LiveStatus.live,
+    ));
+  }
+  return rooms;
+}
+
+/// Parses `weibo.com/l/pc/anchor/live` `data` field.
+LiveRoom? parseLiveAnchorDetail(dynamic data, {String? fallbackLiveId}) {
+  final map = asMap(data);
+  final item = asMap(map?['item']);
+  if (item == null) return null;
+  final liveId = idOf(item['live_id']) ?? fallbackLiveId ?? '';
+  if (liveId.isEmpty) return null;
+
+  final userRaw = asMap(map?['user_info']);
+  final host = _parseLiveUser(userRaw);
+  final streamInfo = asMap(item['stream_info']);
+  final pull = asMap(streamInfo?['pull']);
+  final replayMap = asMap(streamInfo?['replay_url']);
+  final hls = _normalizeLiveHlsUrl(textOf(pull?['live_origin_hls_url']));
+  final flvRaw = textOf(pull?['live_origin_flv_url']);
+  final flv = flvRaw != null && flvRaw.isNotEmpty ? _secureUrl(flvRaw) : null;
+  final replayRaw = textOf(replayMap?['origin']) ?? textOf(replayMap?['hd']) ?? textOf(replayMap?['ld']);
+  final replay = replayRaw != null && replayRaw.isNotEmpty ? _secureUrl(replayRaw) : null;
+  final width = intOf(item['width']) ?? 0;
+  final height = intOf(item['height']) ?? 0;
+  final landscape = boolOf(item['landscape']) || intOf(item['landscape']) == 1 || width > height;
+  final watchLimitInfo = asMap(item['watch_limit_info']);
+  final watchLimit = intOf(watchLimitInfo?['type']) ?? intOf(item['watch_limit']) ?? 0;
+  final cover = textOf(item['cover']);
+  final status = LiveStatus.fromCode(
+    intOf(item['status']),
+    hasReplay: replay != null && replay.isNotEmpty,
+  );
+  final rawTitle = textOf(item['desc']) ?? textOf(item['title']);
+  final title = (rawTitle != null && rawTitle.isNotEmpty)
+      ? rawTitle
+      : (host.screenName.isNotEmpty ? '${host.screenName}的微博直播' : '微博直播');
+
+  return LiveRoom(
+    liveId: liveId,
+    title: title,
+    coverUrl: cover != null && cover.isNotEmpty ? _secureUrl(cover) : null,
+    status: status,
+    mid: idOf(item['mid']),
+    width: width,
+    height: height,
+    landscape: landscape,
+    host: host,
+    verifiedReason: textOf(userRaw?['verified_reason'])?.trim().isNotEmpty == true
+        ? textOf(userRaw?['verified_reason'])!.trim()
+        : null,
+    startTime: _liveEpoch(item['auto_stime'] ?? item['auto_weibo_time']),
+    hlsUrl: hls,
+    flvUrl: flv,
+    replayUrl: replay,
+    qualities: buildLiveQualities(hls),
+    repostsCount: countOf(item['reposts_count']),
+    commentsCount: countOf(item['comments_count']),
+    attitudesCount: countOf(item['attitudes_count']),
+    following: boolOf(item['following']) || intOf(item['following']) == 1,
+    liked: boolOf(item['liked']) || intOf(item['liked']) == 1,
+    watchLimit: watchLimit,
+    paid: watchLimit == 0,
+  );
+}
+
+/// Parses `weibo.com/l/!/2/wblive/room/show_pc_live.json` `data` field.
+LiveRoom? parseLiveShowPc(dynamic data, {String? fallbackLiveId}) {
+  final map = asMap(data);
+  if (map == null) return null;
+  final liveId = idOf(map['liveId']) ?? idOf(map['live_id']) ?? fallbackLiveId ?? '';
+  if (liveId.isEmpty) return null;
+
+  final userRaw = asMap(map['user']);
+  var host = _parseLiveUser(userRaw);
+  final friendsCount = intOf(map['friends_count']);
+  if (host.followersCount == 0 && friendsCount != null && friendsCount > 0) {
+    host = host.copyWith(followersCount: friendsCount);
+  }
+  final hls = _normalizeLiveHlsUrl(textOf(map['live_origin_hls_url']));
+  final flvRaw = textOf(map['live_origin_flv_url']);
+  final flv = flvRaw != null && flvRaw.isNotEmpty ? _secureUrl(flvRaw) : null;
+  final replayRaw = textOf(map['replay_origin_url']);
+  final replay = replayRaw != null && replayRaw.isNotEmpty ? _secureUrl(replayRaw) : null;
+  final width = intOf(map['width']) ?? 0;
+  final height = intOf(map['height']) ?? 0;
+  final playSwitch = intOf(map['play_switch']) ?? 1;
+  final watchLimit = intOf(map['watch_limit']) ?? 0;
+  final payStatus = intOf(map['pay_live_status']);
+  final paid = watchLimit == 0 || payStatus == 1;
+  final cover = textOf(map['cover']);
+  final status = LiveStatus.fromCode(
+    intOf(map['status']),
+    hasReplay: replay != null && replay.isNotEmpty,
+    playSwitch: playSwitch,
+  );
+  final rawTitle = textOf(map['title']);
+  final title = (rawTitle != null && rawTitle.isNotEmpty)
+      ? rawTitle
+      : (host.screenName.isNotEmpty ? '${host.screenName}的微博直播' : '微博直播');
+
+  return LiveRoom(
+    liveId: liveId,
+    title: title,
+    coverUrl: cover != null && cover.isNotEmpty ? _secureUrl(cover) : null,
+    status: status,
+    mid: idOf(map['mid']),
+    width: width,
+    height: height,
+    landscape: width >= height && width > 0,
+    host: host,
+    startTime: _liveEpoch(map['startTime']),
+    endTime: _liveEpoch(map['endTime']),
+    hlsUrl: hls,
+    flvUrl: flv,
+    replayUrl: replay,
+    qualities: buildLiveQualities(hls),
+    repostsCount: countOf(map['reposts_count']),
+    commentsCount: countOf(map['comments_count']),
+    attitudesCount: countOf(map['attitudes_count']),
+    following: boolOf(map['following']) || intOf(map['following']) == 1,
+    liked: boolOf(map['liked']) || intOf(map['liked']) == 1,
+    watchLimit: watchLimit,
+    paid: paid,
+    playSwitch: playSwitch,
+  );
+}
+
+/// Combines `anchor/live` ([primary]) and `show_pc_live.json` ([secondary]) so we get accurate
+/// HLS/replay URLs, verified reason, AND `play_switch` / `pay_live_status` / `endTime`.
+LiveRoom? mergeLiveRoom(LiveRoom? primary, LiveRoom? secondary) {
+  if (primary == null) return secondary;
+  if (secondary == null) return primary;
+  final hls = (primary.hlsUrl != null && primary.hlsUrl!.isNotEmpty) ? primary.hlsUrl : secondary.hlsUrl;
+  final replay = (primary.replayUrl != null && primary.replayUrl!.isNotEmpty)
+      ? primary.replayUrl
+      : secondary.replayUrl;
+  final playSwitch = secondary.playSwitch;
+  final status = playSwitch == 0
+      ? LiveStatus.ended
+      : (primary.status != LiveStatus.unknown ? primary.status : secondary.status);
+  return LiveRoom(
+    liveId: primary.liveId,
+    title: primary.title.isNotEmpty ? primary.title : secondary.title,
+    coverUrl: primary.coverUrl ?? secondary.coverUrl,
+    status: status,
+    mid: primary.mid ?? secondary.mid,
+    width: primary.width > 0 ? primary.width : secondary.width,
+    height: primary.height > 0 ? primary.height : secondary.height,
+    landscape: primary.width > 0 ? primary.landscape : secondary.landscape,
+    host: primary.host.followersCount > 0 ? primary.host : secondary.host,
+    verifiedReason: primary.verifiedReason ?? secondary.verifiedReason,
+    startTime: primary.startTime ?? secondary.startTime,
+    endTime: secondary.endTime ?? primary.endTime,
+    hlsUrl: hls,
+    flvUrl: primary.flvUrl ?? secondary.flvUrl,
+    replayUrl: replay,
+    qualities: buildLiveQualities(hls),
+    viewerCount: primary.viewerCount ?? secondary.viewerCount,
+    repostsCount: primary.repostsCount > secondary.repostsCount ? primary.repostsCount : secondary.repostsCount,
+    commentsCount: primary.commentsCount > secondary.commentsCount ? primary.commentsCount : secondary.commentsCount,
+    attitudesCount:
+        primary.attitudesCount > secondary.attitudesCount ? primary.attitudesCount : secondary.attitudesCount,
+    following: primary.following || secondary.following,
+    liked: primary.liked || secondary.liked,
+    watchLimit: secondary.watchLimit > 0 ? secondary.watchLimit : primary.watchLimit,
+    paid: secondary.paid,
+    playSwitch: playSwitch,
+  );
+}
+
+/// Parses `weibo.com/l/lua/pc/room/status` `data` field.
+LiveRoomStatus? parseLiveRoomStatus(dynamic data) {
+  final map = asMap(data);
+  if (map == null) return null;
+  final status = LiveStatus.fromCode(intOf(map['status']), hasReplay: intOf(map['status']) == 3);
+  final count = intOf(map['count']);
+  return (status: status, viewerCount: count != null && count >= 0 ? count : null);
 }

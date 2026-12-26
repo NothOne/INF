@@ -24,6 +24,9 @@ enum EndpointHost {
   /// `weibo.com`'s `ajax/*`. Signed-out callers get a visitor identity or nothing at all.
   weiboCom,
 
+  /// `weibo.com/l/*`, Weibo Live PC endpoints (room detail, status polling, recommendations).
+  weiboComLive,
+
   /// `api.weibo.com/webim/*`, the group chat backend: another host, another cookie, and
   /// `result: false` rather than `ok: 0`.
   apiWeibo,
@@ -208,6 +211,13 @@ enum Endpoint {
   chaohuaCheckin(EndpointHost.weiboCom, 'chaohua/page/checkin', EndpointAuth.user),
   chaohuaFollow(EndpointHost.weiboCom, 'chaohua/page/follow', EndpointAuth.user),
   chaohuaUnfollow(EndpointHost.weiboCom, 'chaohua/page/unfollow', EndpointAuth.user),
+
+  // ---- weibo.com/l/*: live -----------------------------------------------------------------
+
+  liveRecommend(EndpointHost.weiboComLive, '!/2/wblive/pc_recommend/list.json', EndpointAuth.visitor),
+  liveDetail(EndpointHost.weiboComLive, 'pc/anchor/live', EndpointAuth.visitor),
+  liveRoomPc(EndpointHost.weiboComLive, '!/2/wblive/room/show_pc_live.json', EndpointAuth.visitor),
+  liveRoomStatus(EndpointHost.weiboComLive, 'lua/pc/room/status', EndpointAuth.visitor),
 
   // ---- api.weibo.com: group chat -----------------------------------------------------------
   //

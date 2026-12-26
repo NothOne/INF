@@ -113,6 +113,26 @@ class LinkPreviews {
           site: '微博超话',
           kind: LinkKind.superTopic,
         );
+      case LiveTarget(:final liveId):
+        LiveRoom? room;
+        try {
+          room = await WeiboApi.instance.liveRoom(liveId);
+        } catch (_) {
+          room = null;
+        }
+        if (room != null) {
+          return LinkPreview(
+            url: url,
+            title: room.title,
+            description: '${room.host.screenName} · ${room.status.label}',
+            site: '微博直播',
+            imageUrl: room.coverUrl,
+            kind: LinkKind.live,
+          );
+        }
+        return LinkPreview(url: url, title: meta?.title ?? '微博直播', site: '微博直播', kind: LinkKind.live);
+      case LiveSquareTarget():
+        return LinkPreview(url: url, title: '微博直播', site: '微博直播', kind: LinkKind.live);
       case WebTarget() || ShortLinkTarget():
         if (meta != null && (meta.title?.isNotEmpty ?? false)) {
           return LinkPreview(
