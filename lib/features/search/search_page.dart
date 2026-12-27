@@ -27,6 +27,7 @@ import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/user_row.dart';
+import 'search_channel_sheet.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key, this.initialQuery});
@@ -41,9 +42,12 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   late final TextEditingController _input = TextEditingController(text: widget.initialQuery ?? '');
   late final FocusNode _focus = FocusNode();
 
-  /// The result tabs; the search's own list replaces the defaults once its first page says.
-  List<SearchChannel> _channels = SearchChannel.defaults;
-  late TabController _tabs = _newTabs(0);
+  /// All channels offered by Weibo (or defaults before the first page of 综合 returns).
+  List<SearchChannel> _allChannels = SearchChannel.defaults;
+
+  /// Visible channels after applying the reader's custom order and hidden set.
+  late List<SearchChannel> _channels = _resolveChannels(_allChannels);
+  late TabController _tabs = _newTabs(_initialTabIndex());
   final Map<int, PagingController<Status>> _statusPagers = {};
   final Map<int, PagingController<SearchEntry>> _entryPagers = {};
 
@@ -57,6 +61,14 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   Timer? _suggestTimer;
   final Map<String, SearchSuggestions> _suggestions = {};
 
+  List<SearchChannel> _resolveChannels(List<SearchChannel> all) => resolveSearchChannels(
+        all,
+        order: Prefs.instance.searchChannelOrder,
+        hidden: Prefs.instance.hiddenSearchChannels,
+      );
+
+  int _initialTabIndex() => initialSearchChannelIndex(_channels, Prefs.instance.defaultSearchChannel);
+
   TabController _newTabs(int index) =>
       TabController(length: _channels.length, initialIndex: index, vsync: this)..addListener(_tabChanged);
 
@@ -66,6 +78,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     _history = Prefs.instance.searchHistory;
     _input.addListener(_inputChanged);
     _focus.addListener(_inputChanged);
+    Prefs.instance.searchChannelsPrefsNotifier.addListener(_onSearchChannelPrefs);
     final initial = widget.initialQuery?.trim();
     if (initial != null && initial.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _submit(initial));
@@ -81,6 +94,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   void dispose() {
     _disposeResults();
     _suggestTimer?.cancel();
+    Prefs.instance.searchChannelsPrefsNotifier.removeListener(_onSearchChannelPrefs);
     _tabs.removeListener(_tabChanged);
     _input.removeListener(_inputChanged);
     _focus.removeListener(_inputChanged);
@@ -124,6 +138,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
 
   void _tabChanged() {
     if (!mounted) return;
+    if (_tabs.index >= _channels.length) return;
     if (_tabs.indexIsChanging) Haptic.selection.play();
     _startChannel(_channels[_tabs.index]);
   }
@@ -159,18 +174,53 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     }
   }
 
-  /// The tabs Weibo offers for this search, keeping the one on screen selected.
-  void _applyChannels(List<SearchChannel> channels) {
-    if (!mounted || listEquals(channels, _channels)) return;
-    final current = _channels[_tabs.index];
-    final index = channels.indexWhere((channel) => channel.type == current.type);
+  /// Rebuilds the tab strip while keeping the active channel selected when it stays visible.
+  void _setVisibleChannels(List<SearchChannel> nextChannels) {
+    if (!mounted || listEquals(nextChannels, _channels)) return;
+    final current = _channels[_tabs.index.clamp(0, _channels.length - 1)];
+    final index = nextChannels.indexWhere((channel) => channel.type == current.type);
     final old = _tabs;
     setState(() {
-      _channels = channels;
+      _channels = nextChannels;
       _tabs = _newTabs(index < 0 ? 0 : index);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-    if (index < 0) _startChannel(_channels.first);
+    if (index < 0 && _submitted != null) _startChannel(_channels.first);
+  }
+
+  /// The tabs Weibo offers for this search, keeping the one on screen selected.
+  void _applyChannels(List<SearchChannel> channels) {
+    if (!mounted) return;
+    _allChannels = channels;
+    _setVisibleChannels(_resolveChannels(_allChannels));
+  }
+
+  void _onSearchChannelPrefs() {
+    if (!mounted) return;
+    _setVisibleChannels(_resolveChannels(_allChannels));
+  }
+
+  Future<void> _fetchChannelsFromAll(String query) async {
+    try {
+      final (_, channels) = await WeiboApi.instance.searchStatuses(query, 1, null);
+      if (channels != null && mounted && _submitted == query) _applyChannels(channels);
+    } catch (_) {}
+  }
+
+  void _openChannelEditor() {
+    Haptic.selection.play();
+    final current = _channels[_tabs.index.clamp(0, _channels.length - 1)];
+    showSearchChannelEditor(
+      context,
+      allChannels: _allChannels,
+      current: current,
+      onSelect: (channel) {
+        final index = _channels.indexWhere((item) => item.type == channel.type);
+        if (index >= 0 && index != _tabs.index) {
+          _tabs.animateTo(index);
+        }
+      },
+    );
   }
 
   void _disposeResults() {
@@ -221,8 +271,17 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       await openLink(context, link);
       return;
     }
+    final freshSearch = _submitted == null;
     await Prefs.instance.addSearch(query);
     if (!mounted) return;
+    if (freshSearch) {
+      final target = _initialTabIndex();
+      if (_tabs.index != target) {
+        final old = _tabs;
+        _tabs = _newTabs(target);
+        WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      }
+    }
     setState(() {
       _input.text = query;
       _input.selection = TextSelection.collapsed(offset: query.length);
@@ -233,9 +292,13 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       _disposeResults();
     });
     _startChannel(_channels[_tabs.index]);
-    // 综合 brings the list of tabs; ask for it even when another tab is on screen.
+    // 综合 brings the list of tabs; ask for it even when another tab is on screen (or hidden).
     final all = _channels.where((channel) => channel.type == 1).firstOrNull;
-    if (all != null) _startChannel(all);
+    if (all != null) {
+      _startChannel(all);
+    } else if (_allChannels.any((channel) => channel.type == 1)) {
+      _fetchChannelsFromAll(query);
+    }
   }
 
   void _clearResults() {
@@ -539,19 +602,41 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   }
 
   Widget _resultsBody(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       key: const ValueKey('results'),
       padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       child: Column(
         children: [
           ContentColumn(
-            child: TabBar(
-              controller: _tabs,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              indicatorSize: TabBarIndicatorSize.label,
-              labelPadding: const EdgeInsets.symmetric(horizontal: 13),
-              tabs: [for (final channel in _channels) Tab(height: 44, text: channel.name)],
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45), width: 0.5),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TabBar(
+                      controller: _tabs,
+                      isScrollable: true,
+                      tabAlignment: TabAlignment.start,
+                      indicatorSize: TabBarIndicatorSize.label,
+                      dividerHeight: 0,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 13),
+                      tabs: [for (final channel in _channels) Tab(height: 44, text: channel.name)],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _openChannelEditor,
+                    icon: const Icon(Icons.tune_rounded, size: 19),
+                    tooltip: '自定义子栏',
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
             ),
           ),
           Expanded(

@@ -409,6 +409,8 @@ Future<void> openLink(BuildContext context, String url, {String? title}) async {
       return openUser(context, user);
     case TopicTarget(:final name):
       return openTopic(context, name);
+    case SearchTarget(:final query):
+      return openSearch(context, query: query);
     case SuperTopicTarget(:final containerId, :final name):
       return openSuperTopic(context, containerId: containerId, name: name);
     case LiveTarget(:final liveId):
@@ -433,8 +435,19 @@ Future<void> openLinkFallback(BuildContext context, String url, {String? appUrl,
 Future<void> openPlace(BuildContext context, Place place) => showPlaceSheet(context, place);
 
 /// [statusId] is the post the video came with, fetched again for a fresh address if [url] fails.
-Future<void> openVideo(BuildContext context, String url, {String? coverUrl, String? statusId}) =>
-    pushInf(context, VideoPage(url: url, coverUrl: coverUrl, statusId: statusId), overlay: true);
+Future<void> openVideo(
+  BuildContext context,
+  String url, {
+  String? coverUrl,
+  String? statusId,
+  String? hdrUrl,
+  bool isHdr = false,
+}) =>
+    pushInf(
+      context,
+      VideoPage(url: url, coverUrl: coverUrl, statusId: statusId, hdrUrl: hdrUrl, isHdr: isHdr),
+      overlay: true,
+    );
 
 Future<void> openLive(BuildContext context, String liveId, {LiveRoomSummary? seed}) =>
     pushInf(context, LiveRoomPage(liveId: liveId, seed: seed));

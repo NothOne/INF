@@ -33,12 +33,16 @@ bool _needsWeiboComSupplement(Map<String, dynamic> raw, Status status) {
 
   bool needsVote(Status? s) => s != null && s.hasVote && s.vote == null;
 
+  bool hasVideo(Status? s) => s != null && s.media.any((m) => m.kind == MediaKind.video);
+
   return hasMixedOrExtra(raw) ||
       hasMixedOrExtra(asMap(raw['retweeted_status'])) ||
       hasInlinePicture(status) ||
       hasInlinePicture(status.repostOf) ||
       needsVote(status) ||
-      needsVote(status.repostOf);
+      needsVote(status.repostOf) ||
+      hasVideo(status) ||
+      hasVideo(status.repostOf);
 }
 
 extension WeiboApiStatuses on WeiboApi {
@@ -57,6 +61,9 @@ extension WeiboApiStatuses on WeiboApi {
     }
     return parsed;
   }
+
+  /// Public access to weibo.com's fuller status payload (e.g. `playback_list` HDR streams).
+  Future<Status?> weiboComStatus(String id) => _weiboComStatus(id);
 
   /// Fetches weibo.com's fuller copy of a post: m.weibo.cn drops mixed-media videos, caps `pics`
   /// at 9 on mixed posts, omits `page_info.card_info.vote_object`, and collapses multi-picture

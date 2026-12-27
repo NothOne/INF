@@ -89,6 +89,19 @@ class Native {
     }
   }
 
+  /// Opens Android's 「默认打开」 page for this app (or app details before Android 12).
+  static Future<bool> openDefaultLinkSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openDefaultLinkSettings').timeout(
+            const Duration(seconds: 3),
+            onTimeout: () => false,
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> isPipAvailable() async {
     try {
       return await _channel.invokeMethod<bool>('isPipAvailable').timeout(
@@ -228,6 +241,63 @@ class Native {
   static Future<void> requestPeakRefreshRate() async {
     try {
       await _channel.invokeMethod<double>('peakRefreshRate').timeout(const Duration(seconds: 2), onTimeout: () => null);
+    } catch (_) {}
+  }
+
+  /// Whether this device/display supports HDR rendering (Android 8+ `display.isHdr`).
+  /// HarmonyOS currently reports false.
+  static Future<bool> isHdrSupported() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('isHdrSupported')
+              .timeout(const Duration(seconds: 2), onTimeout: () => false) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether the cached file at [path] carries an HDR Gain Map readable by Android 14+ ImageDecoder.
+  static Future<bool> hasHdrGainmap(String path) async {
+    if (!Platform.isAndroid || path.isEmpty) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('hasHdrGainmap', {'path': path})
+              .timeout(const Duration(seconds: 5), onTimeout: () => false) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static final Set<Object> _hdrHolders = <Object>{};
+  static bool _hdrWindowActive = false;
+
+  /// Requests `COLOR_MODE_HDR` for the window while [owner] is visible. Reference-counted so
+  /// nested full-screen viewers (e.g. `VideoPage` pushed over `ImageViewerPage`) never drop HDR
+  /// until the last holder releases it.
+  static Future<void> acquireHdr(Object owner) async {
+    if (!Platform.isAndroid) return;
+    _hdrHolders.add(owner);
+    if (_hdrWindowActive) return;
+    _hdrWindowActive = true;
+    await _setHdrMode(true);
+  }
+
+  /// Releases [owner]'s hold on `COLOR_MODE_HDR`, restoring `COLOR_MODE_DEFAULT` once none remain.
+  static Future<void> releaseHdr(Object owner) async {
+    if (!_hdrHolders.remove(owner)) return;
+    if (_hdrHolders.isNotEmpty || !_hdrWindowActive) return;
+    _hdrWindowActive = false;
+    await _setHdrMode(false);
+  }
+
+  static Future<void> _setHdrMode(bool enabled) async {
+    try {
+      await _channel
+          .invokeMethod<bool>('setHdrMode', {'enabled': enabled})
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
     } catch (_) {}
   }
 

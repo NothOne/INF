@@ -24,6 +24,11 @@ class TopicTarget extends LinkTarget {
   const TopicTarget(this.name);
 }
 
+class SearchTarget extends LinkTarget {
+  final String query;
+  const SearchTarget(this.query);
+}
+
 class SuperTopicTarget extends LinkTarget {
   final String containerId;
   final String name;
@@ -84,9 +89,21 @@ String? _columnId(List<String> parts) {
   return null;
 }
 
-const _weiboHosts = {'m.weibo.cn', 'weibo.cn', 'weibo.com', 'www.weibo.com', 'm.weibo.com', 'd.weibo.com'};
+const _weiboHosts = {
+  'm.weibo.cn',
+  'weibo.cn',
+  'weibo.com',
+  'www.weibo.com',
+  'm.weibo.com',
+  'd.weibo.com',
+  's.weibo.com',
+  'm.s.weibo.com',
+  'huati.weibo.com',
+  'share.api.weibo.cn',
+};
 final _numeric = RegExp(r'^\d+$');
 final _bid = RegExp(r'^[0-9A-Za-z]{8,10}$');
+final _shareHtmlId = RegExp(r'^(?:\d+,)?(\d+)\.html$', caseSensitive: false);
 final _liveIdPattern = RegExp(r'^(?:\d+:)?\d{15,24}$');
 
 /// Extracts a normalized Weibo live room id (`1022:232132...`) from a room URL, scheme, or bare id.
@@ -182,6 +199,27 @@ LinkTarget linkTargetOf(String raw) {
 
   final parts = uri.pathSegments.where((part) => part.isNotEmpty).toList();
   final first = parts.isEmpty ? '' : parts[0];
+  if (host == 'share.api.weibo.cn') {
+    final fromPath = parts.length >= 2 && first == 'share' ? _shareHtmlId.firstMatch(parts[1])?.group(1) : null;
+    final fromQuery = uri.queryParameters['weibo_id'];
+    final id = fromPath ?? (fromQuery != null && _numeric.hasMatch(fromQuery) ? fromQuery : null);
+    if (id != null && id.isNotEmpty) return StatusTarget(id);
+    return WebTarget(url);
+  }
+  if (host == 'huati.weibo.com' && parts.length >= 2 && first == 'k') {
+    final name = parts[1].replaceAll('#', '').trim();
+    if (name.isNotEmpty) return TopicTarget(name);
+    return WebTarget(url);
+  }
+  if (host == 's.weibo.com' || host == 'm.s.weibo.com') {
+    final topic = _topicOf(uri);
+    if (topic != null) return TopicTarget(topic);
+    final query = uri.queryParameters['q']?.trim();
+    if (query != null && query.isNotEmpty && (first == 'weibo' || first == 'vtopic' || first == 'realtime')) {
+      return SearchTarget(query);
+    }
+    return WebTarget(url);
+  }
   if (host == 'm.weibo.cn' && parts.length == 2 && first == 'c' && parts[1] == 'wbox') {
     return ClientPageTarget(url, weiboAppBrowserUrl(url));
   }
@@ -199,6 +237,9 @@ LinkTarget linkTargetOf(String raw) {
     final container = parts.length >= 2 && parts[1] != 'index' ? parts[1] : uri.queryParameters['containerid'];
     if (isSuperTopicContainer(container)) {
       return SuperTopicTarget(canonicalSuperTopicId(container!), _superTopicName(uri));
+    }
+    if (container != null && container.startsWith('100505') && _numeric.hasMatch(container.substring(6))) {
+      return UserTarget(container.substring(6));
     }
   }
   if (first == 'search' || first == 'searchs') {
@@ -353,7 +394,10 @@ String? appNameOf(String url) {
 String? linkInText(String text) {
   final match = RegExp(r'(?:https?|sinaweibo)://[^\s，。！？、）)\]】>"“”]+', caseSensitive: false).firstMatch(text);
   if (match != null) return match.group(0);
-  final bare = RegExp(r'^(?:t\.cn|(?:m\.)?weibo\.(?:cn|com))/\S+$', caseSensitive: false).firstMatch(text.trim());
+  final bare = RegExp(
+    r'^(?:t\.cn|(?:(?:m\.)?s\.|m\.|d\.|www\.|live\.|huati\.|video\.|card\.|media\.|share\.api\.)?weibo\.(?:cn|com))/\S+$',
+    caseSensitive: false,
+  ).firstMatch(text.trim());
   return bare == null ? null : 'https://${bare.group(0)}';
 }
 

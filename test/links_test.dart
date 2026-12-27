@@ -9,7 +9,14 @@ void main() {
       expect((linkTargetOf('https://m.weibo.cn/detail/5311000706286209') as StatusTarget).id, '5311000706286209');
       expect((linkTargetOf('https://weibo.com/1142208455/K6L8micKJ') as StatusTarget).id, 'K6L8micKJ');
       expect((linkTargetOf('https://m.weibo.cn/u/1669879400') as UserTarget).user, '1669879400');
+      expect((linkTargetOf('https://weibo.com/p/1005051669879400') as UserTarget).user, '1669879400');
       expect((linkTargetOf('https://m.weibo.cn/n/%E5%B0%8F%E6%98%8E') as UserTarget).user, '小明');
+      expect((linkTargetOf('https://share.api.weibo.cn/share/5311000706286209.html') as StatusTarget).id,
+          '5311000706286209');
+      expect((linkTargetOf('https://share.api.weibo.cn/share/123456,5311000706286209.html') as StatusTarget).id,
+          '5311000706286209');
+      expect((linkTargetOf('https://share.api.weibo.cn/share/x?weibo_id=5311000706286209') as StatusTarget).id,
+          '5311000706286209');
       expect((linkTargetOf('sinaweibo://userinfo?uid=1669879400') as UserTarget).user, '1669879400');
       expect((linkTargetOf('sinaweibo://detail?mblogid=K6L8micKJ') as StatusTarget).id, 'K6L8micKJ');
     });
@@ -18,6 +25,11 @@ void main() {
       final topic = linkTargetOf(
           'https://m.weibo.cn/search?containerid=231522type%3D1%26t%3D10%26q%3D%23%E6%A2%85%E8%A5%BF%23&extparam=%23%E6%A2%85%E8%A5%BF%23');
       expect((topic as TopicTarget).name, '梅西');
+      expect((linkTargetOf('https://s.weibo.com/weibo?q=%23%E7%A7%91%E6%8A%80%23') as TopicTarget).name, '科技');
+      expect((linkTargetOf('https://s.weibo.com/weibo?q=Flutter') as SearchTarget).query, 'Flutter');
+      expect((linkTargetOf('https://m.s.weibo.com/vtopic/detail_new?q=%23%E7%A7%91%E6%8A%80%23') as TopicTarget).name,
+          '科技');
+      expect((linkTargetOf('https://huati.weibo.com/k/%E5%BC%A0%E9%9F%B6%E6%B6%B5') as TopicTarget).name, '张韶涵');
       final superTopic = linkTargetOf(
           'https://m.weibo.cn/p/index?extparam=%E5%BC%A0%E5%87%8C%E8%B5%AB&containerid=100808b98505d1f9f8c86d9a87748fb6ecc9bd&launchid=10000360-page_H5');
       expect((superTopic as SuperTopicTarget).containerId, '100808b98505d1f9f8c86d9a87748fb6ecc9bd');
@@ -116,6 +128,9 @@ void main() {
     expect(linkInText('【国乒包揽女单四强】 https://weibo.com/2656274875/QaBcDeFgH 来自微博'),
         'https://weibo.com/2656274875/QaBcDeFgH');
     expect(linkInText('weibo.com/5051815423/Rk576FuEr'), 'https://weibo.com/5051815423/Rk576FuEr');
+    expect(linkInText('s.weibo.com/weibo?q=Flutter'), 'https://s.weibo.com/weibo?q=Flutter');
+    expect(linkInText('live.weibo.com/show/1022:232132123'), 'https://live.weibo.com/show/1022:232132123');
+    expect(linkInText('打开 sinaweibo://detail?mblogid=K6L8micKJ 看看'), 'sinaweibo://detail?mblogid=K6L8micKJ');
     expect(linkInText('孙颖莎'), isNull);
   });
 

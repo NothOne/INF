@@ -53,7 +53,36 @@
                 <data android:host="weibo.com" />
                 <data android:host="www.weibo.com" />
                 <data android:host="m.weibo.com" />
+                <data android:host="d.weibo.com" />
+                <data android:host="s.weibo.com" />
+                <data android:host="m.s.weibo.com" />
+                <data android:host="live.weibo.com" />
+                <data android:host="huati.weibo.com" />
+                <data android:host="video.weibo.com" />
+                <data android:host="card.weibo.com" />
+                <data android:host="media.weibo.cn" />
+                <data android:host="share.api.weibo.cn" />
                 <data android:host="t.cn" />
+            </intent-filter>
+            <!-- Only content hosts INF understands, so Weibo SDK SSO/share callbacks stay untouched. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sinaweibo" />
+                <data android:host="detail" />
+                <data android:host="mblogdetail" />
+                <data android:host="mblog" />
+                <data android:host="userinfo" />
+                <data android:host="profile" />
+                <data android:host="searchall" />
+                <data android:host="search" />
+                <data android:host="pageinfo" />
+                <data android:host="cardlist" />
+                <data android:host="browser" />
+                <data android:host="video" />
+                <data android:host="wblive" />
+                <data android:host="chatroom" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

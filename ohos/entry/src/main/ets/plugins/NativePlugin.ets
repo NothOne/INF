@@ -167,6 +167,9 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
       case 'openUrl':
         result.success(await this.openUrl(this.str(call, 'url')));
         break;
+      case 'openDefaultLinkSettings':
+        result.success(false);
+        break;
       case 'isMetered':
         result.success(this.isMetered());
         break;
@@ -182,6 +185,11 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
         break;
       case 'sdkInt':
         result.success(null);
+        break;
+      case 'isHdrSupported':
+      case 'setHdrMode':
+      case 'hasHdrGainmap':
+        result.success(false);
         break;
       case 'saveImage':
         result.success(await this.saveToGallery(this.str(call, 'path'), this.str(call, 'name') ?? 'INF-image.jpg',

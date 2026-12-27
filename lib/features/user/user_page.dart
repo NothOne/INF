@@ -774,7 +774,14 @@ class _VideoWall extends StatelessWidget {
         return GestureDetector(
           onTap: video == null
               ? openPost
-              : () => openVideo(context, video.url, coverUrl: video.previewUrl, statusId: status.id),
+              : () => openVideo(
+                    context,
+                    video.url,
+                    coverUrl: video.previewUrl,
+                    statusId: status.id,
+                    hdrUrl: video.hdrUrl,
+                    isHdr: video.isHdr,
+                  ),
           onLongPress: () {
             Haptic.longPress.play();
             openPost();

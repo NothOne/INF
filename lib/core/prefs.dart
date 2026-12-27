@@ -320,6 +320,7 @@ class Prefs extends ChangeNotifier {
   final ValueNotifier<int> homeLayoutNotifier = ValueNotifier(0);
   final ValueNotifier<int> feedSourcesPrefsNotifier = ValueNotifier(0);
   final ValueNotifier<int> recommendChannelsPrefsNotifier = ValueNotifier(0);
+  final ValueNotifier<int> searchChannelsPrefsNotifier = ValueNotifier(0);
   final ValueNotifier<int> liveHistoryNotifier = ValueNotifier(0);
 
   SharedPreferences get _prefs {
@@ -539,6 +540,15 @@ class Prefs extends ChangeNotifier {
 
   Future<void> setInlineVideo(bool enabled) async {
     await _prefs.setBool('inline_video', enabled);
+    notifyListeners();
+  }
+
+  /// Enable HDR image/video display in full-screen viewers on supported Android devices.
+  /// Off by default; enabling checks hardware/system support first.
+  bool get hdrDisplay => _prefs.getBool('hdr_display') ?? false;
+
+  Future<void> setHdrDisplay(bool enabled) async {
+    await _prefs.setBool('hdr_display', enabled);
     notifyListeners();
   }
 
@@ -1250,5 +1260,41 @@ class Prefs extends ChangeNotifier {
     await _prefs.remove('recommend_channel_order');
     await _prefs.remove('hidden_recommend_channels');
     recommendChannelsPrefsNotifier.value++;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local ordering, hiding & default tab for 搜索结果子栏
+  // ---------------------------------------------------------------------------
+
+  List<String> get searchChannelOrder => _prefs.getStringList('search_channel_order') ?? const [];
+
+  Future<void> setSearchChannelOrder(List<String> order) async {
+    await _prefs.setStringList('search_channel_order', order.toSet().toList());
+    searchChannelsPrefsNotifier.value++;
+  }
+
+  Set<String> get hiddenSearchChannels => (_prefs.getStringList('hidden_search_channels') ?? const []).toSet();
+
+  Future<void> setHiddenSearchChannels(Set<String> hidden) async {
+    await _prefs.setStringList('hidden_search_channels', hidden.toList());
+    searchChannelsPrefsNotifier.value++;
+  }
+
+  int? get defaultSearchChannel => _prefs.getInt('default_search_channel');
+
+  Future<void> setDefaultSearchChannel(int? type) async {
+    if (type == null) {
+      await _prefs.remove('default_search_channel');
+    } else {
+      await _prefs.setInt('default_search_channel', type);
+    }
+    searchChannelsPrefsNotifier.value++;
+  }
+
+  Future<void> resetSearchChannelPrefs() async {
+    await _prefs.remove('search_channel_order');
+    await _prefs.remove('hidden_search_channels');
+    await _prefs.remove('default_search_channel');
+    searchChannelsPrefsNotifier.value++;
   }
 }
