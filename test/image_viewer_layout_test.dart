@@ -80,6 +80,8 @@ void main() {
 
   testWidgets('ImageViewerPage omits top action buttons, shows counter only while swiping, and closes on tap',
       (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefs.instance.init();
     final navigator = GlobalKey<NavigatorState>();
     const media = [Media.image(''), Media.image(''), Media.image('')];
     await tester.pumpWidget(MaterialApp(

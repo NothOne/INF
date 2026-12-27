@@ -324,12 +324,22 @@ Media? _imageFromPicInfo(Map<String, dynamic> info) {
     }
   }
   final url = textOf(original['url'])!;
+  String? hdrUrl;
+  for (final name in ['mw2000', 'largest', 'original', 'large', 'woriginal']) {
+    final candidate = textOf(asMap(info[name])?['hdr_url']);
+    if (candidate != null && candidate.isNotEmpty) {
+      hdrUrl = candidate;
+      break;
+    }
+  }
   return Media.image(
     url,
     previewUrl: textOf(preview?['url']) ?? url,
     width: intOf(size?['width']) ?? 0,
     height: intOf(size?['height']) ?? 0,
     liveUrl: _liveUrlOf(info, 'video'),
+    hdrUrl: hdrUrl,
+    isHdr: hdrUrl != null,
   );
 }
 
@@ -397,10 +407,17 @@ Map<String, WeiboLink> _mergeUrlStructImages(Map<String, dynamic> json, Map<Stri
 /// Folds richer media and bundled link pictures from weibo.com's `ajax/statuses/show` into the
 /// [Status] parsed from m.weibo.cn, keeping m.weibo.cn's text and URLs as the anchor keys.
 Status mergeStatusDetails(Status base, Status supplemental) {
-  final baseVideos = base.media.where((m) => m.kind == MediaKind.video).length;
-  final extraVideos = supplemental.media.where((m) => m.kind == MediaKind.video).length;
+  final baseVideos = base.media.where((m) => m.kind == MediaKind.video).toList();
+  final extraVideos = supplemental.media.where((m) => m.kind == MediaKind.video).toList();
+  final baseHdr = base.media.where((m) => m.hasHdr).length;
+  final extraHdr = supplemental.media.where((m) => m.hasHdr).length;
+  final baseVideoRes = baseVideos.fold<int>(0, (best, m) => best >= _videoUrlRes(m.url) ? best : _videoUrlRes(m.url));
+  final extraVideoRes = extraVideos.fold<int>(0, (best, m) => best >= _videoUrlRes(m.url) ? best : _videoUrlRes(m.url));
   final media = (supplemental.media.length > base.media.length ||
-          (supplemental.media.length == base.media.length && extraVideos > baseVideos))
+          (supplemental.media.length == base.media.length &&
+              (extraVideos.length > baseVideos.length ||
+                  (extraVideos.length == baseVideos.length &&
+                      (extraHdr > baseHdr || (extraHdr == baseHdr && extraVideoRes > baseVideoRes))))))
       ? supplemental.media
       : base.media;
 
@@ -526,12 +543,14 @@ Media? _videoFrom(Map<String, dynamic>? pageInfo) {
     mediaInfo?['stream_url'],
     urls?['mp4_ld_mp4'],
   ];
-  String? url;
-  for (final candidate in candidates) {
-    final value = textOf(candidate);
-    if (value != null && value.isNotEmpty) {
-      url = value;
-      break;
+  String? url = _bestVideoStream(mediaInfo, hdrOnly: false);
+  if (url == null) {
+    for (final candidate in candidates) {
+      final value = textOf(candidate);
+      if (value != null && value.isNotEmpty) {
+        url = value;
+        break;
+      }
     }
   }
   if (url == null) return null;
@@ -539,11 +558,107 @@ Media? _videoFrom(Map<String, dynamic>? pageInfo) {
   final bigPic = asMap(asMap(mediaInfo?['big_pic_info'])?['pic_big']);
   final String? cover = (pagePic is Map ? textOf(pagePic['url']) : textOf(pagePic)) ?? textOf(bigPic?['url']);
   final duration = doubleOf(mediaInfo?['duration']);
+  final hdrStream = _bestVideoStream(mediaInfo, hdrOnly: true);
+  final mediaAttr = asMap(mediaInfo?['media_attr']);
+  final attrDr = textOf(mediaAttr?['dr'])?.toUpperCase() ?? '';
+  final attrDolby = textOf(mediaAttr?['dolby'])?.toLowerCase() ?? '';
+  final isHdr = hdrStream != null ||
+      attrDr.contains('HDR') ||
+      attrDr.contains('HLG') ||
+      attrDr.contains('PQ') ||
+      attrDolby.contains('dolby_vision');
   return Media.video(
     url,
     previewUrl: cover ?? '',
     durationMs: duration == null ? 0 : (duration * 1000).round(),
+    hdrUrl: hdrStream,
+    isHdr: isHdr,
   );
+}
+
+final _templateResRe = RegExp(r'[?&]template=(\d+)x(\d+)');
+final _labelResRe = RegExp(r'[?&]label=mp4_(\d+)p');
+
+/// Estimates a video URL's resolution (short side / label height) for comparing `m.weibo.cn` and
+/// `weibo.com` streams without hitting the network.
+int _videoUrlRes(String url) {
+  final tpl = _templateResRe.firstMatch(url);
+  if (tpl != null) {
+    final w = int.parse(tpl.group(1)!);
+    final h = int.parse(tpl.group(2)!);
+    return w < h ? w : h;
+  }
+  final lbl = _labelResRe.firstMatch(url);
+  if (lbl != null) return int.parse(lbl.group(1)!);
+  if (url.contains('label=mp4_hd')) return 480;
+  if (url.contains('label=mp4_ld') || url.contains('label=mp4_sd')) return 360;
+  return 0;
+}
+
+bool _isHdrTrack(Map<String, dynamic>? meta, Map<String, dynamic> info) {
+  final transcode = asMap(asMap(info['extension'])?['transcode_info']);
+  final dr = textOf(transcode?['origin_video_dr'])?.toUpperCase() ?? '';
+  final transfer = textOf(info['color_transfer'])?.toLowerCase() ?? '';
+  final codec = textOf(info['video_codecs'])?.toLowerCase() ?? textOf(info['video_codec'])?.toLowerCase() ?? '';
+  final metaLabel = textOf(meta?['label'])?.toLowerCase() ?? '';
+  final qualityLabel = textOf(meta?['quality_label'])?.toLowerCase() ?? '';
+  final qualityDesc = textOf(meta?['quality_desc'])?.toLowerCase() ?? '';
+  final infoLabel = textOf(info['label'])?.toLowerCase() ?? '';
+  final labels = '$metaLabel $qualityLabel $qualityDesc $infoLabel';
+  return transfer == 'smpte2084' ||
+      transfer == 'arib-std-b67' ||
+      transfer == 'pq' ||
+      transfer == 'hlg' ||
+      boolOf(info['dolby_vision']) ||
+      dr.contains('HDR') ||
+      dr.contains('HLG') ||
+      dr.contains('PQ') ||
+      dr.contains('DV') ||
+      dr.contains('DOLBY') ||
+      codec.startsWith('dvhe') ||
+      codec.startsWith('dvh1') ||
+      codec.contains('dovi') ||
+      labels.contains('hdr') ||
+      labels.contains('hlg') ||
+      labels.contains('dolby') ||
+      labels.contains('dovi') ||
+      labels.contains('杜比');
+}
+
+/// Picks the highest-quality stream from `media_info.playback_list`: HDR-only when [hdrOnly] is
+/// true, or the best non-HDR fallback stream when [hdrOnly] is false.
+String? _bestVideoStream(Map<String, dynamic>? mediaInfo, {required bool hdrOnly}) {
+  final list = asList(mediaInfo?['playback_list']);
+  if (list.isEmpty) return null;
+  String? bestUrl;
+  var bestRank = -1;
+  var bestFps = -1;
+  var bestBitrate = -1;
+  for (final element in list) {
+    final item = asMap(element);
+    if (item == null) continue;
+    final meta = asMap(item['meta']);
+    final info = asMap(item['play_info']);
+    if (info == null) continue;
+    if (intOf(meta?['type']) == 3 || intOf(info['type']) == 3) continue;
+    final mime = textOf(info['mime'])?.toLowerCase() ?? '';
+    if (mime.startsWith('image/')) continue;
+    final streamUrl = textOf(info['url']);
+    if (streamUrl == null || streamUrl.isEmpty) continue;
+    if (_isHdrTrack(meta, info) != hdrOnly) continue;
+    final rank = intOf(meta?['quality_index']) ?? intOf(info['height']) ?? 0;
+    final fps = intOf(info['fps']) ?? 0;
+    final bitrate = intOf(info['bitrate']) ?? 0;
+    if (rank > bestRank ||
+        (rank == bestRank && fps > bestFps) ||
+        (rank == bestRank && fps == bestFps && bitrate > bestBitrate)) {
+      bestRank = rank;
+      bestFps = fps;
+      bestBitrate = bitrate;
+      bestUrl = streamUrl;
+    }
+  }
+  return bestUrl;
 }
 
 /// A voice post's recording. Its `duration` is in milliseconds.

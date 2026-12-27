@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -108,9 +109,9 @@ class MainActivity : FlutterActivity() {
     private fun linkOf(intent: Intent?): String? {
         if (intent?.action == Intent.ACTION_SEND) return intent.getStringExtra(Intent.EXTRA_TEXT)
         val data = intent?.data ?: return null
-        return when (data.scheme) {
-            "inf" -> data.takeIf { it.host == "open" }?.getQueryParameter("url")
-            "http", "https" -> data.toString()
+        return when (data.scheme?.lowercase()) {
+            "inf" -> data.takeIf { it.host.equals("open", ignoreCase = true) }?.getQueryParameter("url")
+            "http", "https", "sinaweibo" -> data.toString()
             else -> null
         }
     }
@@ -128,6 +129,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            HdrImageView.VIEW_TYPE,
+            HdrImageViewFactory(flutterEngine.dartExecutor.binaryMessenger),
+        )
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 try {
@@ -187,10 +192,27 @@ class MainActivity : FlutterActivity() {
                                 result.success(false)
                             } else {
                                 val target = call.argument<String>("package")
-                                result.success(target != null && openExternal(url, target) || openExternal(url))
+                                result.success(if (target != null) openExternal(url, target) else openExternal(url))
                             }
                         }
+                        "openDefaultLinkSettings" -> result.success(openDefaultLinkSettings())
                         "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                        "isHdrSupported" -> result.success(isHdrSupported())
+                        "setHdrMode" -> {
+                            val enabled = call.argument<Boolean>("enabled") == true
+                            result.success(setHdrMode(enabled))
+                        }
+                        "hasHdrGainmap" -> {
+                            val path = call.argument<String>("path")
+                            if (path.isNullOrBlank()) {
+                                result.success(false)
+                            } else {
+                                Thread {
+                                    val has = HdrImageView.hasGainmapFile(File(path))
+                                    runOnUiThread { result.success(has) }
+                                }.start()
+                            }
+                        }
                         "isMetered" -> {
                             val manager = getSystemService(ConnectivityManager::class.java)
                             result.success(manager?.isActiveNetworkMetered ?: true)
@@ -355,6 +377,33 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         setAudioFocus(false)
         super.onDestroy()
+    }
+
+    private fun isHdrSupported(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+        return currentDisplay?.isHdr == true
+    }
+
+    private fun setHdrMode(enabled: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val mode = if (enabled && isHdrSupported()) {
+            ActivityInfo.COLOR_MODE_HDR
+        } else {
+            ActivityInfo.COLOR_MODE_DEFAULT
+        }
+        runOnUiThread {
+            window.colorMode = mode
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                window.desiredHdrHeadroom = 0f
+            }
+        }
+        return mode == ActivityInfo.COLOR_MODE_HDR
     }
 
     private fun setAudioFocus(active: Boolean): Boolean {
@@ -553,6 +602,25 @@ class MainActivity : FlutterActivity() {
         values.put(MediaStore.Video.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
         return "Movies/INF/$name"
+    }
+
+    private fun openDefaultLinkSettings(): Boolean {
+        val pkg = Uri.parse("package:$packageName")
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkg))
+            }
+            add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg))
+        }
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(intent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        return false
     }
 
     private fun installApk(file: File): String {

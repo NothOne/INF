@@ -110,12 +110,22 @@ class Media {
   /// exposes one. Null for ordinary still images.
   final String? liveUrl;
 
+  /// Optional HDR rendition URL: for pictures, weibo.com's `hdr_url` (Gain Map JPEG such as
+  /// `hdr2000` / `hdrlarge`); for videos, the best HDR stream from `playback_list` when present.
+  final String? hdrUrl;
+
+  /// Whether Weibo reports this media as HDR (e.g. `media_attr.dr == 'HDR'`, Dolby Vision, or an
+  /// HDR `playback_list` rendition).
+  final bool isHdr;
+
   const Media.image(
     this.url, {
     String? previewUrl,
     this.width = 0,
     this.height = 0,
     this.liveUrl,
+    this.hdrUrl,
+    this.isHdr = false,
   })  : kind = MediaKind.image,
         previewUrl = previewUrl ?? url,
         durationMs = 0;
@@ -124,6 +134,8 @@ class Media {
     this.url, {
     this.previewUrl = '',
     this.durationMs = 0,
+    this.hdrUrl,
+    this.isHdr = false,
   })  : kind = MediaKind.video,
         width = 0,
         height = 0,
@@ -132,6 +144,8 @@ class Media {
   bool get isLong => kind == MediaKind.image && width > 0 && height > width * 3;
 
   bool get isLive => liveUrl != null && liveUrl!.isNotEmpty;
+
+  bool get hasHdr => isHdr || (hdrUrl != null && hdrUrl!.isNotEmpty);
 }
 
 class Article {

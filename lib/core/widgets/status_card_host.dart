@@ -76,7 +76,14 @@ Widget buildStatusCard(
     onOpenMedia: (media, index, heroTag) {
       if (media.length == 1 && media[index].kind == MediaKind.video) {
         // Lone video post: open the dedicated full-featured video player directly.
-        openVideo(context, media[index].url, coverUrl: media[index].previewUrl, statusId: detailStatusId ?? status.id);
+        openVideo(
+          context,
+          media[index].url,
+          coverUrl: media[index].previewUrl,
+          statusId: detailStatusId ?? status.id,
+          hdrUrl: media[index].hdrUrl,
+          isHdr: media[index].isHdr,
+        );
       } else {
         // Images, mixed image/video posts, and multi-video posts open in the swipeable viewer.
         final more = (media.length == 1 && heroTag != null && heroTag.startsWith('link-img-'))

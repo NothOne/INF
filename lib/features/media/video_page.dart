@@ -26,11 +26,20 @@ import '../../core/widgets/covered_snapshot.dart';
 import '../../core/widgets/smart_image.dart';
 
 class VideoPage extends StatefulWidget {
-  const VideoPage({super.key, required this.url, this.coverUrl, this.statusId});
+  const VideoPage({
+    super.key,
+    required this.url,
+    this.coverUrl,
+    this.statusId,
+    this.hdrUrl,
+    this.isHdr = false,
+  });
 
   final String url;
   final String? coverUrl;
   final String? statusId;
+  final String? hdrUrl;
+  final bool isHdr;
 
   @override
   State<VideoPage> createState() => _VideoPageState();
@@ -40,7 +49,11 @@ class VideoPage extends StatefulWidget {
 enum _Drag { none, seek, brightness, volume, dismiss }
 
 class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
-  late String _url = widget.url;
+  bool get _wantHdr => Prefs.instance.hdrDisplay && !Native.isOhos;
+  late bool _playingHdrStream = _wantHdr && widget.hdrUrl != null && widget.hdrUrl!.isNotEmpty;
+  late String _url = _playingHdrStream ? widget.hdrUrl! : widget.url;
+  bool _hdrHeld = false;
+  bool _hdrFallbackTried = false;
   bool _refreshed = false;
   late VideoPlayerController _controller;
 
@@ -120,18 +133,36 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         _scheduleHide();
       }
       _loadDeviceControls();
+      if (_wantHdr && !_playingHdrStream && widget.statusId != null) {
+        unawaited(_upgradeAdoptedToHdr());
+      }
     } else {
-      _controller = _newController(preferredVideoView())..addListener(_onTick);
+      _controller = _newController(preferredVideoView(hdr: _playingHdrStream))..addListener(_onTick);
       // If a cached URL is already expired, run the pure async HTTP refresh in parallel with the
       // opening fade so it finishes before ExoPlayer initializes.
       if (signedUrlExpired(_url, DateTime.now())) {
         _earlyRefresh = _refreshUrl();
       }
     }
+    if (_playingHdrStream) _enableHdrWindow();
     Playback.instance.register(this, _pauseForOthers);
     // `takeForPage` released `VideoSession`'s ownership; claim it here when the adopted clip is
     // already playing, because `_wasPlaying` is already true and `_onTick` will not re-claim.
     if (adopted != null && _wasPlaying) Playback.instance.claim(this);
+  }
+
+  Future<void> _enableHdrWindow() async {
+    final supported = await Native.isHdrSupported();
+    if (!mounted || !supported || _hdrHeld) return;
+    _hdrHeld = true;
+    await Native.acquireHdr(this);
+    if (mounted) setState(() {});
+  }
+
+  void _releaseHdrWindow() {
+    if (!_hdrHeld) return;
+    _hdrHeld = false;
+    Native.releaseHdr(this);
   }
 
   void _loadDeviceControls() {
@@ -214,6 +245,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       _controller.dispose();
     }
     Native.keepScreenOn(false);
+    _releaseHdrWindow();
     if (_brightnessChanged) Native.setBrightness(-1);
     if (_immersive == true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (_orientationLocked) SystemChrome.setPreferredOrientations(const []);
@@ -238,9 +270,80 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     final videos = [...?status?.media, ...?status?.repostOf?.media].where((m) => m.kind == MediaKind.video);
     final fresh = videos.where((m) => m.previewUrl == widget.coverUrl).firstOrNull ?? videos.firstOrNull;
     if (!mounted || fresh == null || fresh.url == _url) return false;
-    _url = fresh.url;
-    _swapController(_newController(preferredVideoView()));
+    _url = (_wantHdr && fresh.hdrUrl != null && fresh.hdrUrl!.isNotEmpty) ? fresh.hdrUrl! : fresh.url;
+    _playingHdrStream = _wantHdr && fresh.hdrUrl != null && fresh.hdrUrl!.isNotEmpty && _url == fresh.hdrUrl;
+    if (_playingHdrStream) {
+      unawaited(_enableHdrWindow());
+    } else {
+      _releaseHdrWindow();
+    }
+    _swapController(_newController(preferredVideoView(hdr: _playingHdrStream)));
     return true;
+  }
+
+  Future<void> _checkWeiboComHdr() async {
+    final id = widget.statusId;
+    if (!_wantHdr || _playingHdrStream || id == null) return;
+    final extra = await WeiboApi.instance.weiboComStatus(id).catchError((Object _) => null);
+    if (!mounted || extra == null) return;
+    final videos = [...extra.media, ...?extra.repostOf?.media].where((m) => m.kind == MediaKind.video);
+    final matched = videos.where((m) => m.previewUrl == widget.coverUrl).firstOrNull ?? videos.firstOrNull;
+    final hdrUrl = matched?.hdrUrl;
+    if (hdrUrl != null && hdrUrl.isNotEmpty) {
+      final surface = preferredVideoView(hdr: true);
+      final needSwap = hdrUrl != _url || _controller.viewType != surface;
+      _url = hdrUrl;
+      _playingHdrStream = true;
+      if (needSwap) _swapController(_newController(surface));
+      unawaited(_enableHdrWindow());
+    }
+  }
+
+  /// An inline feed player or floating window hands over an SDR controller; check `weibo.com`
+  /// without interrupting playback unless a true HDR rendition is actually returned.
+  Future<void> _upgradeAdoptedToHdr() async {
+    final id = widget.statusId;
+    if (!_wantHdr || _playingHdrStream || id == null) return;
+    final extra = await WeiboApi.instance.weiboComStatus(id).catchError((Object _) => null);
+    if (!mounted || _handedOff || extra == null) return;
+    final videos = [...extra.media, ...?extra.repostOf?.media].where((m) => m.kind == MediaKind.video);
+    final matched = videos.where((m) => m.previewUrl == widget.coverUrl).firstOrNull ?? videos.firstOrNull;
+    final hdrUrl = matched?.hdrUrl;
+    if (hdrUrl == null || hdrUrl.isEmpty) return;
+    final surface = preferredVideoView(hdr: true);
+    if (hdrUrl == _url && _controller.viewType == surface) {
+      _playingHdrStream = true;
+      unawaited(_enableHdrWindow());
+      return;
+    }
+    final oldPos = _controller.value.position;
+    final wasPlaying = _controller.value.isPlaying;
+    final prevUrl = _url;
+    _url = hdrUrl;
+    final candidate = _newController(surface);
+    VideoPlayerController started;
+    try {
+      started = await startVideo(candidate, _newController);
+    } catch (_) {
+      candidate.dispose();
+      _url = prevUrl;
+      return;
+    }
+    if (!mounted || _handedOff) {
+      started.dispose();
+      return;
+    }
+    if (oldPos > Duration.zero) await started.seekTo(oldPos);
+    await started.setPlaybackSpeed(_speed);
+    if (!mounted || _handedOff) {
+      started.dispose();
+      return;
+    }
+    _playingHdrStream = true;
+    _swapController(started);
+    unawaited(_enableHdrWindow());
+    if (wasPlaying) await _controller.play();
+    if (mounted) setState(() {});
   }
 
   Future<void> _initialize({bool resume = false}) async {
@@ -250,12 +353,23 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       await early;
     } else if (signedUrlExpired(_url, DateTime.now())) {
       await _refreshUrl();
+    } else if (_wantHdr && !_playingHdrStream && !_hdrFallbackTried) {
+      await _checkWeiboComHdr();
     }
     if (!mounted) return;
     final VideoPlayerController started;
     try {
       started = await startVideo(_controller, _newController);
     } catch (_) {
+      if (_playingHdrStream && !_hdrFallbackTried) {
+        _hdrFallbackTried = true;
+        _playingHdrStream = false;
+        _releaseHdrWindow();
+        _url = widget.url;
+        _swapController(_newController(preferredVideoView(hdr: false)));
+        if (mounted) setState(() {});
+        return _initialize(resume: resume);
+      }
       if (await _refreshUrl()) return _initialize(resume: resume);
       if (mounted) setState(() => _error = true);
       return;
@@ -318,6 +432,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     // one that gets paused when the window claims playback, or it would pause the player it just
     // gave away.
     Playback.instance.release(this);
+    _releaseHdrWindow();
     _savePosition();
     _hideTimer?.cancel();
     _saveTimer?.cancel();
@@ -747,7 +862,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                         setState(() {
                           _error = false;
                           _ready = false;
-                          _swapController(_newController(preferredVideoView()));
+                          _swapController(_newController(preferredVideoView(hdr: _playingHdrStream)));
                         });
                         _initialize();
                       },
@@ -881,6 +996,26 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                                   '${_format(value.position)} / ${_format(value.duration)}',
                                   style: const TextStyle(color: Colors.white, fontSize: 12),
                                 ),
+                                if (_hdrHeld && _playingHdrStream) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(color: Colors.white70, width: 0.9),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Text(
+                                      'HDR',
+                                      style: TextStyle(
+                                        fontFamily: 'InfDisplay',
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 const Spacer(),
                                 PopupMenuButton<double>(
                                   initialValue: _boost.locked ? 2.0 : _speed,

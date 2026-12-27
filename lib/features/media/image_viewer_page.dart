@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart' show DownloadProgress, FileInfo;
 import 'package:video_player/video_player.dart';
@@ -102,13 +104,23 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   bool _systemBarsRestored = false;
   bool _occluding = false;
 
+  bool get _wantHdrImage =>
+      Prefs.instance.hdrDisplay && !Native.isOhos && (Native.sdkInt ?? 0) >= 34;
+  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && !Native.isOhos;
+  final Map<int, String> _hdrPaths = {};
+  final Set<int> _probingHdr = {};
+  bool _hdrHeld = false;
+  bool _menuOpen = false;
+
   @override
   void initState() {
     super.initState();
     _backdrop.addListener(_syncOcclusion);
     // After the opening flight has its first frames, not during them.
     Future<void>.delayed(const Duration(milliseconds: 320), () {
-      if (mounted) _precacheAround(_index);
+      if (!mounted) return;
+      _precacheAround(_index);
+      _probeHdrImage(_index);
     });
     widget.moreImages?.then((resolved) {
       if (!mounted || resolved.length <= _images.length) return;
@@ -144,6 +156,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     // locked is released only once they are back, and the page underneath never moves.
     if (status == AnimationStatus.reverse) _restoreSystemBars();
     if (status == AnimationStatus.dismissed) ViewerHero.showing.value = null;
+    if (status == AnimationStatus.completed && mounted && _hdrPaths.containsKey(_index)) {
+      setState(() {});
+    }
     _syncOcclusion();
   }
 
@@ -215,6 +230,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     _route?.removeStatusListener(_onRouteStatus);
     _clearOcclusion();
     _restoreSystemBars();
+    _releaseHdr();
     // The platform reports the bars back a frame or two after the request; releasing the lock
     // before then would let the pages underneath drop once more on the way out.
     final barLock = widget.barLock;
@@ -237,6 +253,57 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       original: _originals.containsKey(index),
       maxTexture: Native.isOhos ? 8192 : 16384,
     );
+  }
+
+  void _syncHdrWindow() {
+    final shouldHold = _hdrPaths.containsKey(_index);
+    if (shouldHold == _hdrHeld) return;
+    _hdrHeld = shouldHold;
+    if (shouldHold) {
+      Native.acquireHdr(this);
+    } else {
+      Native.releaseHdr(this);
+    }
+  }
+
+  void _releaseHdr() {
+    if (!_hdrHeld) return;
+    _hdrHeld = false;
+    Native.releaseHdr(this);
+  }
+
+  /// Checks whether the active image carries an HDR Gain Map (ISO 21496-1 / hdrgm). Weibo strips
+  /// the gain map from `mw2000`, so we fetch `hdrUrl` (when known) or `hdr2000` into disk cache.
+  /// `hdr2000` keeps the full gain map at ~0.7–1.2 MB instead of `large`'s 10–14 MB originals, and
+  /// sinaimg serves HTTP 200 (the ordinary image) for non-HDR photos.
+  Future<void> _probeHdrImage(int index) async {
+    if (!_wantHdrImage || index < 0 || index >= _images.length) return;
+    if (_hdrPaths.containsKey(index) || _probingHdr.contains(index)) return;
+    final item = _images[index];
+    if (item.kind != MediaKind.image || item.url.isEmpty) return;
+    final pathLower = Uri.tryParse(item.url)?.path.toLowerCase() ?? '';
+    if (pathLower.endsWith('.gif')) return;
+    final candidate = (item.hdrUrl != null && item.hdrUrl!.isNotEmpty)
+        ? sanitizeImageUrl(item.hdrUrl!)
+        : sanitizeImageUrl(sinaimgSized(_urlAt(index), 'hdr2000'));
+    if (candidate.isEmpty) return;
+    _probingHdr.add(index);
+    try {
+      final supported = await Native.isHdrSupported();
+      if (!supported || !mounted) return;
+      final file = await InfImageCache.manager.getSingleFile(
+        candidate,
+        headers: weiboImageHeaders(candidate),
+      );
+      if (!mounted) return;
+      final has = await Native.hasHdrGainmap(file.path);
+      if (!mounted || !has) return;
+      setState(() => _hdrPaths[index] = file.path);
+      _syncHdrWindow();
+    } catch (_) {
+    } finally {
+      _probingHdr.remove(index);
+    }
   }
 
   /// Decodes the pictures either side of [index] at the exact display cache width so a swipe hits
@@ -417,25 +484,30 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
             ),
           ];
 
-    await showGlassActions(
-      context,
-      anchor: context,
-      // Where the finger landed: the menu opens out of the picture rather than out of the page.
-      origin: origin,
-      originRadius: 12,
-      actions: imageActions(
-        save: save,
-        saveAll: pictures.length > 1 ? (label: saveAllLabel(pictures), run: _saveAll) : null,
-        onShare: () => _shareImage(index),
-        // Always a row: what varies is whether it can be used. Dropping it when there is no larger
-        // file would move the rows above it, and the finger is still on one of them.
-        original: (
-          run: () => _loadOriginal(index),
-          enabled: original != null && !loading,
-          detail: original != null || loading ? null : '当前已是原图',
+    if (mounted) setState(() => _menuOpen = true);
+    try {
+      await showGlassActions(
+        context,
+        anchor: context,
+        // Where the finger landed: the menu opens out of the picture rather than out of the page.
+        origin: origin,
+        originRadius: 12,
+        actions: imageActions(
+          save: save,
+          saveAll: pictures.length > 1 ? (label: saveAllLabel(pictures), run: _saveAll) : null,
+          onShare: () => _shareImage(index),
+          // Always a row: what varies is whether it can be used. Dropping it when there is no larger
+          // file would move the rows above it, and the finger is still on one of them.
+          original: (
+            run: () => _loadOriginal(index),
+            enabled: original != null && !loading,
+            detail: original != null || loading ? null : '当前已是原图',
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _menuOpen = false);
+    }
   }
 
   @override
@@ -465,6 +537,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                 _pageIndex.value = index;
                 ViewerHero.showing.value = _heroTags[index];
                 _livePlaying.value = false;
+                _syncHdrWindow();
+                _probeHdrImage(index);
               },
               itemBuilder: (context, index) {
                 final item = _images[index];
@@ -475,6 +549,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     statusId: widget.statusId,
                     active: index == _index,
                     heroTag: tag,
+                    wantHdr: _wantHdrVideo,
                     onDismiss: () => Navigator.of(context).maybePop(),
                     onBackdrop: (value) => _backdrop.value = value,
                   );
@@ -483,6 +558,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                   image: item,
                   url: _urlAt(index),
                   active: index == _index,
+                  hdrPath: _hdrPaths[index],
+                  showHdr: index == _index && !_menuOpen,
                   liveReplay: _liveReplay,
                   onLivePlaying: (playing) => _livePlaying.value = playing,
                   // Only the visible page may fly home; a neighbour the pager keeps alive would
@@ -499,6 +576,35 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
               },
             ),
           ),
+          if (_hdrPaths.containsKey(_index) && !_menuOpen)
+            Positioned(
+              right: 14,
+              top: topInset + 12,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: fade,
+                  builder: (context, child) => Opacity(opacity: opacity(), child: child),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      border: Border.all(color: Colors.white70, width: 0.9),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Text(
+                      'HDR',
+                      style: TextStyle(
+                        fontFamily: 'InfDisplay',
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_images[_index].isLive)
             Positioned(
               left: 14,
@@ -596,6 +702,8 @@ class _ZoomableImage extends StatefulWidget {
     required this.image,
     required this.url,
     required this.active,
+    this.hdrPath,
+    this.showHdr = false,
     required this.liveReplay,
     required this.onLivePlaying,
     required this.heroTag,
@@ -612,6 +720,12 @@ class _ZoomableImage extends StatefulWidget {
 
   /// The page on screen; only it plays a live clip.
   final bool active;
+
+  /// Cached disk path of a verified Ultra HDR (Gain Map) image file.
+  final String? hdrPath;
+
+  /// Whether the native HDR overlay should be mounted (false during menus or inactive pages).
+  final bool showHdr;
   final ValueListenable<int> liveReplay;
   final ValueChanged<bool> onLivePlaying;
   final String? heroTag;
@@ -660,6 +774,17 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   double _drag = 0;
   bool _dragging = false;
   bool _dismissed = false;
+  bool _livePlaying = false;
+
+  MethodChannel? _hdrChannel;
+  String? _hdrViewKey;
+  bool _nativeHdrReady = false;
+  Size _hdrScreen = Size.zero;
+  double _hdrDpr = 1;
+  Size _hdrBox = Size.zero;
+  bool _hdrLong = false;
+  Float64List? _lastHdrRect;
+  Animation<double>? _routeAnim;
 
   final Set<int> _pointers = {};
 
@@ -671,6 +796,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   void initState() {
     super.initState();
     _transform.addListener(_syncZoom);
+    _scroll.addListener(_syncHdrRect);
     _zoom.addListener(() {
       final matrix = _matrix;
       if (matrix != null) _transform.value = matrix.value;
@@ -683,13 +809,90 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final anim = ModalRoute.of(context)?.animation;
+    if (!identical(anim, _routeAnim)) {
+      _routeAnim?.removeStatusListener(_onRouteStatus);
+      _routeAnim = anim;
+      anim?.addStatusListener(_onRouteStatus);
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (mounted && widget.showHdr && widget.hdrPath != null) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteStatus);
+    _detachHdrChannel();
     _stopResolvingRatio();
     _zoom.dispose();
     _settle.dispose();
     _transform.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _detachHdrChannel() {
+    _hdrChannel?.setMethodCallHandler(null);
+    _hdrChannel = null;
+    _hdrViewKey = null;
+    _nativeHdrReady = false;
+    _lastHdrRect = null;
+  }
+
+  Float64List _hdrRect(Size screen, double dpr, Size box, bool long) {
+    final scrollOffset = long && _scroll.hasClients ? _scroll.offset : 0.0;
+    final contentLeft = (screen.width - box.width) / 2;
+    final contentTop = long ? -scrollOffset : (screen.height - box.height) / 2;
+    final storage = _transform.value.storage;
+    final s = storage[0];
+    final tx = storage[12];
+    final ty = storage[13];
+    final ivX = contentLeft * s + tx;
+    final ivY = contentTop * s + ty;
+    final ivW = box.width * s;
+    final ivH = box.height * s;
+    final cx = screen.width / 2;
+    final cy = screen.height / 2;
+    final dragScale = (1 - _drag.abs() / 1200).clamp(0.82, 1.0);
+    final dstX = (ivX - cx) * dragScale + cx;
+    final dstY = (ivY - cy) * dragScale + cy + _drag;
+    final dstW = ivW * dragScale;
+    final dstH = ivH * dragScale;
+    return Float64List.fromList([dstX * dpr, dstY * dpr, dstW * dpr, dstH * dpr]);
+  }
+
+  void _syncHdrRect({bool force = false}) {
+    final channel = _hdrChannel;
+    if (channel == null || _hdrScreen.isEmpty || _hdrBox.isEmpty) return;
+    final rect = _hdrRect(_hdrScreen, _hdrDpr, _hdrBox, _hdrLong);
+    final prev = _lastHdrRect;
+    if (!force &&
+        prev != null &&
+        (prev[0] - rect[0]).abs() < 0.1 &&
+        (prev[1] - rect[1]).abs() < 0.1 &&
+        (prev[2] - rect[2]).abs() < 0.1 &&
+        (prev[3] - rect[3]).abs() < 0.1) {
+      return;
+    }
+    _lastHdrRect = rect;
+    channel.invokeMethod<void>('setRect', rect);
+  }
+
+  void _onHdrViewCreated(int id, String viewKey) {
+    if (!mounted || _hdrViewKey != viewKey) return;
+    _hdrChannel?.setMethodCallHandler(null);
+    final channel = MethodChannel('app.inf.flutter/hdr_image_$id');
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'onReady' && mounted && _hdrViewKey == viewKey && !_nativeHdrReady) {
+        setState(() => _nativeHdrReady = true);
+      }
+    });
+    _hdrChannel = channel;
+    _syncHdrRect(force: true);
   }
 
   /// Without the size from the API the Hero box cannot match the picture, so read it from the
@@ -719,6 +922,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   }
 
   void _syncZoom() {
+    _syncHdrRect();
     final zoomed = _transform.value.getMaxScaleOnAxis() > 1.01;
     if (zoomed == _zoomed) return;
     setState(() => _zoomed = zoomed);
@@ -798,6 +1002,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
 
   void _setDrag(double value) {
     setState(() => _drag = value);
+    _syncHdrRect();
     final height = MediaQuery.sizeOf(context).height;
     widget.onBackdrop((1 - value.abs() / (height * 0.35)).clamp(0.0, 1.0));
   }
@@ -883,7 +1088,12 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
         maxTexture: Native.isOhos ? 8192 : 16384,
       );
 
-  Widget _picture({double? width, double? height, required BoxFit fit}) {
+  Widget _picture({
+    double? width,
+    double? height,
+    required BoxFit fit,
+    bool hideBaseImage = false,
+  }) {
     Widget picture = SmartImage(
       url: widget.url,
       placeholderUrl: _underlay,
@@ -897,6 +1107,15 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
       // the crisp picture from restarting a 200ms opacity fade over the underlay on landing.
       fadeIn: false,
     );
+    if (hideBaseImage) {
+      picture = Visibility(
+        visible: false,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: picture,
+      );
+    }
     if (widget.image.isLive) {
       picture = Stack(
         fit: StackFit.passthrough,
@@ -907,7 +1126,12 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
               url: widget.image.liveUrl!,
               active: widget.active,
               replay: widget.liveReplay,
-              onPlaying: widget.onLivePlaying,
+              onPlaying: (playing) {
+                if (mounted && _livePlaying != playing) {
+                  setState(() => _livePlaying = playing);
+                }
+                widget.onLivePlaying(playing);
+              },
             ),
           ),
         ],
@@ -948,8 +1172,29 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
   @override
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final (:long, :box) = viewerPictureBox(screen, _ratio);
     final routeAnimation = ModalRoute.of(context)?.animation ?? const AlwaysStoppedAnimation<double>(1);
+    final known = _ratio > 0;
+    final fit = (long || known) ? BoxFit.cover : BoxFit.contain;
+    final hdrPath = widget.hdrPath;
+
+    final showNativeHdr = widget.showHdr &&
+        hdrPath != null &&
+        Platform.isAndroid &&
+        !_livePlaying &&
+        routeAnimation.isCompleted;
+    final viewKeyStr = showNativeHdr ? 'hdr-$hdrPath-${fit.name}-$long' : null;
+    if (viewKeyStr != _hdrViewKey) {
+      _detachHdrChannel();
+      _hdrViewKey = viewKeyStr;
+    }
+    _hdrScreen = screen;
+    _hdrDpr = dpr;
+    _hdrBox = box;
+    _hdrLong = long;
+    if (showNativeHdr && _hdrChannel != null) _syncHdrRect();
+    final hideBaseImage = showNativeHdr && _nativeHdrReady;
 
     final Widget hero;
     final VoidCallback onDoubleTap;
@@ -965,7 +1210,12 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
             // Scrolling is driven by the page's own drag so it can hand over to drag-to-close;
             // the parent physics still shapes the fling.
             physics: const NeverScrollableScrollPhysics(parent: ClampingScrollPhysics()),
-            child: _picture(width: box.width, height: box.height, fit: BoxFit.cover),
+            child: _picture(
+              width: box.width,
+              height: box.height,
+              fit: BoxFit.cover,
+              hideBaseImage: hideBaseImage,
+            ),
           ),
           fit: BoxFit.cover,
           // Start the flight showing the slice that is on screen, not the top of the picture.
@@ -977,15 +1227,19 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
         ),
       );
     } else {
-      final known = _ratio > 0;
       final content = Rect.fromCenter(center: screen.center(Offset.zero), width: box.width, height: box.height);
       final fill = math.max(screen.width / box.width, screen.height / box.height).clamp(2.0, _maxScale);
       onDoubleTap = () => _toggleZoom(screen, content, fill);
       hero = SizedBox.fromSize(
         size: box,
         child: _hero(
-          _picture(width: box.width, height: box.height, fit: known ? BoxFit.cover : BoxFit.contain),
-          fit: known ? BoxFit.cover : BoxFit.contain,
+          _picture(
+            width: box.width,
+            height: box.height,
+            fit: fit,
+            hideBaseImage: hideBaseImage,
+          ),
+          fit: fit,
         ),
       );
     }
@@ -1018,12 +1272,58 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
       ),
     );
 
+    final Widget content = showNativeHdr
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              page,
+              IgnorePointer(
+                // Keep the HDR ImageView full-viewport and drive it via imageMatrix so zoom, pan,
+                // long-image scroll, and dismiss drag keep HDR active without dual-layer jitter.
+                // Hybrid Composition (`initExpensiveAndroidView`) is required: default `AndroidView`
+                // draws into `PlatformViewWrapper`'s SDR `ImageReader` surface and flattens Gain Maps.
+                child: PlatformViewLink(
+                  key: ValueKey(viewKeyStr!),
+                  viewType: 'app.inf.flutter/hdr_image',
+                  surfaceFactory: (context, controller) {
+                    return AndroidViewSurface(
+                      controller: controller as AndroidViewController,
+                      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                    );
+                  },
+                  onCreatePlatformView: (params) {
+                    final initialRect = _hdrRect(screen, dpr, box, long);
+                    return PlatformViewsService.initExpensiveAndroidView(
+                      id: params.id,
+                      viewType: 'app.inf.flutter/hdr_image',
+                      layoutDirection: TextDirection.ltr,
+                      creationParams: <String, Object>{
+                        'path': hdrPath,
+                        'fit': fit == BoxFit.cover ? 'cover' : 'contain',
+                        'topAligned': long,
+                        'maxWidth': ?_cacheWidth,
+                        'rect': initialRect,
+                      },
+                      creationParamsCodec: const StandardMessageCodec(),
+                      onFocus: () => params.onFocusChanged(true),
+                    )
+                      ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+                      ..addOnPlatformViewCreatedListener((id) => _onHdrViewCreated(id, viewKeyStr))
+                      ..create();
+                  },
+                ),
+              ),
+            ],
+          )
+        : page;
+
     // Fades only when no Hero flies: during a flight the in-page copy is hidden anyway.
     return Listener(
       onPointerDown: _onPointerDown,
       onPointerUp: _onPointerUp,
       onPointerCancel: _onPointerUp,
-      child: FadeTransition(opacity: routeAnimation, child: page),
+      child: FadeTransition(opacity: routeAnimation, child: content),
     );
   }
 }
@@ -1039,6 +1339,7 @@ class _VideoSlide extends StatefulWidget {
     required this.statusId,
     required this.active,
     required this.heroTag,
+    required this.wantHdr,
     required this.onDismiss,
     required this.onBackdrop,
   });
@@ -1047,6 +1348,7 @@ class _VideoSlide extends StatefulWidget {
   final String? statusId;
   final bool active;
   final String? heroTag;
+  final bool wantHdr;
   final VoidCallback onDismiss;
   final ValueChanged<double> onBackdrop;
 
@@ -1056,7 +1358,11 @@ class _VideoSlide extends StatefulWidget {
 
 class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderStateMixin {
   final Object _inactiveHeroTag = Object();
-  late String _url = widget.media.url;
+  late bool _playingHdrStream =
+      widget.wantHdr && widget.media.hdrUrl != null && widget.media.hdrUrl!.isNotEmpty;
+  late String _url = _playingHdrStream ? widget.media.hdrUrl! : widget.media.url;
+  bool _hdrHeld = false;
+  bool _hdrFallbackTried = false;
   VideoPlayerController? _controller;
   bool _ready = false;
   bool _initializing = false;
@@ -1152,7 +1458,22 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
       _controller?.dispose();
     }
     _setScreenHeld(false);
+    _releaseHdr();
     super.dispose();
+  }
+
+  Future<void> _enableHdr() async {
+    if (!widget.wantHdr || !_playingHdrStream || _hdrHeld) return;
+    final supported = await Native.isHdrSupported();
+    if (!mounted || !supported || !widget.active || !_playingHdrStream || _hdrHeld) return;
+    _hdrHeld = true;
+    await Native.acquireHdr(this);
+  }
+
+  void _releaseHdr() {
+    if (!_hdrHeld) return;
+    _hdrHeld = false;
+    Native.releaseHdr(this);
   }
 
   VideoPlayerController _newController(VideoViewType viewType) {
@@ -1168,6 +1489,7 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
   void _pauseForOthers() => _controller?.pause();
 
   void _activate() {
+    if (_playingHdrStream) _enableHdr();
     final existing = _controller;
     if (existing != null && _ready) {
       if (existing.value.isCompleted) existing.seekTo(Duration.zero);
@@ -1194,6 +1516,7 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
   }
 
   void _deactivate() {
+    _releaseHdr();
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     if (_boost.holding || _boost.locked) {
@@ -1243,27 +1566,62 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
     final status = await WeiboApi.instance.status(id).catchError((Object _) => null);
     final videos = [...?status?.media, ...?status?.repostOf?.media].where((m) => m.kind == MediaKind.video);
     final fresh = videos.where((m) => m.previewUrl == widget.media.previewUrl).firstOrNull ?? videos.firstOrNull;
-    if (!mounted || fresh == null || fresh.url == _url) return false;
-    _url = fresh.url;
+    if (!mounted || fresh == null) return false;
+    final nextHdr = widget.wantHdr && fresh.hdrUrl != null && fresh.hdrUrl!.isNotEmpty;
+    final nextUrl = nextHdr ? fresh.hdrUrl! : fresh.url;
+    if (nextUrl == _url && nextHdr == _playingHdrStream) return false;
+    _url = nextUrl;
+    _playingHdrStream = nextHdr;
+    if (_playingHdrStream && widget.active) {
+      unawaited(_enableHdr());
+    } else {
+      _releaseHdr();
+    }
     return true;
+  }
+
+  Future<void> _checkWeiboComHdr() async {
+    final id = widget.statusId;
+    if (!widget.wantHdr || _playingHdrStream || id == null) return;
+    final extra = await WeiboApi.instance.weiboComStatus(id).catchError((Object _) => null);
+    if (!mounted || extra == null) return;
+    final videos = [...extra.media, ...?extra.repostOf?.media].where((m) => m.kind == MediaKind.video);
+    final matched = videos.where((m) => m.previewUrl == widget.media.previewUrl).firstOrNull ?? videos.firstOrNull;
+    final hdrUrl = matched?.hdrUrl;
+    if (hdrUrl != null && hdrUrl.isNotEmpty) {
+      _url = hdrUrl;
+      _playingHdrStream = true;
+    }
   }
 
   Future<void> _initialize() async {
     if (_initializing) return;
     _initializing = true;
     if (mounted && _error) setState(() => _error = false);
-    if (signedUrlExpired(_url, DateTime.now())) await _refreshUrl();
+    if (signedUrlExpired(_url, DateTime.now())) {
+      await _refreshUrl();
+    } else if (widget.wantHdr && !_playingHdrStream && !_hdrFallbackTried) {
+      await _checkWeiboComHdr();
+    }
     if (!mounted || !widget.active) {
       _initializing = false;
       return;
     }
-    final first = _newController(preferredVideoView());
+    if (_playingHdrStream) unawaited(_enableHdr());
+    final first = _newController(preferredVideoView(hdr: _playingHdrStream));
     final VideoPlayerController started;
     try {
       started = await startVideo(first, _newController);
     } catch (_) {
       first.dispose();
       _initializing = false;
+      if (_playingHdrStream && !_hdrFallbackTried) {
+        _hdrFallbackTried = true;
+        _playingHdrStream = false;
+        _releaseHdr();
+        _url = widget.media.url;
+        return _initialize();
+      }
       if (await _refreshUrl()) return _initialize();
       if (mounted) setState(() => _error = true);
       return;
@@ -1344,7 +1702,14 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
       _ready = false;
       _wasPlaying = false;
     }
-    await openVideo(context, _url, coverUrl: widget.media.previewUrl, statusId: widget.statusId);
+    await openVideo(
+      context,
+      widget.media.url,
+      coverUrl: widget.media.previewUrl,
+      statusId: widget.statusId,
+      hdrUrl: _playingHdrStream ? _url : widget.media.hdrUrl,
+      isHdr: _playingHdrStream || widget.media.isHdr,
+    );
     if (!mounted) return;
     _handedOff = false;
     Playback.instance.register(this, _pauseForOthers);

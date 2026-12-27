@@ -106,6 +106,8 @@ class LinkPreviews {
         return LinkPreview(url: url, title: '微博用户主页', site: '微博');
       case TopicTarget(:final name):
         return LinkPreview(url: url, title: '#$name#', site: '微博话题', kind: LinkKind.web);
+      case SearchTarget(:final query):
+        return LinkPreview(url: url, title: '搜索：$query', site: '微博搜索', kind: LinkKind.web);
       case SuperTopicTarget(:final name):
         return LinkPreview(
           url: url,

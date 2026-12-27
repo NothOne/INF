@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:inf_flutter/core/liquid_glass.dart';
 import 'package:inf_flutter/core/look.dart';
@@ -300,6 +301,8 @@ void main() {
 
   testWidgets('pushing ImageViewerPage with Hero does not occlude the underlying page on offstage Frame 0',
       (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefs.instance.init();
     final navigator = GlobalKey<NavigatorState>();
     bool? tickerEnabled;
     await tester.pumpWidget(MaterialApp(
