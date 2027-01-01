@@ -28,8 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Report toolchain
+      - name: Select Xcode 26 and report toolchain
         run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          echo "Selecting $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
           xcrun --show-sdk-version --sdk macosx
           swift --version
@@ -82,8 +86,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Report toolchain
+      - name: Select Xcode 26 and report toolchain
         run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          echo "Selecting $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
           xcrun --show-sdk-version --sdk iphoneos
           swift --version
