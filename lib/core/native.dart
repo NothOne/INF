@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:webview_all_linux/webview_all_linux.dart';
+import 'package:webview_all_windows/webview_all_windows.dart';
 import 'package:webview_platform_interface/webview_platform_interface.dart';
 
 /// Outcome of handing a downloaded APK to the system package installer.
@@ -18,6 +19,11 @@ class Native {
   static LinuxWebViewCookieManager get _linuxCookies =>
       _linuxCookieManager ??= LinuxWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
 
+  /// Windows' WebView2 cookie jar lives in the webview_all_windows plugin as well.
+  static WindowsWebViewCookieManager? _windowsCookieManager;
+  static WindowsWebViewCookieManager get _windowsCookies =>
+      _windowsCookieManager ??= WindowsWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
+
   /// HarmonyOS NEXT, under the OpenHarmony Flutter fork. Compared by name so the stock SDK, whose
   /// `Platform` has no `isOhos`, still builds this file.
   static final bool isOhos = Platform.operatingSystem == 'ohos';
@@ -27,13 +33,16 @@ class Native {
   /// runner and never in a packaged app.
   static final bool isLinux = Platform.isLinux && !Platform.environment.containsKey('FLUTTER_TEST');
 
+  /// Windows desktop, excluding `flutter test` on a Windows host for the same reason as [isLinux].
+  static final bool isWindows = Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
+
   /// iOS / macOS app runtime, excluding `flutter test` on a macOS host for the same reason as
   /// [isLinux].
   static final bool isIOS = Platform.isIOS && !Platform.environment.containsKey('FLUTTER_TEST');
   static final bool isMacOS = Platform.isMacOS && !Platform.environment.containsKey('FLUTTER_TEST');
   static bool get isApple => isIOS || isMacOS;
 
-  /// True on Android devices (not HarmonyOS, Linux, or Apple platforms).
+  /// True on Android devices (not HarmonyOS, Linux, Windows, or Apple platforms).
   static bool get isAndroid => Platform.isAndroid && !isOhos;
 
   /// Gives the Linux WebView a private WebKitGTK data/cache directory under the app's own support
@@ -52,6 +61,18 @@ class Native {
     } catch (_) {}
   }
 
+  /// Gives the Windows WebView2 runtime a private user data directory under the app's support
+  /// directory before the first cookie or WebView access.
+  static Future<void> initWindowsWebView() async {
+    if (!isWindows) return;
+    try {
+      final support = await getApplicationSupportDirectory();
+      await WindowsWebViewController.ensureEnvironment(
+        userDataPath: '${support.path}${Platform.pathSeparator}webview',
+      );
+    } catch (_) {}
+  }
+
   /// The system share panel, for platforms share_plus does not cover. One of [text] or [path].
   static Future<void> share({String? text, String? path, String? mime}) =>
       _call('share', {'text': text, 'path': path, 'mime': mime});
@@ -61,9 +82,11 @@ class Native {
     String url = 'https://m.weibo.cn/',
     Duration timeout = const Duration(seconds: 2),
   ]) async {
-    if (isLinux) {
+    if (isLinux || isWindows) {
       try {
-        final cookies = await _linuxCookies.getCookies(Uri.parse(url)).timeout(timeout);
+        final cookies = isLinux
+            ? await _linuxCookies.getCookies(Uri.parse(url)).timeout(timeout)
+            : await _windowsCookies.getCookies(Uri.parse(url)).timeout(timeout);
         return cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; ');
       } catch (_) {
         return null;
@@ -80,9 +103,14 @@ class Native {
   }
 
   static Future<void> setCookie(String value, {String url = 'https://m.weibo.cn/'}) async {
-    if (isLinux) {
+    if (isLinux || isWindows) {
       try {
-        await _linuxCookies.setCookie(_cookieFromSetCookie(value, Uri.parse(url))).timeout(const Duration(seconds: 2));
+        final cookie = _cookieFromSetCookie(value, Uri.parse(url));
+        if (isLinux) {
+          await _linuxCookies.setCookie(cookie).timeout(const Duration(seconds: 2));
+        } else {
+          await _windowsCookies.setCookie(cookie).timeout(const Duration(seconds: 2));
+        }
       } catch (_) {}
       return;
     }
@@ -94,9 +122,13 @@ class Native {
   }
 
   static Future<void> clearCookies() async {
-    if (isLinux) {
+    if (isLinux || isWindows) {
       try {
-        await _linuxCookies.clearCookies().timeout(const Duration(seconds: 2));
+        if (isLinux) {
+          await _linuxCookies.clearCookies().timeout(const Duration(seconds: 2));
+        } else {
+          await _windowsCookies.clearCookies().timeout(const Duration(seconds: 2));
+        }
       } catch (_) {}
       return;
     }
@@ -108,7 +140,7 @@ class Native {
   /// Remove only the signed-in session cookies, keeping visitor/SSO cookies
   /// required by the Sina crossdomain login chain.
   static Future<void> clearAuthCookies() async {
-    if (isLinux) {
+    if (isLinux || isWindows) {
       const hosts = <String, String>{
         'm.weibo.cn': '.weibo.cn',
         'weibo.com': '.weibo.com',
@@ -123,9 +155,13 @@ class Native {
         for (final name in names) {
           for (final domain in <String>{entry.key, entry.value}) {
             try {
-              await _linuxCookies.setCookie(
-                WebViewCookie(name: name, value: '', domain: domain, path: '/', expires: expired, isSecure: true),
-              );
+              if (isLinux) {
+                await _linuxCookies.setCookie(
+                  WebViewCookie(name: name, value: '', domain: domain, path: '/', expires: expired, isSecure: true),
+                );
+              } else {
+                await _windowsCookies.deleteCookie(name: name, domain: domain, path: '/');
+              }
             } catch (_) {}
           }
         }
@@ -138,8 +174,8 @@ class Native {
   }
 
   static Future<String?> userAgent() async {
-    // Linux keeps Session's mobile Chrome UA for HTTP; the WebView gets it from the controller.
-    if (isLinux) return null;
+    // Desktop builds keep Session's mobile Chrome UA for HTTP; the WebView gets it from the controller.
+    if (isLinux || isWindows) return null;
     try {
       return await _channel
           .invokeMethod<String>('userAgent')

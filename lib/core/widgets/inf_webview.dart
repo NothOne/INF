@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:webview_all_linux/webview_all_linux.dart' as wl;
+import 'package:webview_all_windows/webview_all_windows.dart' as ww;
 import 'package:webview_flutter/webview_flutter.dart' as wf;
 import 'package:webview_flutter_android/webview_flutter_android.dart' as wfa;
 import 'package:webview_platform_interface/webview_platform_interface.dart' as wpi;
@@ -9,8 +10,9 @@ import 'package:webview_platform_interface/webview_platform_interface.dart' as w
 import '../native.dart';
 import '../session.dart';
 
-/// The small WebView vocabulary the app uses, behind one controller that picks Android/HarmonyOS
-/// (`webview_flutter`) or Linux (`webview_all_linux` / WebKitGTK) at runtime.
+/// The small WebView vocabulary the app uses, behind one controller that picks Android/HarmonyOS/
+/// Apple (`webview_flutter`), Linux (`webview_all_linux` / WebKitGTK), or Windows
+/// (`webview_all_windows` / WebView2) at runtime.
 ///
 /// The two plugins have separate platform interfaces, so pages cannot hand a controller from one
 /// to the other. Keeping the callback shapes close to `webview_flutter` keeps the page code that
@@ -87,16 +89,30 @@ class InfNavigationDelegate {
 }
 
 class InfWebViewController {
-  InfWebViewController._mobile(this._mobile) : _linux = null;
+  InfWebViewController._mobile(this._mobile)
+      : _linux = null,
+        _windows = null;
 
-  InfWebViewController._linux(this._linux) : _mobile = null;
+  InfWebViewController._linux(this._linux)
+      : _mobile = null,
+        _windows = null;
 
-  /// Linux builds get mobile Chrome as the WebView UA: m.weibo.cn's pages and passport's login
-  /// chain are written for phones, and WebKitGTK's desktop UA gets different page behaviour.
+  InfWebViewController._windows(this._windows)
+      : _mobile = null,
+        _linux = null;
+
+  /// Desktop builds get mobile Chrome as the WebView UA: m.weibo.cn's pages and passport's login
+  /// chain are written for phones, and desktop WebKitGTK / WebView2 UAs change page behaviour.
   factory InfWebViewController() {
     if (Native.isLinux) {
       final controller = wl.LinuxWebViewController(const wpi.PlatformWebViewControllerCreationParams());
       final wrapper = InfWebViewController._linux(controller);
+      wrapper._serial(() => controller.setUserAgent(Session.loginUserAgent)).ignore();
+      return wrapper;
+    }
+    if (Native.isWindows) {
+      final controller = ww.WindowsWebViewController(const wpi.PlatformWebViewControllerCreationParams());
+      final wrapper = InfWebViewController._windows(controller);
       wrapper._serial(() => controller.setUserAgent(Session.loginUserAgent)).ignore();
       return wrapper;
     }
@@ -105,9 +121,10 @@ class InfWebViewController {
 
   final wf.WebViewController? _mobile;
   final wl.LinuxWebViewController? _linux;
+  final ww.WindowsWebViewController? _windows;
 
-  /// WebKitGTK calls are channel round-trips and must reach the plugin in the order the cascade
-  /// issued them; the futures themselves are not awaited by callers.
+  /// Desktop WebView calls are channel round-trips and must reach the plugin in the order the
+  /// cascade issued them; the futures themselves are not awaited by callers.
   Future<void> _queue = Future<void>.value();
 
   Future<T> _serial<T>(Future<T> Function() action) {
@@ -123,22 +140,26 @@ class InfWebViewController {
         mode == InfJavaScriptMode.unrestricted ? wf.JavaScriptMode.unrestricted : wf.JavaScriptMode.disabled,
       );
     }
-    return _serial(
-      () => _linux!.setJavaScriptMode(
-        mode == InfJavaScriptMode.unrestricted ? wpi.JavaScriptMode.unrestricted : wpi.JavaScriptMode.disabled,
-      ),
-    );
+    final jsMode =
+        mode == InfJavaScriptMode.unrestricted ? wpi.JavaScriptMode.unrestricted : wpi.JavaScriptMode.disabled;
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.setJavaScriptMode(jsMode));
+    return _serial(() => _linux!.setJavaScriptMode(jsMode));
   }
 
   Future<void> setBackgroundColor(Color color) {
     final mobile = _mobile;
     if (mobile != null) return mobile.setBackgroundColor(color);
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.setBackgroundColor(color));
     return _serial(() => _linux!.setBackgroundColor(color));
   }
 
   Future<void> setUserAgent(String userAgent) {
     final mobile = _mobile;
     if (mobile != null) return mobile.setUserAgent(userAgent);
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.setUserAgent(userAgent));
     return _serial(() => _linux!.setUserAgent(userAgent));
   }
 
@@ -191,6 +212,55 @@ class InfWebViewController {
       return mobile.setNavigationDelegate(navigation);
     }
 
+    final windows = _windows;
+    if (windows != null) {
+      final navigation = ww.WindowsNavigationDelegate(const wpi.PlatformNavigationDelegateCreationParams());
+      return _serial(() async {
+        if (delegate.onProgress != null) await navigation.setOnProgress(delegate.onProgress!);
+        if (delegate.onPageStarted != null) await navigation.setOnPageStarted(delegate.onPageStarted!);
+        if (delegate.onPageFinished != null) await navigation.setOnPageFinished(delegate.onPageFinished!);
+        if (delegate.onUrlChange != null) {
+          await navigation.setOnUrlChange((change) {
+            final url = change.url;
+            if (url != null) delegate.onUrlChange!(url);
+          });
+        }
+        if (delegate.onWebResourceError != null) {
+          await navigation.setOnWebResourceError(
+            (error) => delegate.onWebResourceError!(
+              InfWebResourceError(
+                description: error.description,
+                errorCode: error.errorCode,
+                isForMainFrame: error.isForMainFrame,
+                url: error.url,
+              ),
+            ),
+          );
+        }
+        if (delegate.onHttpError != null) {
+          await navigation.setOnHttpError(
+            (error) => delegate.onHttpError!(InfHttpError(url: error.request?.uri.toString())),
+          );
+        }
+        if (delegate.onSslAuthError != null) {
+          await navigation.setOnSSlAuthError(
+            (error) => delegate.onSslAuthError!(InfSslAuthError(error.cancel)),
+          );
+        }
+        if (delegate.onNavigationRequest != null) {
+          await navigation.setOnNavigationRequest((request) async {
+            final decision = await delegate.onNavigationRequest!(
+              InfNavigationRequest(url: request.url, isMainFrame: request.isMainFrame),
+            );
+            return decision == InfNavigationDecision.prevent
+                ? wpi.NavigationDecision.prevent
+                : wpi.NavigationDecision.navigate;
+          });
+        }
+        await windows.setPlatformNavigationDelegate(navigation);
+      });
+    }
+
     final navigation = wl.LinuxNavigationDelegate(const wpi.PlatformNavigationDelegateCreationParams());
     return _serial(() async {
       if (delegate.onProgress != null) await navigation.setOnProgress(delegate.onProgress!);
@@ -239,48 +309,64 @@ class InfWebViewController {
   Future<void> loadRequest(Uri uri) {
     final mobile = _mobile;
     if (mobile != null) return mobile.loadRequest(uri);
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.loadRequest(wpi.LoadRequestParams(uri: uri)));
     return _serial(() => _linux!.loadRequest(wpi.LoadRequestParams(uri: uri)));
   }
 
   Future<void> loadHtmlString(String html, {String? baseUrl}) {
     final mobile = _mobile;
     if (mobile != null) return mobile.loadHtmlString(html, baseUrl: baseUrl);
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.loadHtmlString(html, baseUrl: baseUrl));
     return _serial(() => _linux!.loadHtmlString(html, baseUrl: baseUrl));
   }
 
   Future<void> runJavaScript(String javaScript) {
     final mobile = _mobile;
     if (mobile != null) return mobile.runJavaScript(javaScript);
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.runJavaScript(javaScript));
     return _serial(() => _linux!.runJavaScript(javaScript));
   }
 
   Future<String?> getTitle() {
     final mobile = _mobile;
     if (mobile != null) return mobile.getTitle();
+    final windows = _windows;
+    if (windows != null) return _serial(windows.getTitle);
     return _serial(_linux!.getTitle);
   }
 
   Future<String?> currentUrl() {
     final mobile = _mobile;
     if (mobile != null) return mobile.currentUrl();
+    final windows = _windows;
+    if (windows != null) return _serial(windows.currentUrl);
     return _serial(_linux!.currentUrl);
   }
 
   Future<bool> canGoBack() {
     final mobile = _mobile;
     if (mobile != null) return mobile.canGoBack();
+    final windows = _windows;
+    if (windows != null) return _serial(windows.canGoBack);
     return _serial(_linux!.canGoBack);
   }
 
   Future<void> goBack() {
     final mobile = _mobile;
     if (mobile != null) return mobile.goBack();
+    final windows = _windows;
+    if (windows != null) return _serial(windows.goBack);
     return _serial(_linux!.goBack);
   }
 
   Future<void> reload() {
     final mobile = _mobile;
     if (mobile != null) return mobile.reload();
+    final windows = _windows;
+    if (windows != null) return _serial(windows.reload);
     return _serial(_linux!.reload);
   }
 
@@ -292,14 +378,13 @@ class InfWebViewController {
         onMessageReceived: (message) => onMessageReceived(InfJavaScriptMessage(message.message)),
       );
     }
-    return _serial(
-      () => _linux!.addJavaScriptChannel(
-        wpi.JavaScriptChannelParams(
-          name: name,
-          onMessageReceived: (message) => onMessageReceived(InfJavaScriptMessage(message.message)),
-        ),
-      ),
+    final params = wpi.JavaScriptChannelParams(
+      name: name,
+      onMessageReceived: (message) => onMessageReceived(InfJavaScriptMessage(message.message)),
     );
+    final windows = _windows;
+    if (windows != null) return _serial(() => windows.addJavaScriptChannel(params));
+    return _serial(() => _linux!.addJavaScriptChannel(params));
   }
 
   /// Android WebView defaults third-party cookies off, while the passport SSO chain writes
@@ -332,6 +417,10 @@ class InfWebView extends StatelessWidget {
       final linux = value._linux;
       if (linux != null) {
         return wl.LinuxWebViewWidget(wpi.PlatformWebViewWidgetCreationParams(controller: linux)).build(context);
+      }
+      final windows = value._windows;
+      if (windows != null) {
+        return ww.WindowsWebViewWidget(wpi.PlatformWebViewWidgetCreationParams(controller: windows)).build(context);
       }
       return _MobileWebView(controller: value._mobile!);
     }

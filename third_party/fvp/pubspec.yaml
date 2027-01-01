@@ -49,6 +49,9 @@ flutter:
       linux:
         dartPluginClass: VideoPlayerRegistrant # auto registered in .dart_tool/flutter_build/dart_plugin_registrant.dart
         pluginClass: FvpPlugin
+      windows:
+        dartPluginClass: VideoPlayerRegistrant
+        pluginClass: FvpPluginCApi
 
   # To add assets to your plugin package, add an assets section, like this:
   # assets:

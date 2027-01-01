@@ -115,13 +115,14 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
   );
 
   // Material's Android typography names Roboto; on Linux that resolves to the distro's unhinted
-  // build, so Latin text comes out softer than the system's hinted UI fonts. Prefer the system
-  // Noto Sans for Latin and Noto CJK for Chinese (no font is bundled; missing families fall back
-  // through fontconfig). Android/HarmonyOS keep Roboto.
+  // build, and on Windows Roboto is missing. Prefer each desktop's crisp native sans + CJK font.
   final linuxFonts = Native.isLinux;
+  final windowsFonts = Native.isWindows;
   final textTheme = Typography.material2021(platform: TargetPlatform.android).black.apply(
-    fontFamily: linuxFonts ? 'Noto Sans' : null,
-    fontFamilyFallback: linuxFonts ? const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'] : null,
+    fontFamily: linuxFonts ? 'Noto Sans' : (windowsFonts ? 'Segoe UI' : null),
+    fontFamilyFallback: linuxFonts
+        ? const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei']
+        : (windowsFonts ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC'] : null),
     bodyColor: scheme.onSurface,
     displayColor: scheme.onSurface,
   );
@@ -136,6 +137,7 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
         // underneath ever enters a translucent Opacity layer, so liquid-glass bars stay live and
         // uncorrupted throughout the entire push and return.
         TargetPlatform.android: const _InfSlidePageTransitionsBuilder(),
+        TargetPlatform.windows: const _InfSlidePageTransitionsBuilder(),
         TargetPlatform.iOS: const CupertinoPageTransitionsBuilder(),
         TargetPlatform.macOS: const CupertinoPageTransitionsBuilder(),
         // Found by name: only the OpenHarmony fork of Flutter has this platform.

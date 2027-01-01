@@ -174,7 +174,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     _probeCachedApk();
   }
 
-  bool get _browserOnly => Native.isOhos || Native.isLinux || Native.isApple;
+  bool get _browserOnly => Native.isOhos || Native.isLinux || Native.isWindows || Native.isApple;
 
   Future<void> _probeCachedApk() async {
     if (_browserOnly) return;
@@ -467,6 +467,13 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   const SizedBox(height: 12),
                   Text(
                     'Linux 版请从 Release 页面下载新的 .deb 或 .AppImage 安装包；应用内暂不支持自动更新。',
+                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+                if (Native.isWindows) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Windows 版请前往 Release 页面查看新版本；应用内暂不支持自动更新。',
                     style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],

@@ -13,7 +13,9 @@ void main() {
       if (entity is File && entity.path.endsWith('.dart')) entity,
   ]..sort((a, b) => a.path.compareTo(b.path));
 
-  final sources = {for (final file in libFiles) file.path: file.readAsStringSync()};
+  final sources = {
+    for (final file in libFiles) file.path.replaceAll('\\', '/'): file.readAsStringSync(),
+  };
   final importPattern = RegExp(r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''', multiLine: true);
 
   String? resolveImport(String fromLibRel, String spec) {

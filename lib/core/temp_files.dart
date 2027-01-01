@@ -24,13 +24,13 @@ class TempFiles {
 
   static Future<Directory> _dir() async {
     final base = await getTemporaryDirectory();
-    final dir = Directory('${base.path}/$folder');
+    final dir = Directory('${base.path}${Platform.pathSeparator}$folder');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
 
   /// A file in the scratch folder for the caller to write.
-  static Future<File> file(String name) async => File('${(await _dir()).path}/$name');
+  static Future<File> file(String name) async => File('${(await _dir()).path}${Platform.pathSeparator}$name');
 
   static Future<int> size() async {
     final dir = await _dir();
@@ -80,7 +80,7 @@ class DraftFiles {
 
   static Future<Directory> _dir() async {
     final base = await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/$_folder');
+    final dir = Directory('${base.path}${Platform.pathSeparator}$_folder');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -88,7 +88,8 @@ class DraftFiles {
   /// Copies a picked picture in and returns its new path.
   static Future<String> add(File picked) async {
     final dir = await _dir();
-    final target = '${dir.path}/${DateTime.now().microsecondsSinceEpoch}-${picked.uri.pathSegments.last}';
+    final target =
+        '${dir.path}${Platform.pathSeparator}${DateTime.now().microsecondsSinceEpoch}-${picked.uri.pathSegments.last}';
     await picked.copy(target);
     return target;
   }
@@ -110,10 +111,10 @@ class DraftFiles {
 
   /// Everything in the folder no draft mentions any more.
   static Future<void> sweep() async {
-    final kept = {for (final draft in Prefs.instance.drafts) ...draft.images};
+    final kept = {for (final draft in Prefs.instance.drafts) for (final p in draft.images) _norm(p)};
     final dir = await _dir();
     await for (final entity in dir.list(followLinks: false)) {
-      if (entity is File && !kept.contains(entity.path)) await _delete(entity);
+      if (entity is File && !kept.contains(_norm(entity.path))) await _delete(entity);
     }
   }
 }
@@ -127,7 +128,7 @@ class CoverFiles {
 
   static Future<Directory> _dir() async {
     final base = await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/$_folder');
+    final dir = Directory('${base.path}${Platform.pathSeparator}$_folder');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -135,7 +136,8 @@ class CoverFiles {
   /// Copies a picked picture in, deletes [replacing] if supplied, and returns the new path.
   static Future<String> save(String uid, File picked, {String? replacing}) async {
     final dir = await _dir();
-    final target = '${dir.path}/$uid-${DateTime.now().microsecondsSinceEpoch}-${picked.uri.pathSegments.last}';
+    final target =
+        '${dir.path}${Platform.pathSeparator}$uid-${DateTime.now().microsecondsSinceEpoch}-${picked.uri.pathSegments.last}';
     await picked.copy(target);
     if (replacing != null && replacing.isNotEmpty && replacing != target) {
       await _delete(File(replacing));
@@ -150,13 +152,15 @@ class CoverFiles {
 
   /// Everything in the folder no account's custom cover mentions any more.
   static Future<void> sweep() async {
-    final kept = Prefs.instance.customCovers.values.toSet();
+    final kept = {for (final p in Prefs.instance.customCovers.values) _norm(p)};
     final dir = await _dir();
     await for (final entity in dir.list(followLinks: false)) {
-      if (entity is File && !kept.contains(entity.path)) await _delete(entity);
+      if (entity is File && !kept.contains(_norm(entity.path))) await _delete(entity);
     }
   }
 }
+
+String _norm(String path) => path.replaceAll('\\', '/');
 
 Future<void> _delete(FileSystemEntity entity) async {
   try {

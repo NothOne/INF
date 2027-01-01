@@ -116,9 +116,9 @@ class _WebPageState extends State<WebPage> {
   /// The page wants another app (哔哩哔哩's 打开App, a news site's 打开): say which, and open it
   /// only if the reader asks.
   void _offerApp(String url) {
-    // A GTK WebView is painted above every Flutter layer, so a SnackBar over this page would be
-    // hidden. Desktop has no "open in app" concept for these links: hand them to the browser.
-    if (Native.isLinux) {
+    // Desktop has no "open in app" concept for mobile app schemes: hand them to the system
+    // browser/handler. (On Linux this also avoids a SnackBar being covered by the GTK WebView.)
+    if (Native.isLinux || Native.isWindows) {
       Native.openUrl(url).then((opened) {
         if (!opened && mounted) showMessage(context, '没有可以打开它的应用');
       });
