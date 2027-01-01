@@ -28,6 +28,10 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "InfNative") {
       nativeChannel.register(with: registrar.messenger())
+      registrar.register(
+        HdrImageViewFactory(messenger: registrar.messenger()),
+        withId: HdrImageView.viewType
+      )
     }
   }
 }

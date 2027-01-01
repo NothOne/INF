@@ -129,8 +129,25 @@ final class NativeChannel {
       // Let Dart fall back to Flutter's built-in HapticFeedback (Taptic Engine).
       result(false)
 
+    case "isHdrSupported":
+      result(HdrImageView.isHdrSupported())
+
+    case "setHdrMode":
+      // Core Animation automatically manages EDR headroom per layer on iOS.
+      result(true)
+
+    case "hasHdrGainmap":
+      guard let path = args?["path"] as? String, !path.isEmpty else {
+        result(false)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let has = HdrImageView.hasGainmapFile(atPath: path)
+        DispatchQueue.main.async { result(has) }
+      }
+
     case "openDefaultLinkSettings", "isPipAvailable", "enterPip",
-         "isHdrSupported", "setHdrMode", "hasHdrGainmap", "setAudioFocus", "setVolume":
+         "setAudioFocus", "setVolume":
       result(false)
 
     case "installApk":

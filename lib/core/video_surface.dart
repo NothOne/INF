@@ -6,13 +6,18 @@ import 'native.dart';
 import 'prefs.dart';
 
 bool get _canFallBack => defaultTargetPlatform == TargetPlatform.android && !Native.isOhos;
+bool get _supportsHdrPlatformView => _canFallBack || Native.isIOS;
 
 /// The surface a new player should draw into on this device.
 ///
-/// When [hdr] is requested on Android, returns `platformView` (`SurfaceView`) so ExoPlayer hands
-/// frames directly to SurfaceFlinger for hardware HDR compositing instead of Flutter's SDR texture.
+/// When [hdr] is requested on Android or iOS, returns `platformView` (`SurfaceView` /
+/// `AVPlayerLayer`) so frames go directly to the system HDR compositor instead of Flutter's SDR
+/// texture. macOS stays on `textureView` because `video_player_avfoundation` hardcodes `UiKitView`
+/// for its platform view path.
 VideoViewType preferredVideoView({bool hdr = false}) =>
-    _canFallBack && (hdr || Prefs.instance.videoSurfaceView) ? VideoViewType.platformView : VideoViewType.textureView;
+    (hdr && _supportsHdrPlatformView) || (_canFallBack && Prefs.instance.videoSurfaceView)
+        ? VideoViewType.platformView
+        : VideoViewType.textureView;
 
 /// Audio-focus policy for every [VideoPlayerController] in INF.
 ///

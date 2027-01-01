@@ -372,10 +372,10 @@ class Native {
     } catch (_) {}
   }
 
-  /// Whether this device/display supports HDR rendering (Android 8+ `display.isHdr`).
-  /// HarmonyOS currently reports false.
+  /// Whether this device/display supports HDR rendering (Android 8+ `display.isHdr`,
+  /// iOS EDR headroom, macOS XDR/EDR screen). HarmonyOS, Linux and Windows currently report false.
   static Future<bool> isHdrSupported() async {
-    if (!Platform.isAndroid) return false;
+    if (!isAndroid && !isApple) return false;
     try {
       return await _channel
               .invokeMethod<bool>('isHdrSupported')
@@ -386,9 +386,10 @@ class Native {
     }
   }
 
-  /// Whether the cached file at [path] carries an HDR Gain Map readable by Android 14+ ImageDecoder.
+  /// Whether the cached file at [path] carries an HDR Gain Map readable by Android 14+ ImageDecoder
+  /// or Apple ImageIO (iOS 17+ / macOS 14+).
   static Future<bool> hasHdrGainmap(String path) async {
-    if (!Platform.isAndroid || path.isEmpty) return false;
+    if ((!isAndroid && !isApple) || path.isEmpty) return false;
     try {
       return await _channel
               .invokeMethod<bool>('hasHdrGainmap', {'path': path})
