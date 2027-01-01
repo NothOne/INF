@@ -57,6 +57,14 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# webview_all_windows includes C++/WinRT headers under C++17, which pull in
+# <experimental/coroutine>. MSVC 14.52+ (VS 2026 on windows-11-arm) rejects
+# it with error STL1011 unless suppressed.
+if(TARGET webview_all_windows_plugin)
+  target_compile_definitions(webview_all_windows_plugin PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

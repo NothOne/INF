@@ -40,13 +40,38 @@ jobs:
       - uses: actions/checkout@v5
 
       - uses: subosito/flutter-action@v2
+        if: matrix.arch == 'x64'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          # Flutter publishes only an x64 Windows SDK archive; on windows-11-arm it runs under
-          # emulation and fetches/builds the native windows-arm64 engine artifacts.
           architecture: x64
           cache: true
+
+      # Flutter publishes only an x64 Windows SDK archive (whose bundled x64 Dart VM forces
+      # `flutter build windows` to target windows-x64 even on windows-11-arm). Mirror build-linux.yml:
+      # clone the same tag on ARM64 so Flutter's own bootstrap fetches the native windows-arm64
+      # Dart SDK and `precache --windows` fetches the windows-arm64 engine artifacts.
+      - name: Bootstrap Flutter on Windows arm64
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $flutterRoot = Join-Path $env:RUNNER_TEMP "flutter-$env:FLUTTER_VERSION"
+          $pubCache = Join-Path $env:LOCALAPPDATA "Pub\Cache"
+          git clone --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git $flutterRoot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$flutterRoot\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FLUTTER_ROOT=$flutterRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PUB_CACHE=$pubCache" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$flutterRoot\bin\flutter.bat" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dartVersion = & "$flutterRoot\bin\cache\dart-sdk\bin\dart.exe" --version 2>&1
+          Write-Host $dartVersion
+          if ($dartVersion -notmatch 'windows_arm64') {
+            throw "Expected native windows_arm64 Dart SDK, got: $dartVersion"
+          }
+          & "$flutterRoot\bin\flutter.bat" precache --windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
