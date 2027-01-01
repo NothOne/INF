@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:webview_all_linux/webview_all_linux.dart';
+import 'package:webview_platform_interface/webview_platform_interface.dart';
 
 /// Outcome of handing a downloaded APK to the system package installer.
 enum ApkInstallResult { started, permissionRequired, unsupported, failed }
@@ -10,9 +13,35 @@ enum ApkInstallResult { started, permissionRequired, unsupported, failed }
 class Native {
   static const MethodChannel _channel = MethodChannel('app.inf.flutter/native');
 
+  /// Linux's WebKitGTK cookie jar lives in the webview_all plugin instead of a method channel.
+  static LinuxWebViewCookieManager? _linuxCookieManager;
+  static LinuxWebViewCookieManager get _linuxCookies =>
+      _linuxCookieManager ??= LinuxWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
+
   /// HarmonyOS NEXT, under the OpenHarmony Flutter fork. Compared by name so the stock SDK, whose
   /// `Platform` has no `isOhos`, still builds this file.
   static final bool isOhos = Platform.operatingSystem == 'ohos';
+
+  /// Linux desktop, but not the Linux host that runs `flutter test`: unit tests mock the native
+  /// MethodChannel and expect the Android/HarmonyOS code path. `FLUTTER_TEST` is set by the test
+  /// runner and never in a packaged app.
+  static final bool isLinux = Platform.isLinux && !Platform.environment.containsKey('FLUTTER_TEST');
+
+  /// Gives the Linux WebView a private WebKitGTK data/cache directory under the app's own support
+  /// directory, and needs to run before the first cookie or page access (Session reads cookies on
+  /// startup). The vendored plugin also makes the cookie jar persistent and accepts cross-domain
+  /// cookies on this environment.
+  static Future<void> initLinuxWebView() async {
+    if (!isLinux) return;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final cache = await getApplicationCacheDirectory();
+      await LinuxWebViewController.ensureEnvironment(
+        userDataPath: '${support.path}/webview',
+        cachePath: '${cache.path}/webview',
+      );
+    } catch (_) {}
+  }
 
   /// The system share panel, for platforms share_plus does not cover. One of [text] or [path].
   static Future<void> share({String? text, String? path, String? mime}) =>
@@ -23,6 +52,14 @@ class Native {
     String url = 'https://m.weibo.cn/',
     Duration timeout = const Duration(seconds: 2),
   ]) async {
+    if (isLinux) {
+      try {
+        final cookies = await _linuxCookies.getCookies(Uri.parse(url)).timeout(timeout);
+        return cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; ');
+      } catch (_) {
+        return null;
+      }
+    }
     try {
       final value = await _channel
           .invokeMethod<String>('getCookies', {'url': url})
@@ -34,6 +71,12 @@ class Native {
   }
 
   static Future<void> setCookie(String value, {String url = 'https://m.weibo.cn/'}) async {
+    if (isLinux) {
+      try {
+        await _linuxCookies.setCookie(_cookieFromSetCookie(value, Uri.parse(url))).timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      return;
+    }
     try {
       await _channel
           .invokeMethod<bool>('setCookie', {'url': url, 'value': value})
@@ -42,6 +85,12 @@ class Native {
   }
 
   static Future<void> clearCookies() async {
+    if (isLinux) {
+      try {
+        await _linuxCookies.clearCookies().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      return;
+    }
     try {
       await _channel.invokeMethod<bool>('clearCookies').timeout(const Duration(seconds: 2), onTimeout: () => null);
     } catch (_) {}
@@ -50,12 +99,38 @@ class Native {
   /// Remove only the signed-in session cookies, keeping visitor/SSO cookies
   /// required by the Sina crossdomain login chain.
   static Future<void> clearAuthCookies() async {
+    if (isLinux) {
+      const hosts = <String, String>{
+        'm.weibo.cn': '.weibo.cn',
+        'weibo.com': '.weibo.com',
+        'passport.weibo.com': '.passport.weibo.com',
+        'passport.weibo.cn': '.weibo.cn',
+        'login.sina.com.cn': '.sina.com.cn',
+        'passport.sina.cn': '.sina.cn',
+      };
+      const names = ['SUB', 'SUBP', 'ALF', 'ALC', 'SRF', 'SRT', 'SSOLoginState', 'MLOGIN', 'SCF'];
+      final expired = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      for (final entry in hosts.entries) {
+        for (final name in names) {
+          for (final domain in <String>{entry.key, entry.value}) {
+            try {
+              await _linuxCookies.setCookie(
+                WebViewCookie(name: name, value: '', domain: domain, path: '/', expires: expired, isSecure: true),
+              );
+            } catch (_) {}
+          }
+        }
+      }
+      return;
+    }
     try {
       await _channel.invokeMethod<bool>('clearAuthCookies').timeout(const Duration(seconds: 2), onTimeout: () => null);
     } catch (_) {}
   }
 
   static Future<String?> userAgent() async {
+    // Linux keeps Session's mobile Chrome UA for HTTP; the WebView gets it from the controller.
+    if (isLinux) return null;
     try {
       return await _channel
           .invokeMethod<String>('userAgent')
@@ -67,6 +142,7 @@ class Native {
 
   /// The link the app was last opened with (`inf://open?url=…`), once; null when there is none.
   static Future<String?> takeLink() async {
+    if (isLinux) return null;
     try {
       return await _channel.invokeMethod<String>('takeLink').timeout(const Duration(seconds: 2), onTimeout: () => null);
     } catch (_) {
@@ -78,6 +154,7 @@ class Native {
   /// over others claiming the scheme (Android; anything else is asked as without it). False when
   /// nothing on the device can open it.
   static Future<bool> openUrl(String url, {String? package}) async {
+    if (isLinux) return _openOnLinux(url);
     try {
       return await _channel.invokeMethod<bool>('openUrl', {'url': url, 'package': package}).timeout(
             const Duration(seconds: 3),
@@ -91,6 +168,7 @@ class Native {
 
   /// Opens Android's 「默认打开」 page for this app (or app details before Android 12).
   static Future<bool> openDefaultLinkSettings() async {
+    if (isLinux) return false;
     try {
       return await _channel.invokeMethod<bool>('openDefaultLinkSettings').timeout(
             const Duration(seconds: 3),
@@ -128,6 +206,7 @@ class Native {
 
   /// [remux] copies a QuickTime clip (a live photo's) into an MP4 first, which galleries expect.
   static Future<String?> saveVideoToGallery(String path, String name, {bool remux = false}) async {
+    if (isLinux) return _saveToPictures(path, name);
     try {
       return await _channel.invokeMethod<String>('saveVideo', {'path': path, 'name': name, 'remux': remux}).timeout(
             const Duration(seconds: 60),
@@ -139,6 +218,7 @@ class Native {
 
   /// Saves a live photo as one Motion Photo JPEG with the clip embedded.
   static Future<String?> saveMotionPhoto(String image, String video, String name) async {
+    if (isLinux) return _saveToPictures(image, name);
     try {
       return await _channel.invokeMethod<String>('saveMotionPhoto', {
         'image': image,
@@ -151,6 +231,7 @@ class Native {
   }
 
   static Future<String?> saveImageToGallery(String path, String name, {String mime = 'image/jpeg'}) async {
+    if (isLinux) return _saveToPictures(path, name);
     try {
       return await _channel.invokeMethod<String>('saveImage', {
         'path': path,
@@ -165,6 +246,7 @@ class Native {
   /// False only when the native side could not be reached; a disabled system haptics switch still
   /// counts as handled.
   static Future<bool> haptic(String kind) async {
+    if (isLinux) return true;
     try {
       await _channel.invokeMethod<bool>('haptic', {'kind': kind});
       return true;
@@ -175,6 +257,7 @@ class Native {
 
   /// Null when unknown; callers that save data should treat that as metered.
   static Future<bool?> isMeteredNetwork() async {
+    if (isLinux) return false;
     try {
       return await _channel
           .invokeMethod<bool>('isMetered')
@@ -304,6 +387,7 @@ class Native {
   /// Acquires or releases transient Android audio focus (`AUDIOFOCUS_GAIN_TRANSIENT`) so background
   /// music pauses during video/audio playback and automatically resumes when playback stops.
   static Future<bool> setAudioFocus(bool active) async {
+    if (isLinux) return false;
     if (isOhos) return false;
     try {
       return await _channel
@@ -319,6 +403,7 @@ class Native {
   /// On Android 8+ when「安装未知应用」is not yet granted, opens that settings page and returns
   /// [ApkInstallResult.permissionRequired] so the caller can keep the APK and prompt a second tap.
   static Future<ApkInstallResult> installApk(String path) async {
+    if (isLinux) return ApkInstallResult.unsupported;
     if (isOhos) return ApkInstallResult.unsupported;
     try {
       final outcome = await _channel
@@ -384,5 +469,92 @@ class Native {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Linux has no gallery API: saves go to `~/Pictures/INF`, the desktop equivalent users expect.
+  static Future<String?> _saveToPictures(String path, String name) async {
+    try {
+      final source = File(path);
+      if (!await source.exists()) return null;
+      var base = Platform.environment['HOME'];
+      if (base == null || base.isEmpty) base = (await getApplicationDocumentsDirectory()).path;
+      final dir = Directory('$base/Pictures/INF');
+      await dir.create(recursive: true);
+      final safe = name.replaceAll(RegExp(r'[/\\]'), '_');
+      final target = File('${dir.path}/${safe.isEmpty ? source.uri.pathSegments.last : safe}');
+      await source.copy(target.path);
+      return target.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Hands an http(s) link to the desktop's default handler. App-only schemes (`sinaweibo:`,
+  /// `intent:`) have no Linux handler and come back false.
+  static Future<bool> _openOnLinux(String url) async {
+    try {
+      final result = await Process.run('xdg-open', [url]).timeout(const Duration(seconds: 8));
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Turns the `name=value; Domain=…; Path=…; Secure` strings used by [CookieVault] and
+  /// `clearAuthCookies` into the separate fields WebKitGTK's cookie manager takes.
+  static WebViewCookie _cookieFromSetCookie(String raw, Uri url) {
+    final parts = raw.split(';');
+    final first = parts.first.trim();
+    final equals = first.indexOf('=');
+    if (equals <= 0) throw const FormatException('Cookie has no name.');
+    final name = first.substring(0, equals).trim();
+    final value = first.substring(equals + 1).trim();
+    String? domain;
+    var path = '/';
+    bool? secure;
+    bool? httpOnly;
+    WebViewCookieSameSite? sameSite;
+    DateTime? expires;
+    for (final part in parts.skip(1)) {
+      final attribute = part.trim();
+      if (attribute.isEmpty) continue;
+      final at = attribute.indexOf('=');
+      final key = (at < 0 ? attribute : attribute.substring(0, at)).trim().toLowerCase();
+      final val = at < 0 ? '' : attribute.substring(at + 1).trim();
+      switch (key) {
+        case 'domain':
+          if (val.isNotEmpty) domain = val;
+        case 'path':
+          if (val.isNotEmpty) path = val;
+        case 'secure':
+          secure = true;
+        case 'httponly':
+          httpOnly = true;
+        case 'samesite':
+          sameSite = switch (val.toLowerCase()) {
+            'none' => WebViewCookieSameSite.none,
+            'strict' => WebViewCookieSameSite.strict,
+            'lax' => WebViewCookieSameSite.lax,
+            _ => null,
+          };
+        case 'max-age':
+          final seconds = int.tryParse(val);
+          if (seconds != null) expires = DateTime.now().toUtc().add(Duration(seconds: seconds));
+        case 'expires':
+          try {
+            expires = HttpDate.parse(val).toUtc();
+          } catch (_) {}
+      }
+    }
+    return WebViewCookie(
+      name: name,
+      value: value,
+      domain: domain ?? url.host,
+      path: path,
+      expires: expires,
+      isSecure: secure ?? url.scheme == 'https',
+      isHttpOnly: httpOnly,
+      sameSite: sameSite,
+    );
   }
 }

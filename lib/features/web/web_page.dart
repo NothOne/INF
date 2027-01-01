@@ -1,6 +1,5 @@
+
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/image_url.dart';
 import '../../core/links.dart';
@@ -8,6 +7,7 @@ import '../../core/native.dart';
 import '../../core/navigation.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/inf_webview.dart';
 import '../../core/widgets/web_view.dart';
 
 class WebPage extends StatefulWidget {
@@ -20,9 +20,9 @@ class WebPage extends StatefulWidget {
 }
 
 class _WebPageState extends State<WebPage> {
-  late final WebViewController _web = WebViewController()
-    ..setJavaScriptMode(JavaScriptMode.unrestricted)
-    ..setNavigationDelegate(NavigationDelegate(
+  late final InfWebViewController _web = InfWebViewController()
+    ..setJavaScriptMode(InfJavaScriptMode.unrestricted)
+    ..setNavigationDelegate(InfNavigationDelegate(
       onProgress: (value) {
         if (mounted) setState(() => _progress = value / 100);
       },
@@ -53,28 +53,28 @@ class _WebPageState extends State<WebPage> {
           ? null
           : (error) {
               error.cancel();
-              final platform = error.platform;
-              if (platform is! AndroidSslAuthError) return;
-              final host = Uri.tryParse(platform.url)?.host;
+              final url = error.url;
+              if (url == null) return;
+              final host = Uri.tryParse(url)?.host;
               if (host != null && host == Uri.tryParse(_target)?.host && mounted) setState(() => _failed = true);
             },
       onNavigationRequest: (request) {
         final uri = Uri.tryParse(request.url);
         final scheme = uri?.scheme.toLowerCase() ?? '';
-        if (request.isMainFrame && _bouncesBack(request.url)) return NavigationDecision.prevent;
+        if (request.isMainFrame && _bouncesBack(request.url)) return InfNavigationDecision.prevent;
         if (request.isMainFrame && _loadedOnce && linkTargetOf(request.url) is ClientPageTarget) {
           openLink(context, request.url);
-          return NavigationDecision.prevent;
+          return InfNavigationDecision.prevent;
         }
         if (request.isMainFrame && (scheme == 'http' || scheme == 'https')) _target = request.url;
         if (scheme == 'http') {
           if (request.isMainFrame) _web.loadRequest(Uri.parse(secureUrl(request.url)));
-          return NavigationDecision.prevent;
+          return InfNavigationDecision.prevent;
         }
         const loadable = {'https', 'about', 'data', 'blob', 'javascript'};
-        if (loadable.contains(scheme)) return NavigationDecision.navigate;
+        if (loadable.contains(scheme)) return InfNavigationDecision.navigate;
         // Before the first load an app link is the page pushing its app on everyone: ignored.
-        if (!_loadedOnce || !mounted) return NavigationDecision.prevent;
+        if (!_loadedOnce || !mounted) return InfNavigationDecision.prevent;
         // A tap on 在微博中查看 and the like: a post, a person or a topic opens on INF's own page.
         if (scheme == 'sinaweibo') {
           final target = linkTargetOf(request.url);
@@ -85,11 +85,11 @@ class _WebPageState extends State<WebPage> {
               target is LiveTarget ||
               target is LiveSquareTarget) {
             openLink(context, request.url);
-            return NavigationDecision.prevent;
+            return InfNavigationDecision.prevent;
           }
         }
         _offerApp(request.url);
-        return NavigationDecision.prevent;
+        return InfNavigationDecision.prevent;
       },
     ));
 
@@ -116,6 +116,14 @@ class _WebPageState extends State<WebPage> {
   /// The page wants another app (哔哩哔哩's 打开App, a news site's 打开): say which, and open it
   /// only if the reader asks.
   void _offerApp(String url) {
+    // A GTK WebView is painted above every Flutter layer, so a SnackBar over this page would be
+    // hidden. Desktop has no "open in app" concept for these links: hand them to the browser.
+    if (Native.isLinux) {
+      Native.openUrl(url).then((opened) {
+        if (!opened && mounted) showMessage(context, '没有可以打开它的应用');
+      });
+      return;
+    }
     final name = appNameOf(url);
     final key = name ?? Uri.tryParse(url)?.scheme ?? url;
     final now = DateTime.now();
@@ -208,6 +216,7 @@ class _WebPageState extends State<WebPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final hideWebView = Native.isLinux && _failed;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -246,7 +255,7 @@ class _WebPageState extends State<WebPage> {
         ),
         body: Stack(
           children: [
-            Positioned.fill(child: InfWebView(controller: _web)),
+            if (!hideWebView) Positioned.fill(child: InfWebView(controller: _web)),
             if (_failed)
               Positioned.fill(
                 child: ColoredBox(

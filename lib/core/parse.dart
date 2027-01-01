@@ -2138,6 +2138,23 @@ VipIcon? vipIconOf(Map<String, dynamic> user) {
 /// weibo.com's plain lists of posts, `{list}`: the profile search.
 List<Status> parseStatusList(dynamic data) => _statusesOf(asList(asMap(data)?['list']));
 
+/// `statuses/searchProfile`'s time-filtered answer. It holds at most 50 posts and has no cursor of
+/// its own; the next page has to ask with `endtime` before the oldest post here. Weibo timestamps
+/// are whole seconds, so posts sharing the boundary second are not all reachable by this cursor.
+PageResult<Status> parseUserTimeStatuses(dynamic data, {required int start}) {
+  final kept = <Status>[];
+  var oldest = 0;
+  for (final status in parseStatusList(data)) {
+    final seconds = status.createdAt.millisecondsSinceEpoch ~/ 1000;
+    if (seconds < start) continue;
+    kept.add(status);
+    if (oldest == 0 || seconds < oldest) oldest = seconds;
+  }
+  if (kept.isEmpty) return const PageResult([], null);
+  final next = oldest - 1;
+  return PageResult(kept, next >= start ? '$next' : null);
+}
+
 /// weibo.com's cursor lists of posts (`profile/getWaterFallContent`, `profile/getAudioList`):
 /// `{list, next_cursor}`, the cursor `-1` or `0` at the end.
 PageResult<Status> parseCursorStatuses(dynamic data) {

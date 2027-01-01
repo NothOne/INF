@@ -137,6 +137,25 @@ extension WeiboApiStatuses on WeiboApi {
         )),
       );
 
+  /// 按时间筛选 TA 的微博 (weibo.com 的「高级搜索」). 只有 weibo.com 登录态能用；一次最多 50 条，
+  /// 列表按时间倒序，`page` 又在服务端时灵时不灵，所以总取第 1 页、用 `endtime` 往前退。
+  Future<PageResult<Status>> searchUserStatusesByTime(
+    String uid, {
+    required int start,
+    required int end,
+    String? cursor,
+  }) async {
+    final until = int.tryParse(cursor ?? '') ?? end;
+    return parseUserTimeStatuses(
+      await _getWeiboCom(
+        'statuses/searchProfile',
+        {'uid': uid, 'page': '1', 'starttime': '$start', 'endtime': '$until'},
+        referer: 'https://weibo.com/u/$uid',
+      ),
+      start: start,
+    );
+  }
+
   static final _profileCache = CachedValue<UserProfile>(
     key: 'profile',
     wrap: (data) => {'userInfo': asMap(data)?['userInfo']},

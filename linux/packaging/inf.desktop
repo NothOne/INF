@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=INF
+Name[zh_CN]=INF
+GenericName=Weibo Client
+GenericName[zh_CN]=微博客户端
+Comment=Third-party Weibo client
+Comment[zh_CN]=微博第三方客户端
+Exec=inf
+Icon=inf
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=weibo;微博;inf;
+StartupNotify=true
+StartupWMClass=app.inf.inf_flutter

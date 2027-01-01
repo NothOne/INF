@@ -1,15 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/cookie_vault.dart';
 import '../../core/native.dart';
 import '../../core/session.dart';
 import '../../core/sso_recover.dart';
 import '../../core/weibo_com_session.dart';
-import '../../core/widgets/web_view.dart';
+import '../../core/widgets/inf_webview.dart';
 
 export '../../core/sso_recover.dart'
     show hasPassportAutoLoginCookie, isSilentLoginRejectedUrl, nextCrossdomainUrl;
@@ -31,14 +29,14 @@ class SilentLogin {
   /// Whether the fallback WebView has to be on screen right now.
   final ValueNotifier<bool> visible = ValueNotifier<bool>(false);
 
-  WebViewController? _web;
+  InfWebViewController? _web;
   bool _running = false;
   bool _attempted = false;
   bool _entryRejected = false;
   final Set<String> _skipped = {};
 
   bool get running => _running;
-  WebViewController? get controller => _web;
+  InfWebViewController? get controller => _web;
 
   /// Re-arms silent recovery after the session becomes signed in again, so a long-lived process
   /// can still self-heal the next time Weibo drops the `.weibo.cn` SUB.
@@ -121,35 +119,35 @@ class SilentLogin {
     }
   }
 
-  WebViewController _create() {
-    late final WebViewController web;
-    web = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+  InfWebViewController _create() {
+    late final InfWebViewController web;
+    web = InfWebViewController()
+      ..setJavaScriptMode(InfJavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0x00000000))
       ..setUserAgent(Session.loginUserAgent)
-      ..setNavigationDelegate(NavigationDelegate(
-        onUrlChange: (change) {
-          if (isSilentLoginRejectedUrl(change.url)) _entryRejected = true;
+      ..setNavigationDelegate(InfNavigationDelegate(
+        onUrlChange: (url) {
+          if (isSilentLoginRejectedUrl(url)) _entryRejected = true;
         },
         onPageFinished: (url) {
           if (isSilentLoginRejectedUrl(url)) _entryRejected = true;
           if (Native.isOhos) _skipFailedCrossdomain(web, url);
         },
-        onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(web, error.request?.uri.toString()),
+        onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(web, error.url),
         onWebResourceError: (error) {
           if (error.isForMainFrame ?? true) _skipFailedCrossdomain(web, error.url);
         },
         onNavigationRequest: (request) {
           final uri = Uri.tryParse(request.url);
-          if (uri == null) return NavigationDecision.prevent;
-          if (uri.scheme == 'http' || uri.scheme == 'https') return NavigationDecision.navigate;
-          return NavigationDecision.prevent;
+          if (uri == null) return InfNavigationDecision.prevent;
+          if (uri.scheme == 'http' || uri.scheme == 'https') return InfNavigationDecision.navigate;
+          return InfNavigationDecision.prevent;
         },
       ));
     return web;
   }
 
-  void _skipFailedCrossdomain(WebViewController web, String? failedUrl) {
+  void _skipFailedCrossdomain(InfWebViewController web, String? failedUrl) {
     final resolved = nextCrossdomainUrl(failedUrl);
     if (resolved == null || !_skipped.add(failedUrl!)) return;
     web.loadRequest(Uri.parse(resolved)).ignore();
@@ -157,14 +155,7 @@ class SilentLogin {
 
   /// The crossdomain hops set cookies on several registrable domains, and Android WebView keeps
   /// third-party cookies off by default — without this the hops write nothing.
-  Future<void> _acceptThirdPartyCookies(WebViewController web) async {
-    final platform = web.platform;
-    if (platform is! AndroidWebViewController) return;
-    try {
-      await AndroidWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams())
-          .setAcceptThirdPartyCookies(platform, true);
-    } catch (_) {}
-  }
+  Future<void> _acceptThirdPartyCookies(InfWebViewController web) => web.enableThirdPartyCookies();
 
   /// CookieManager lags the last redirect, so the jar is read until a fresh signed-in SUB shows up,
   /// the gateway explicitly rejects the attempt, or this entry point's budget (10s) is spent.

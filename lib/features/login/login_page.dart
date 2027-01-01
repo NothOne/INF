@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/client_login_api.dart';
 import '../../core/haptics.dart';
@@ -12,7 +10,7 @@ import '../../core/native.dart';
 import '../../core/prefs.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
-import '../../core/widgets/web_view.dart';
+import '../../core/widgets/inf_webview.dart';
 import 'client_login_panel.dart';
 import 'qr_login_panel.dart';
 import 'silent_login.dart';
@@ -66,10 +64,10 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   // login.sina.com.cn -> passport.*/sso/crossdomain -> m.weibo.cn) only writes
   // the signed-in `.weibo.cn` SUB on its last hop. Never redirect the WebView
   // mid-chain: interrupting any step leaves only a visitor SUB behind.
-  late final WebViewController _web = WebViewController()
-    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+  late final InfWebViewController _web = InfWebViewController()
+    ..setJavaScriptMode(InfJavaScriptMode.unrestricted)
     ..setBackgroundColor(Colors.white)
-    ..setNavigationDelegate(NavigationDelegate(
+    ..setNavigationDelegate(InfNavigationDelegate(
       onPageStarted: (_) {
         if (mounted) {
           setState(() {
@@ -97,21 +95,18 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         if (!_finished) _check(manual: false);
       },
       // HarmonyOS's WebView has no HTTP error callback; there onPageFinished stands in.
-      onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(error.request?.uri.toString()),
+      onHttpError: Native.isOhos ? null : (error) => _skipFailedCrossdomain(error.url),
       onWebResourceError: (error) {
         if (!(error.isForMainFrame ?? true) || _skipFailedCrossdomain(error.url)) return;
         debugPrint('INF login: ${error.errorCode} ${error.description} ${error.url}');
         if (mounted) setState(() => _loadError = '${error.description}（${error.errorCode}）');
       },
-      onUrlChange: (change) {
-        final url = change.url;
-        if (url != null) _onUrl(url);
-      },
+      onUrlChange: _onUrl,
       onNavigationRequest: (request) {
         final uri = Uri.tryParse(request.url);
-        if (uri == null) return NavigationDecision.prevent;
-        if (uri.scheme == 'http' || uri.scheme == 'https') return NavigationDecision.navigate;
-        return NavigationDecision.prevent;
+        if (uri == null) return InfNavigationDecision.prevent;
+        if (uri.scheme == 'http' || uri.scheme == 'https') return InfNavigationDecision.navigate;
+        return InfNavigationDecision.prevent;
       },
     ));
 
@@ -179,16 +174,9 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     if (!_webReady) {
       _webReady = true;
       await _web.setUserAgent(Session.loginUserAgent);
-      // The crossdomain hops set cookies for several registrable domains;
-      // Android WebView defaults third-party cookies to off.
-      try {
-        final platform = _web.platform;
-        if (platform is AndroidWebViewController) {
-          await AndroidWebViewCookieManager(
-            const PlatformWebViewCookieManagerCreationParams(),
-          ).setAcceptThirdPartyCookies(platform, true);
-        }
-      } catch (_) {}
+      // The crossdomain hops set cookies for several registrable domains; Android WebView
+      // defaults third-party cookies to off (Linux's WebKitGTK policy is patched in the vendor).
+      await _web.enableThirdPartyCookies();
     }
     await _web.loadRequest(Uri.parse(url ?? Session.loginUrl));
   }
@@ -424,9 +412,12 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
 
   Widget _webBody(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // On Linux the WebView is a native GTK child painted above every Flutter layer, so the
+    // loading and error overlays only show if the web view is unmounted while they are up.
+    final hideWebView = Native.isLinux && (_loadError != null || _bridging);
     return Stack(
       children: [
-        InfWebView(controller: _web),
+        if (!hideWebView) InfWebView(controller: _web),
         if (_loadError != null)
           Positioned(
             left: 16,

@@ -1,0 +1,37 @@
+glibc >= 2.34
+glib2 >= 2.80
+gtk3 >= 3.21.4
+atk >= 2.7.91
+cairo
+cairo-gobject
+libepoxy
+fontconfig
+libgcc
+gdk-pixbuf2
+harfbuzz
+pango
+libsoup3
+libstdc++
+webkit2gtk4.1 >= 2.39.91
+libass
+alsa-lib
+pulseaudio-libs
+mesa-libGL
+mesa-libEGL
+libX11
+libX11-xcb
+libxcb
+libXext
+libXrandr
+libXcomposite
+libXdamage
+libXfixes
+libXi
+libXcursor
+libXinerama
+libxkbcommon
+libdrm
+mesa-libgbm
+wayland-libs-client
+wayland-libs-cursor
+wayland-libs-egl

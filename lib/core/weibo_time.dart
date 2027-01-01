@@ -137,4 +137,10 @@ String compactCount(int n) {
   return fraction == 0 ? '$whole亿' : '$whole.$fraction亿';
 }
 
+/// 两个本地日历日（都含当天）对应的 Unix 秒区间，给按时间搜索的 `starttime` / `endtime` 用。
+({int start, int end}) calendarTimeRangeSeconds(DateTime first, DateTime last) => (
+      start: DateTime(first.year, first.month, first.day).millisecondsSinceEpoch ~/ 1000,
+      end: DateTime(last.year, last.month, last.day + 1).millisecondsSinceEpoch ~/ 1000 - 1,
+    );
+
 String _two(int value) => value.toString().padLeft(2, '0');

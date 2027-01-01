@@ -1,0 +1,104 @@
+name: build-linux
+
+on:
+  workflow_dispatch:
+  # release.yml calls this on a version tag; Linux needs no secrets.
+  workflow_call:
+  push:
+    branches: [dev, main]
+
+jobs:
+  linux:
+    # Job-level, not workflow-level: this file is also called from release.yml.
+    concurrency:
+      group: build-linux-${{ github.ref }}-${{ matrix.arch }}
+      cancel-in-progress: true
+    # Same OS as the local builds and the APK job: the binary references glib 2.80 symbols
+    # (g_once_init_enter_pointer from the GLib 2.80 headers), so a 22.04 build would need
+    # different dependency floors and would no longer be the package tested here.
+    # arm64 is built on an ARM64 runner: Flutter 3.47.7 refuses x64 -> arm64 cross builds.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      FLUTTER_VERSION: 3.47.7
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libass-dev libsqlite3-dev \
+            rpm desktop-file-utils squashfs-tools
+
+      - uses: subosito/flutter-action@v2
+        if: matrix.arch == 'x64'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          architecture: x64
+          cache: true
+
+      # Flutter does not publish a Linux arm64 SDK archive. Its own bootstrap works on an ARM64
+      # host: clone the same tag, then let `flutter --version` fetch the native Dart SDK and
+      # `precache --linux` the ARM64 engine artifacts.
+      - name: Bootstrap Flutter on Linux arm64
+        if: matrix.arch == 'arm64'
+        run: |
+          flutter_root="$RUNNER_TEMP/flutter-${FLUTTER_VERSION}"
+          git clone --depth 1 --branch "$FLUTTER_VERSION" \
+            https://github.com/flutter/flutter.git "$flutter_root"
+          echo "$flutter_root/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_ROOT=$flutter_root" >> "$GITHUB_ENV"
+          echo "PUB_CACHE=$HOME/.pub-cache" >> "$GITHUB_ENV"
+          "$flutter_root/bin/flutter" --version
+          "$flutter_root/bin/flutter" precache --linux
+
+      - name: Enable Linux desktop
+        run: flutter config --enable-linux-desktop
+
+      # fvp's Linux build downloads mdk-sdk from GitHub (pinned to 0.41.0 with a SHA-256 in
+      # third_party/fvp/linux/CMakeLists.txt, per architecture). Cache the archive and the
+      # extracted SDK so the common path skips the download and extraction.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/fvp/linux/mdk-sdk-linux-x64.tar.xz
+            third_party/fvp/linux/mdk-sdk-linux.tar.xz
+            third_party/fvp/linux/mdk-sdk
+          key: fvp-mdk-0.41.0-${{ runner.os }}-${{ matrix.arch }}
+
+      - run: flutter pub get
+
+      - name: Build Linux release
+        run: flutter build linux --release
+
+      - name: Package .deb, AppImage and .rpm
+        env:
+          # appimagetool itself is an AppImage; extracting it avoids needing FUSE on the runner.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: linux/packaging/build_packages.sh
+
+      - name: Show package metadata
+        run: |
+          ls -lh build/linux/packages/INF-*-linux-${{ matrix.arch }}.*
+          dpkg-deb -I build/linux/packages/INF-*-linux-${{ matrix.arch }}.deb | sed -n '1,25p'
+          rpm -qip build/linux/packages/INF-*-linux-${{ matrix.arch }}.rpm | sed -n '1,20p'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inf-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            build/linux/packages/INF-*-linux-${{ matrix.arch }}.deb
+            build/linux/packages/INF-*-linux-${{ matrix.arch }}.AppImage
+            build/linux/packages/INF-*-linux-${{ matrix.arch }}.rpm
+          if-no-files-found: error

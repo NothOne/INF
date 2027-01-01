@@ -23,6 +23,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Touches.ensureInitialized();
   PerfLog.start();
+  // The WebView cookie jar is read during Session.init below; on Linux its WebKitGTK data
+  // directory has to be chosen before that first read.
+  await Native.initLinuxWebView();
 
   // 1. Nothing here depends on anything else, so these run together.
   await Future.wait([

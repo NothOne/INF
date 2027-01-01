@@ -1,0 +1,40 @@
+libc6 (>= 2.34)
+libglib2.0-0 (>= 2.79.0) | libglib2.0-0t64 (>= 2.79.0)
+libgtk-3-0 (>= 3.21.4) | libgtk-3-0t64 (>= 3.21.4)
+libatk1.0-0 (>= 2.7.91) | libatk1.0-0t64 (>= 2.7.91)
+libcairo2 (>= 1.14.0)
+libcairo-gobject2 (>= 1.10.0)
+libepoxy0 (>= 1.0)
+libfontconfig1 (>= 2.12.6)
+libgcc-s1 (>= 3.0)
+libgdk-pixbuf-2.0-0 (>= 2.22.0)
+libharfbuzz0b (>= 0.6.0)
+libjavascriptcoregtk-4.1-0
+libpango-1.0-0 (>= 1.29.4)
+libpangocairo-1.0-0 (>= 1.14.0)
+libsoup-3.0-0 (>= 3.0.3)
+libstdc++6 (>= 11)
+libwebkit2gtk-4.1-0 (>= 2.39.91)
+zlib1g (>= 1:1.1.4)
+libasound2 (>= 1.0.16) | libasound2t64
+libpulse0
+libgl1
+libegl1
+libx11-6
+libx11-xcb1
+libxcb1
+libxext6
+libxrandr2
+libxcomposite1
+libxdamage1
+libxfixes3
+libxi6
+libxcursor1
+libxinerama1
+libxkbcommon0
+libdrm2
+libgbm1
+libwayland-client0
+libwayland-cursor0
+libwayland-egl1
+libass9
