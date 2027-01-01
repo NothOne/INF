@@ -53,6 +53,7 @@ import '../features/topic/topic_page.dart';
 import '../features/topic/topic_timeline_page.dart';
 import '../features/user/user_page.dart';
 import '../features/user/user_search_page.dart';
+import '../features/user/user_time_page.dart';
 import '../features/web/link_fallback_page.dart';
 import '../features/web/web_page.dart';
 
@@ -197,6 +198,13 @@ Future<void> openUser(BuildContext context, String uid) =>
 /// 搜他的微博: a keyword searched in one account's posts only.
 Future<void> openUserSearch(BuildContext context, {required String uid, required String name}) =>
     pushInf(context, UserSearchPage(uid: uid, name: name));
+
+/// 按时间查看 TA 的微博: pick a custom date range, then weibo.com's advanced profile search.
+Future<void> openUserTime(BuildContext context, {required String uid, required String name}) async {
+  final range = await pickUserTimeRange(context);
+  if (range == null || !context.mounted) return;
+  await pushInf(context, UserTimePage(uid: uid, name: name, range: range));
+}
 
 /// A hashtag opens on its topic page; with [query] it is the topic narrowed by that keyword.
 Future<void> openTopic(BuildContext context, String name, {String? query}) {

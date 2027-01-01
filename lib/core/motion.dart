@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -113,6 +114,11 @@ Future<T?> showActionSheet<T>({
 /// that clamp (Android, HarmonyOS). iOS keeps its own bouncing physics.
 class InfScrollBehavior extends MaterialScrollBehavior {
   const InfScrollBehavior();
+
+  /// On desktop the default excludes the mouse, which leaves horizontal pages (the feed's
+  /// three tabs, the image viewer) undraggable; a mouse drag should scroll them like a finger.
+  @override
+  Set<PointerDeviceKind> get dragDevices => {...super.dragDevices, PointerDeviceKind.mouse};
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) {

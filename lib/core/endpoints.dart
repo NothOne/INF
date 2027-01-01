@@ -166,6 +166,9 @@ enum Endpoint {
   /// 搜他的微博: answered only to the signed-in weibo.com cookie, never to a visitor.
   searchBlog(EndpointHost.weiboCom, 'profile/searchblog', EndpointAuth.user),
 
+  /// 按时间筛选 TA 的微博: the advanced search on weibo.com's profile page, also user-only.
+  searchProfileTime(EndpointHost.weiboCom, 'statuses/searchProfile', EndpointAuth.user),
+
   /// weibo.com's copy of a post: the signed address for its sound, and the card address a feed
   /// left out.
   statusShowCom(EndpointHost.weiboCom, 'statuses/show', EndpointAuth.visitor),

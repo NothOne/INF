@@ -26,6 +26,14 @@ migrate_working_dir/
 # Local toolchains / caches (Flutter SDK, Gradle, pub cache)
 .tools/
 
+# fvp downloads/extracts the mdk-sdk archive during a Linux build
+/third_party/fvp/linux/mdk-sdk/
+/third_party/fvp/linux/mdk-sdk-*.tar.xz
+/third_party/fvp/linux/fvp-deps.lock
+/third_party/fvp/linux/include/
+/third_party/fvp/linux/.fvp-mdk-*
+/third_party/fvp/lib/src/version.h
+
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id

@@ -320,6 +320,39 @@ void main() {
       expect(parseStatusList({'list': [_post('7')], 'total': 1}).single.id, '7');
       expect(parseStatusList({'list': [], 'total': 0}), isEmpty);
     });
+
+    test('time search walks back from the oldest post second', () {
+      int at(int year, int month, int day, [int hour = 0]) =>
+          DateTime(year, month, day, hour).millisecondsSinceEpoch ~/ 1000;
+      final start = at(2022, 1, 1);
+      final page = parseUserTimeStatuses({
+        'list': [
+          _post('c', {'created_at': '2022-06-03 12:00:00'}),
+          _post('b', {'created_at': '2022-06-02 12:00:00'}),
+          _post('a', {'created_at': '2021-12-31 23:59:59'}),
+        ],
+      }, start: start);
+      expect(page.items.map((status) => status.id), ['c', 'b']);
+      expect(page.nextCursor, '${at(2022, 6, 2, 12) - 1}');
+
+      final reachedStart = parseUserTimeStatuses({
+        'list': [_post('z', {'created_at': '2022-01-01 00:00:00'})],
+      }, start: start);
+      expect(reachedStart.items.single.id, 'z');
+      expect(reachedStart.nextCursor, isNull);
+
+      final beforeStart = parseUserTimeStatuses({
+        'list': [_post('a', {'created_at': '2021-12-31 23:59:59'})],
+      }, start: start);
+      expect(beforeStart.items, isEmpty);
+      expect(beforeStart.nextCursor, isNull);
+    });
+
+    test('a local calendar day range covers whole days', () {
+      final range = calendarTimeRangeSeconds(DateTime(2022, 1, 1), DateTime(2022, 12, 31));
+      expect(range.start, DateTime(2022, 1, 1).millisecondsSinceEpoch ~/ 1000);
+      expect(range.end, DateTime(2023, 1, 1).millisecondsSinceEpoch ~/ 1000 - 1);
+    });
   });
 
   test('a default avatar gets the address its picture really has', () {

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.inf.inf_flutter</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>INF</name>
+  <summary>Third-party Weibo client</summary>
+  <summary xml:lang="zh-CN">微博第三方客户端</summary>
+  <description>
+    <p>INF is a third-party Weibo client built with Flutter. It reads the mobile web
+    endpoints with the cookies of your own account.</p>
+    <p xml:lang="zh-CN">INF 是用 Flutter 写的微博第三方客户端，通过微博网页版接口访问你自己的账号。</p>
+  </description>
+  <launchable type="desktop-id">inf.desktop</launchable>
+  <url type="homepage">https://github.com/NothOne/INF</url>
+  <developer_name>NothOne</developer_name>
+  <content_rating type="oars-1.1"/>
+</component>

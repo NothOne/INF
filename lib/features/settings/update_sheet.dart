@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../../core/haptics.dart';
@@ -174,12 +175,13 @@ class _UpdateSheetState extends State<_UpdateSheet> {
   }
 
   Future<void> _probeCachedApk() async {
-    if (Native.isOhos) return;
+    if (Native.isOhos || Native.isLinux) return;
     final path = await _checker.cachedApkPath();
     if (mounted && path != null) setState(() => _cachedPath = path);
   }
 
   Future<void> _startDownload() async {
+    if (Native.isLinux) return;
     setState(() => _installNotice = null);
     final existing = _checker.downloadedApkPath ?? _cachedPath;
     if (existing != null) {
@@ -283,7 +285,8 @@ class _UpdateSheetState extends State<_UpdateSheet> {
         );
         final maxNotesHeight = MediaQuery.sizeOf(context).height * 0.36;
         final readyPath = _checker.downloadedApkPath ?? _cachedPath;
-        final isReady = !Native.isOhos && (_checker.downloadPhase == DownloadPhase.ready || readyPath != null);
+        final isReady =
+            !Native.isOhos && !Native.isLinux && (_checker.downloadPhase == DownloadPhase.ready || readyPath != null);
         final downloadFailed = _checker.downloadPhase == DownloadPhase.failed;
         final progress = _checker.downloadProgress;
 
@@ -459,8 +462,15 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                     style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
+                if (Native.isLinux) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Linux 版请从 Release 页面下载新的 .deb 或 .AppImage 安装包；应用内暂不支持自动更新。',
+                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
                 const SizedBox(height: 16),
-                if (Native.isOhos) ...[
+                if (Native.isOhos || Native.isLinux) ...[
                   FilledButton(
                     onPressed: () => _openInBrowser(release),
                     child: const Text('在浏览器打开'),

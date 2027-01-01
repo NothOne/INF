@@ -1,6 +1,6 @@
 # Vendored dependencies
 
-本目录收纳的 10 个包分为三类。`analysis_options.yaml` 已将 `third_party/**` 排除在默认 Dart 分析之外（鸿蒙插件源码引用了官方 Flutter SDK 里不存在的 `OhosView` 等符号），但 Android 与鸿蒙构建都会正常编译它们。
+本目录收纳的 12 个包分为四类。`analysis_options.yaml` 已将 `third_party/**` 排除在默认 Dart 分析之外（鸿蒙插件源码引用了官方 Flutter SDK 里不存在的 `OhosView` 等符号），但 Android 与鸿蒙构建都会正常编译它们。
 
 ## 1. 鸿蒙平台插件（vendored 自 gitcode）
 
@@ -32,3 +32,12 @@
 | 目录 | 版本 | 来源 | 补丁说明 |
 |---|---|---|---|
 | `liquid_glass_widgets` | `1.17.3` | `https://pub.dev/packages/liquid_glass_widgets` | 见 [`liquid_glass_widgets/PATCHES.md`](liquid_glass_widgets/PATCHES.md)（共 2 处本地改动） |
+
+## 4. Linux 桌面后端
+
+两个包都只声明了 Linux 平台（或在本地裁到只剩 Linux），Android 与鸿蒙构建不会注册它们的原生插件。`webview_all_linux` 补齐 WebView，`fvp` 补齐 `video_player`；移动端继续使用原先的 `webview_flutter` / `video_player_ohos`。
+
+| 目录 | 版本 | 来源 | 补丁说明 |
+|---|---|---|---|
+| `webview_all_linux` | `1.5.7` | `https://pub.dev/packages/webview_all_linux` | 见 [`webview_all_linux/PATCHES.md`](webview_all_linux/PATCHES.md)（跨域 Cookie 策略 + 持久化） |
+| `fvp` | `0.41.0` | `https://pub.dev/packages/fvp` | 见 [`fvp/PATCHES.md`](fvp/PATCHES.md)（仅 Linux 平台、固定 mdk-sdk 版本） |

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'look.dart';
 import 'motion.dart';
+import 'native.dart';
 import 'prefs.dart';
 
 /// Numeric and display style backed by the subsetted `InfDisplay` font (Inter Display, OFL-1.1)
@@ -113,7 +114,14 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
     surfaceTint: Colors.transparent,
   );
 
+  // Material's Android typography names Roboto; on Linux that resolves to the distro's unhinted
+  // build, so Latin text comes out softer than the system's hinted UI fonts. Prefer the system
+  // Noto Sans for Latin and Noto CJK for Chinese (no font is bundled; missing families fall back
+  // through fontconfig). Android/HarmonyOS keep Roboto.
+  final linuxFonts = Native.isLinux;
   final textTheme = Typography.material2021(platform: TargetPlatform.android).black.apply(
+    fontFamily: linuxFonts ? 'Noto Sans' : null,
+    fontFamilyFallback: linuxFonts ? const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'] : null,
     bodyColor: scheme.onSurface,
     displayColor: scheme.onSurface,
   );
@@ -179,7 +187,7 @@ ThemeData infTheme(Brightness brightness, AccentTheme accent, [InfLook look = In
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: dark ? darkPalette.snackBar : const Color(0xFF2B2B33),
-      contentTextStyle: const TextStyle(color: Colors.white, fontSize: 14),
+      contentTextStyle: textTheme.bodyMedium?.copyWith(color: Colors.white, fontSize: 14),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
     ),

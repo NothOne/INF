@@ -78,10 +78,17 @@ jobs:
       contents: read
       packages: read
 
+  linux:
+    needs: check-version
+    uses: ./.github/workflows/build-linux.yml
+    permissions:
+      contents: read
+
   publish:
-    needs: [check-version, apk, hap]
-    # A failed HAP must not block the APK release: the HarmonyOS image is a
-    # GHCR pull that can be unavailable, and the APK is the one that installs.
+    needs: [check-version, apk, hap, linux]
+    # A failed HAP or Linux build must not block the APK release: the HarmonyOS
+    # image is a GHCR pull that can be unavailable, and the APK is the one that
+    # installs. Linux assets are uploaded when the linux job succeeded.
     if: ${{ always() && needs.check-version.result == 'success' && needs.apk.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -156,6 +163,30 @@ jobs:
               echo "- **鸿蒙**：\`INF-$VERSION-unsigned.hap\`，未签名，需要在 DevEco Studio 里自行签名后安装。"
             else
               echo "- **鸿蒙**：这次构建失败，没有 HAP。"
+            fi
+            ANY_LINUX=0
+            for arch in x64 arm64; do
+              LINE=""
+              if [ -f "dist/INF-$VERSION-linux-$arch.deb" ]; then
+                LINE="\`INF-$VERSION-linux-$arch.deb\`（Ubuntu 24.04+ / Mint 22.x，需 WebKitGTK 4.1）"
+              fi
+              if [ -f "dist/INF-$VERSION-linux-$arch.AppImage" ]; then
+                LINE="${LINE:+$LINE、}\`INF-$VERSION-linux-$arch.AppImage\`（便携包，无 FUSE 时加 \`--appimage-extract-and-run\`）"
+              fi
+              if [ -f "dist/INF-$VERSION-linux-$arch.rpm" ]; then
+                LINE="${LINE:+$LINE、}\`INF-$VERSION-linux-$arch.rpm\`（Fedora 40+）"
+              fi
+              if [ -n "$LINE" ]; then
+                ANY_LINUX=1
+                if [ "$arch" = "arm64" ]; then
+                  echo "- **Linux（ARM64）**：$LINE。"
+                else
+                  echo "- **Linux（x64）**：$LINE。"
+                fi
+              fi
+            done
+            if [ "$ANY_LINUX" = "0" ]; then
+              echo "- **Linux**：这次构建失败，没有 Linux 包。"
             fi
             echo
             echo "校验值："

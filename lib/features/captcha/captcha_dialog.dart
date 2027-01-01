@@ -2,10 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/session.dart';
-import '../../core/widgets/web_view.dart';
+import '../../core/widgets/inf_webview.dart';
 
 /// Weibo's own captcha step, as m.weibo.cn runs it when a write answers `error_type: captcha`:
 /// its validate loader shows the NetEase Yidun puzzle, and the fields it hands back are added to
@@ -63,8 +62,8 @@ class _CaptchaDialog extends StatefulWidget {
 }
 
 class _CaptchaDialogState extends State<_CaptchaDialog> {
-  late final WebViewController _web = WebViewController()
-    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+  late final InfWebViewController _web = InfWebViewController()
+    ..setJavaScriptMode(InfJavaScriptMode.unrestricted)
     ..setBackgroundColor(Colors.transparent)
     ..addJavaScriptChannel('INFCaptcha', onMessageReceived: _onMessage);
 
@@ -80,7 +79,7 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
   String? _error;
   bool _done = false;
 
-  void _onMessage(JavaScriptMessage message) {
+  void _onMessage(InfJavaScriptMessage message) {
     if (_done || !mounted) return;
     final decoded = jsonDecode(message.message);
     if (decoded is! Map) return;

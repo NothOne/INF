@@ -879,6 +879,7 @@ class VaultStorage {
     try {
       final dir = await _directoryProvider();
       await dir.create(recursive: true);
+      await _restrict(dir, '700');
       _file = File('${dir.path}/session_vault.json');
       return _file;
     } catch (_) {
@@ -910,8 +911,18 @@ class VaultStorage {
         final tmp = File('${file.path}.tmp');
         await tmp.writeAsString(text, flush: true);
         await tmp.rename(file.path);
+        await _restrict(file, '600');
       } catch (_) {}
     });
+  }
+
+  /// Desktop home directories are usually world-readable; the vault holds the account cookies,
+  /// so keep it private like Android's per-app sandbox. Android/OHOS already isolate the directory.
+  Future<void> _restrict(FileSystemEntity entity, String mode) async {
+    if (!Platform.isLinux) return;
+    try {
+      await Process.run('chmod', [mode, entity.path]);
+    } catch (_) {}
   }
 
   Future<void> flush() => _writes;

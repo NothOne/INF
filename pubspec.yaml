@@ -24,6 +24,15 @@ dependencies:
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
 
+  # Linux desktop backends. fvp is vendored with only its Linux platform so the Android and
+  # HarmonyOS builds keep their own video/webview implementations untouched; the WebView side is
+  # WebKitGTK via webview_all_linux (only declared for Linux, so mobile plugins ignore it).
+  fvp:
+    path: third_party/fvp
+  webview_all_linux:
+    path: third_party/webview_all_linux
+  webview_platform_interface: ^1.5.7
+
   # HarmonyOS NEXT implementations of the plugins above, from the OpenHarmony-Flutter ports.
   # Other platforms ignore them; build for ohos with the flutter_flutter fork (see README).
   #

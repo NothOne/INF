@@ -305,6 +305,11 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           label: '搜索微博',
           run: () async => openUserSearch(context, uid: user.id, name: user.screenName),
         ),
+        StatusAction(
+          icon: Icons.date_range_rounded,
+          label: '按时间查看',
+          run: () async => openUserTime(context, uid: user.id, name: user.screenName),
+        ),
         if (!isSelf)
           StatusAction(
             icon: Icons.person_off_outlined,
