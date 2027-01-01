@@ -105,8 +105,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   bool _occluding = false;
 
   bool get _wantHdrImage =>
-      Prefs.instance.hdrDisplay && !Native.isOhos && (Native.sdkInt ?? 0) >= 34;
-  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && !Native.isOhos;
+      Prefs.instance.hdrDisplay && Native.isAndroid && (Native.sdkInt ?? 0) >= 34;
+  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && Native.isAndroid;
   final Map<int, String> _hdrPaths = {};
   final Set<int> _probingHdr = {};
   bool _hdrHeld = false;

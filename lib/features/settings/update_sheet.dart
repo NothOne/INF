@@ -174,14 +174,16 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     _probeCachedApk();
   }
 
+  bool get _browserOnly => Native.isOhos || Native.isLinux || Native.isApple;
+
   Future<void> _probeCachedApk() async {
-    if (Native.isOhos || Native.isLinux) return;
+    if (_browserOnly) return;
     final path = await _checker.cachedApkPath();
     if (mounted && path != null) setState(() => _cachedPath = path);
   }
 
   Future<void> _startDownload() async {
-    if (Native.isLinux) return;
+    if (_browserOnly) return;
     setState(() => _installNotice = null);
     final existing = _checker.downloadedApkPath ?? _cachedPath;
     if (existing != null) {
@@ -285,8 +287,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
         );
         final maxNotesHeight = MediaQuery.sizeOf(context).height * 0.36;
         final readyPath = _checker.downloadedApkPath ?? _cachedPath;
-        final isReady =
-            !Native.isOhos && !Native.isLinux && (_checker.downloadPhase == DownloadPhase.ready || readyPath != null);
+        final isReady = !_browserOnly && (_checker.downloadPhase == DownloadPhase.ready || readyPath != null);
         final downloadFailed = _checker.downloadPhase == DownloadPhase.failed;
         final progress = _checker.downloadProgress;
 
@@ -469,8 +470,17 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                     style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
+                if (Native.isApple) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    Native.isMacOS
+                        ? 'macOS 版请前往 Release 页面查看新版本；应用内暂不支持自动更新。'
+                        : 'iOS 版请前往 Release 页面查看新版本并自行重新签名安装；应用内暂不支持自动更新。',
+                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
                 const SizedBox(height: 16),
-                if (Native.isOhos || Native.isLinux) ...[
+                if (_browserOnly) ...[
                   FilledButton(
                     onPressed: () => _openInBrowser(release),
                     child: const Text('在浏览器打开'),

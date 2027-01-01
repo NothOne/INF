@@ -919,7 +919,7 @@ class VaultStorage {
   /// Desktop home directories are usually world-readable; the vault holds the account cookies,
   /// so keep it private like Android's per-app sandbox. Android/OHOS already isolate the directory.
   Future<void> _restrict(FileSystemEntity entity, String mode) async {
-    if (!Platform.isLinux) return;
+    if (!Platform.isLinux && !Platform.isMacOS) return;
     try {
       await Process.run('chmod', [mode, entity.path]);
     } catch (_) {}

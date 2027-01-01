@@ -205,11 +205,12 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
     final text = Theme.of(context).textTheme;
     final state = _status?.state;
     final expired = state == QrLoginState.failed;
+    final scanOnly = Native.isLinux || Native.isMacOS;
     final caption = switch (state) {
       QrLoginState.scanned => '已扫描，请在微博 App 中点「允许登录」',
       QrLoginState.failed => _status?.message ?? '二维码已失效',
       QrLoginState.confirmed => '正在完成登录…',
-      _ => Native.isLinux ? '用已登录的微博 App 扫一扫' : '用微博 App 扫一扫，或直接在本机微博 App 中确认',
+      _ => scanOnly ? '用已登录的微博 App 扫一扫' : '用微博 App 扫一扫，或直接在本机微博 App 中确认',
     };
     return Material(
       color: InfChrome.of(context).fill(scheme, scheme.surfaceContainerLow, 1),
@@ -243,8 +244,8 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
               ),
             ),
             const SizedBox(height: 14),
-            // Linux has no Weibo app to hand the confirmation link to; the phone scan still works.
-            if (!Native.isLinux || expired || _error != null)
+            // Desktop builds have no Weibo app to hand the confirmation link to; phone scan still works.
+            if (!scanOnly || expired || _error != null)
               SizedBox(
                 width: double.infinity,
                 child: expired || _error != null

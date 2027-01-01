@@ -43,7 +43,7 @@ class SettingsInteractionPage extends StatelessWidget {
                 HapticLevel.off => '完全不震动',
               },
             ),
-            if (!Native.isOhos) ...[
+            if (Native.isAndroid) ...[
               ListTile(
                 title: const Text('微博链接默认打开'),
                 subtitle: const Text('前往系统「默认打开」勾选微博域名，之后点微博链接直接用 INF 打开'),

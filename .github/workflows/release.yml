@@ -84,11 +84,17 @@ jobs:
     permissions:
       contents: read
 
+  apple:
+    needs: check-version
+    uses: ./.github/workflows/build-apple.yml
+    permissions:
+      contents: read
+
   publish:
-    needs: [check-version, apk, hap, linux]
-    # A failed HAP or Linux build must not block the APK release: the HarmonyOS
-    # image is a GHCR pull that can be unavailable, and the APK is the one that
-    # installs. Linux assets are uploaded when the linux job succeeded.
+    needs: [check-version, apk, hap, linux, apple]
+    # A failed HAP, Linux or Apple build must not block the APK release: the
+    # HarmonyOS image is a GHCR pull that can be unavailable, and the APK is the
+    # one that installs. Other platform assets are uploaded when their jobs succeed.
     if: ${{ always() && needs.check-version.result == 'success' && needs.apk.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -187,6 +193,16 @@ jobs:
             done
             if [ "$ANY_LINUX" = "0" ]; then
               echo "- **Linux**：这次构建失败，没有 Linux 包。"
+            fi
+            if [ -n "$(ls dist/*.dmg 2>/dev/null)" ]; then
+              echo "- **macOS**：\`INF-$VERSION-macos-universal.dmg\`（Universal，未公证，首次打开若被拦截请右键打开或执行 \`xattr -cr /Applications/INF.app\`）。"
+            else
+              echo "- **macOS**：这次构建失败，没有 macOS 包。"
+            fi
+            if [ -n "$(ls dist/*.ipa 2>/dev/null)" ]; then
+              echo "- **iOS**：\`INF-$VERSION-ios-unsigned.ipa\`，未签名，需通过 AltStore / SideStore / Sideloadly / Xcode 自行签名侧载。"
+            else
+              echo "- **iOS**：这次构建失败，没有 iOS 包。"
             fi
             echo
             echo "校验值："
