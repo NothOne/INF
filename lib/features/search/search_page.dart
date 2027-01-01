@@ -539,7 +539,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
             ),
             onTap: () {
               _focus.unfocus();
-              openUser(context, user.id);
+              openUser(context, user.id, seed: user);
             },
           ),
         for (final word in words)
@@ -700,7 +700,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
             following: RelationStore.instance.following(user),
             busy: _followBusy.contains(user.id),
             onToggleFollow: () => _toggleFollow(user),
-            onTap: () => openUser(context, user.id),
+            onTap: () => openUser(context, user.id, seed: user),
           );
         },
       ),

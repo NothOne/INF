@@ -610,6 +610,8 @@ class _LiveRoomPageState extends State<LiveRoomPage> with WidgetsBindingObserver
   Future<void> _showDanmakuSettingsSheet() async {
     await showActionSheet<void>(
       context: context,
+      // Solid in every style: frosted sheets over a live video surface re-render the backdrop every frame.
+      frosted: false,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final scheme = Theme.of(context).colorScheme;
@@ -953,6 +955,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with WidgetsBindingObserver
     if (room == null || room.qualities.length <= 1) return;
     await showActionSheet<void>(
       context: context,
+      frosted: false,
       builder: (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -982,6 +985,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with WidgetsBindingObserver
     const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
     await showActionSheet<void>(
       context: context,
+      frosted: false,
       builder: (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1230,6 +1234,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with WidgetsBindingObserver
     await showActionSheet<void>(
       context: context,
       isScrollControlled: true,
+      frosted: false,
       builder: (sheetContext) {
         final height = MediaQuery.sizeOf(sheetContext).height * 0.68;
         final scheme = Theme.of(sheetContext).colorScheme;
@@ -1304,6 +1309,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with WidgetsBindingObserver
 
     await showActionSheet<void>(
       context: context,
+      frosted: false,
       builder: (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [

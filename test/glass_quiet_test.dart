@@ -135,6 +135,38 @@ void main() {
     final selectedDecoration = selectedContainer.decoration as BoxDecoration;
     expect(selectedDecoration.color, Colors.white);
   });
+
+  testWidgets('slide route quiets the entering page while keeping the underlying page untouched', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    final homeProbe = GlobalKey();
+    final detailProbe = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: infTheme(Brightness.dark, AccentTheme.brand, const InfLook(VisualStyle.liquid)),
+        home: Scaffold(
+          body: SizedBox(key: homeProbe, width: 80, height: 40, child: const _GlassProbe()),
+        ),
+      ),
+    );
+    expect(GlassQuiet.of(homeProbe.currentContext!), isFalse);
+
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          body: SizedBox(key: detailProbe, width: 80, height: 40, child: const _GlassProbe()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(GlassQuiet.of(detailProbe.currentContext!), isTrue);
+    expect(GlassQuiet.of(homeProbe.currentContext!), isFalse);
+
+    await tester.pumpAndSettle();
+    expect(GlassQuiet.of(detailProbe.currentContext!), isFalse);
+  });
 }
 
 /// A glass surface drawn the way the liquid style draws one, so the test measures the real thing.

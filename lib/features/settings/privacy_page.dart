@@ -14,6 +14,8 @@ class SettingsPrivacyPage extends StatelessWidget {
     showActionSheet<void>(
       context: context,
       isScrollControlled: true,
+      // Solid in every style: tall scrollable list over a frosted sheet hurts scroll frame rate.
+      frosted: false,
       builder: (sheetContext) => AnimatedBuilder(
         animation: Prefs.instance.blockedNotifier,
         builder: (sheetContext, _) {

@@ -99,7 +99,7 @@ class _PeoplePagerListState extends State<PeoplePagerList> with AutomaticKeepAli
                   following: RelationStore.instance.following(user),
                   busy: _busy.contains(user.id),
                   onToggleFollow: isSelf ? null : () => _toggle(user),
-                  onTap: () => openUser(context, user.id),
+                  onTap: () => openUser(context, user.id, seed: user),
                 );
               },
             ),

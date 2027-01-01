@@ -47,6 +47,7 @@ class _SettingsStoragePageState extends State<SettingsStoragePage> {
   void _showCacheLimit(BuildContext context) {
     showActionSheet<void>(
       context: context,
+      frosted: false,
       builder: (sheetContext) => AnimatedBuilder(
         animation: Prefs.instance,
         builder: (sheetContext, _) {

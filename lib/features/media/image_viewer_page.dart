@@ -36,6 +36,7 @@ import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_menu_route.dart';
 import '../../core/widgets/viewer_hero.dart';
+import 'ohos_hdr_view.dart';
 import 'video_page.dart' show VideoSpeedBoostController, VideoSpeedBoostPill;
 
 class ImageViewerPage extends StatefulWidget {
@@ -106,8 +107,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
 
   bool get _wantHdrImage =>
       Prefs.instance.hdrDisplay &&
-      ((Native.isAndroid && (Native.sdkInt ?? 0) >= 34) || Native.isApple);
-  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && (Native.isAndroid || Native.isIOS);
+      ((Native.isAndroid && (Native.sdkInt ?? 0) >= 34) || Native.isOhos || Native.isApple);
+  bool get _wantHdrVideo =>
+      Prefs.instance.hdrDisplay && (Native.isAndroid || Native.isOhos || Native.isIOS);
   final Map<int, String> _hdrPaths = {};
   final Set<int> _probingHdr = {};
   bool _hdrHeld = false;
@@ -1182,7 +1184,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
 
     final showNativeHdr = widget.showHdr &&
         hdrPath != null &&
-        (Native.isAndroid || Native.isApple) &&
+        (Native.isAndroid || Native.isOhos || Native.isApple) &&
         !_livePlaying &&
         routeAnimation.isCompleted;
     final viewKeyStr = showNativeHdr ? 'hdr-$hdrPath-${fit.name}-$long' : null;
@@ -1291,21 +1293,18 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
               IgnorePointer(
                 // Keep the HDR view full-viewport and drive its destination rect from Dart so
                 // zoom, pan, long-image scroll, and dismiss drag keep HDR active without jitter.
-                // Android requires Hybrid Composition (`initExpensiveAndroidView`) so Gain Maps
-                // are not flattened through an SDR ImageReader texture.
-                child: Native.isIOS
-                    ? UiKitView(
+                // Android Hybrid Composition (`initExpensiveAndroidView`) and HarmonyOS HCPP
+                // (`RENDER_TYPE_DISPLAY`) bypass Flutter's SDR compositor surface so Gain Maps
+                // are not flattened.
+                child: Native.isOhos
+                    ? OhosHcppPlatformView(
                         key: ValueKey(viewKeyStr!),
                         viewType: 'app.inf.flutter/hdr_image',
-                        layoutDirection: TextDirection.ltr,
-                        creationParams: creationParams,
-                        creationParamsCodec: const StandardMessageCodec(),
-                        gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-                        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                        creationParams: creationParams!,
                         onPlatformViewCreated: (id) => _onHdrViewCreated(id, viewKeyStr),
                       )
-                    : Native.isMacOS
-                        ? AppKitView(
+                    : Native.isIOS
+                        ? UiKitView(
                             key: ValueKey(viewKeyStr!),
                             viewType: 'app.inf.flutter/hdr_image',
                             layoutDirection: TextDirection.ltr,
@@ -1315,30 +1314,41 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
                             hitTestBehavior: PlatformViewHitTestBehavior.transparent,
                             onPlatformViewCreated: (id) => _onHdrViewCreated(id, viewKeyStr),
                           )
-                        : PlatformViewLink(
-                            key: ValueKey(viewKeyStr!),
-                            viewType: 'app.inf.flutter/hdr_image',
-                            surfaceFactory: (context, controller) {
-                              return AndroidViewSurface(
-                                controller: controller as AndroidViewController,
-                                gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-                                hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-                              );
-                            },
-                            onCreatePlatformView: (params) {
-                              return PlatformViewsService.initExpensiveAndroidView(
-                                id: params.id,
+                        : Native.isMacOS
+                            ? AppKitView(
+                                key: ValueKey(viewKeyStr!),
                                 viewType: 'app.inf.flutter/hdr_image',
                                 layoutDirection: TextDirection.ltr,
                                 creationParams: creationParams,
                                 creationParamsCodec: const StandardMessageCodec(),
-                                onFocus: () => params.onFocusChanged(true),
+                                gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                                hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                                onPlatformViewCreated: (id) => _onHdrViewCreated(id, viewKeyStr),
                               )
-                                ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
-                                ..addOnPlatformViewCreatedListener((id) => _onHdrViewCreated(id, viewKeyStr))
-                                ..create();
-                            },
-                          ),
+                            : PlatformViewLink(
+                                key: ValueKey(viewKeyStr!),
+                                viewType: 'app.inf.flutter/hdr_image',
+                                surfaceFactory: (context, controller) {
+                                  return AndroidViewSurface(
+                                    controller: controller as AndroidViewController,
+                                    gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                                    hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                                  );
+                                },
+                                onCreatePlatformView: (params) {
+                                  return PlatformViewsService.initExpensiveAndroidView(
+                                    id: params.id,
+                                    viewType: 'app.inf.flutter/hdr_image',
+                                    layoutDirection: TextDirection.ltr,
+                                    creationParams: creationParams,
+                                    creationParamsCodec: const StandardMessageCodec(),
+                                    onFocus: () => params.onFocusChanged(true),
+                                  )
+                                    ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+                                    ..addOnPlatformViewCreatedListener((id) => _onHdrViewCreated(id, viewKeyStr))
+                                    ..create();
+                                },
+                              ),
               ),
             ],
           )
@@ -1817,7 +1827,15 @@ class _VideoSlideState extends State<_VideoSlide> with SingleTickerProviderState
           child: _ready && controller != null
               ? AspectRatio(
                   aspectRatio: controller.value.aspectRatio,
-                  child: VideoPlayer(controller),
+                  child: Native.isOhos && widget.active && _playingHdrStream
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            VideoPlayer(controller),
+                            OhosHdrVideoOverlay(controller: controller),
+                          ],
+                        )
+                      : VideoPlayer(controller),
                 )
               : cover,
         ),

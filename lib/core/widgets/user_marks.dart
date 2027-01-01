@@ -7,27 +7,29 @@ import 'inf_icons.dart';
 
 /// The ♂ / ♀ next to a screen name, in Weibo's own colours.
 class GenderMark extends StatelessWidget {
-  const GenderMark({super.key, required this.female});
+  const GenderMark({super.key, required this.female, this.size = 16});
 
   final bool female;
+  final double size;
 
   @override
-  Widget build(BuildContext context) => InfGenderGlyph(female: female, size: 16);
+  Widget build(BuildContext context) => InfGenderGlyph(female: female, size: size);
 }
 
 /// The V next to a screen name, in weibo.com's colour for the kind of verification.
 class VerifiedMark extends StatelessWidget {
-  const VerifiedMark({super.key, required this.badge});
+  const VerifiedMark({super.key, required this.badge, this.size = 17});
 
   final VerifiedBadge badge;
+  final double size;
 
   @override
-  Widget build(BuildContext context) => InfVerifiedGlyph(color: verifiedBadgeColor(badge), size: 17);
+  Widget build(BuildContext context) => InfVerifiedGlyph(color: verifiedBadgeColor(badge), size: size);
 }
 
 /// Offline vector membership badge (VIP / SVIP / VVIP + level) in the solid-cutout language.
 class VipMark extends StatelessWidget {
-  const VipMark({super.key, required this.vip, this.height = 15});
+  const VipMark({super.key, required this.vip, this.height = 14});
 
   final VipIcon vip;
   final double height;

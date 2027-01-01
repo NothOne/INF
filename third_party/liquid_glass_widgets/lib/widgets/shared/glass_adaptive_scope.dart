@@ -443,6 +443,7 @@ class GlassAdaptiveScope extends StatefulWidget {
     this.warmupPremiumThresholdMs = 20.0,
     this.warmupStandardThresholdMs = 28.0,
     this.frostStep = false,
+    this.resetToken = 0,
     this.onQualityChanged,
     this.onDiagnostic,
     this.debugLogDiagnostics = false,
@@ -459,6 +460,11 @@ class GlassAdaptiveScope extends StatefulWidget {
   /// Recovery takes the same two steps back. Glass without a frost looks the
   /// same in both premium steps.
   final bool frostStep;
+
+  /// Changing this value stops the current adapter, resets quality from
+  /// [initialQuality] or [maxQuality], and starts a fresh adapter without
+  /// remounting [child].
+  final int resetToken;
 
   /// The widget subtree that will have its glass quality automatically managed.
   final Widget child;
@@ -646,7 +652,9 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
     super.didUpdateWidget(oldWidget);
 
     // Recreate the adapter if configuration changed.
-    if (oldWidget.minQuality != widget.minQuality ||
+    final reset = oldWidget.resetToken != widget.resetToken;
+    if (reset ||
+        oldWidget.minQuality != widget.minQuality ||
         oldWidget.maxQuality != widget.maxQuality ||
         oldWidget.targetFrameMs != widget.targetFrameMs ||
         oldWidget.allowStepUp != widget.allowStepUp ||
@@ -655,10 +663,13 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
             widget.warmupStandardThresholdMs ||
         oldWidget.frostStep != widget.frostStep) {
       _adapter.stop();
-      // Mirror the same seeding logic as initState to avoid a one-frame flash.
-      _effectiveQuality = widget.initialQuality ??
-          GlassQualityAdapter.sessionSettledQuality ??
-          widget.maxQuality;
+      // When resetToken changes, ignore the session cache so premium can be
+      // retried; otherwise mirror initState to avoid a one-frame flash.
+      _effectiveQuality = reset
+          ? (widget.initialQuality ?? widget.maxQuality)
+          : (widget.initialQuality ??
+              GlassQualityAdapter.sessionSettledQuality ??
+              widget.maxQuality);
       _frostEnabled = true;
       _createAdapter();
       _adapter.start();

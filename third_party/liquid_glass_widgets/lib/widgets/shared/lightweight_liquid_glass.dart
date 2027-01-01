@@ -8,6 +8,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import '../../src/engine/internal/transform_tracking_repaint_boundary_mixin.dart';
+import '../../src/renderer/glass_backdrop_group.dart';
+import '../../src/renderer/glass_backdrop_group_boundary.dart';
 import '../../src/renderer/liquid_glass_renderer.dart';
 import '../../theme/glass_theme.dart';
 
@@ -469,6 +471,7 @@ class _LightweightLiquidGlassState extends State<LightweightLiquidGlass>
     // instead of the full glass effect — visually identical to the old fallback
     // but with a stable Element identity.
 
+    final backdropKey = GlassBackdropGroup.keyOf(context);
     final Widget effect = _LightweightGlassEffect(
       shader: shader,
       settings: settings,
@@ -480,6 +483,8 @@ class _LightweightLiquidGlassState extends State<LightweightLiquidGlass>
       backdropLuma: backdropLuma,
       backgroundImage: _backgroundImage,
       backgroundKey: widget.backgroundKey,
+      backdropKey: backdropKey,
+      sharedBackdrop: backdropKey != null,
       child: widget.child,
     );
 
@@ -511,6 +516,8 @@ class _LightweightGlassEffect extends SingleChildRenderObjectWidget {
     required this.backdropLuma,
     this.backgroundImage,
     this.backgroundKey,
+    this.backdropKey,
+    this.sharedBackdrop = false,
     required super.child,
   });
 
@@ -524,6 +531,8 @@ class _LightweightGlassEffect extends SingleChildRenderObjectWidget {
   final double backdropLuma;
   final ui.Image? backgroundImage;
   final GlobalKey? backgroundKey;
+  final BackdropKey? backdropKey;
+  final bool sharedBackdrop;
 
   @override
   RenderObject createRenderObject(BuildContext context) {
@@ -538,6 +547,8 @@ class _LightweightGlassEffect extends SingleChildRenderObjectWidget {
       backdropLuma: backdropLuma,
       backgroundImage: backgroundImage,
       backgroundKey: backgroundKey,
+      backdropKey: backdropKey,
+      sharedBackdrop: sharedBackdrop,
     );
   }
 
@@ -556,7 +567,9 @@ class _LightweightGlassEffect extends SingleChildRenderObjectWidget {
       ..indicatorWeight = indicatorWeight
       ..backdropLuma = backdropLuma
       ..backgroundImage = backgroundImage
-      ..backgroundKey = backgroundKey;
+      ..backgroundKey = backgroundKey
+      ..backdropKey = backdropKey
+      ..sharedBackdrop = sharedBackdrop;
   }
 }
 
@@ -573,6 +586,8 @@ class _RenderLightweightGlass extends RenderProxyBox
     required double backdropLuma,
     ui.Image? backgroundImage,
     GlobalKey? backgroundKey,
+    BackdropKey? backdropKey,
+    bool sharedBackdrop = false,
   })  : _shader = shader,
         _settings = settings,
         _shape = shape,
@@ -583,6 +598,8 @@ class _RenderLightweightGlass extends RenderProxyBox
         _backdropLuma = backdropLuma,
         _backgroundImage = backgroundImage,
         _backgroundKey = backgroundKey,
+        _backdropKey = backdropKey,
+        _sharedBackdrop = sharedBackdrop,
         _cachedLightCos = math.cos(settings.lightAngle),
         _cachedLightSin = -math.sin(settings.lightAngle);
 
@@ -698,6 +715,59 @@ class _RenderLightweightGlass extends RenderProxyBox
     markNeedsPaint();
   }
 
+  BackdropKey? _backdropKey;
+  BackdropKey? get backdropKey => _backdropKey;
+  set backdropKey(BackdropKey? value) {
+    if (_backdropKey == value) return;
+    _backdropKey = value;
+    markNeedsPaint();
+  }
+
+  bool _sharedBackdrop;
+  bool get sharedBackdrop => _sharedBackdrop;
+  set sharedBackdrop(bool value) {
+    if (_sharedBackdrop == value) return;
+    _sharedBackdrop = value;
+    markNeedsPaint();
+  }
+
+  RenderGlassBackdropGroupBoundary? _group;
+  final LayerHandle<BackdropFilterLayer> _blurLayerHandle =
+      LayerHandle<BackdropFilterLayer>();
+
+  bool _resolveSharing() {
+    final group = _sharedBackdrop && _backdropKey != null
+        ? enclosingBackdropGroup(this)
+        : null;
+    if (!identical(group, _group)) {
+      _group?.leave(this);
+      _group = group;
+    }
+    group?.join(this);
+    return group != null && group.memberCount >= 2;
+  }
+
+  void _leaveGroup() {
+    _group?.leave(this);
+    _group = null;
+  }
+
+  @override
+  void detach() {
+    _leaveGroup();
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    // Clear filter reference before nulling the handle to break the GPU
+    // retention chain during isolate shutdown (matches RenderLiquidGlassLayer).
+    _blurLayerHandle.layer?.filter = ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0);
+    _blurLayerHandle.layer = null;
+    _cachedBlurFilter = null;
+    super.dispose();
+  }
+
   // ── Cached light direction (Task 1.3) ─────────────────────────────────────
   // Matches the caching pattern in LiquidGlassRenderObject._cachedLightDir.
   // Avoids recomputing cos/sin on every _updateShaderUniforms call.
@@ -766,9 +836,15 @@ class _RenderLightweightGlass extends RenderProxyBox
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (child == null) return;
+    if (child == null) {
+      _blurLayerHandle.layer = null;
+      _leaveGroup();
+      return;
+    }
 
     if (_shader == null) {
+      _blurLayerHandle.layer = null;
+      _leaveGroup();
       final paint = Paint()
         ..color = _settings.effectiveGlassColor.withValues(alpha: 0.15);
       context.canvas.drawRect(offset & size, paint);
@@ -791,15 +867,21 @@ class _RenderLightweightGlass extends RenderProxyBox
         blurSigma,
         _settings.effectiveSaturation,
       );
+      final shared = _resolveSharing();
+      final blurLayer = (_blurLayerHandle.layer ??= BackdropFilterLayer())
+        ..backdropKey = shared ? _backdropKey : null
+        ..filter = filter;
 
       context.pushLayer(
-        BackdropFilterLayer(filter: filter),
+        blurLayer,
         (context, offset) {
           _paintGlassContent(context, offset);
         },
         offset,
       );
     } else {
+      _blurLayerHandle.layer = null;
+      _leaveGroup();
       _paintGlassContent(context, offset);
     }
   }

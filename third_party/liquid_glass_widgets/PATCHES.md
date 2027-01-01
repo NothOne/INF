@@ -26,13 +26,29 @@ Re-exports `src/renderer/glass_frost_budget.dart` (`GlassFrostBudget`) alongside
 `GlassBackdropGroup` so INF's `CoveredSnapshot` can pause the expensive two-pass frost blur during
 route transitions without changing `GlassQuality` or tearing down `RenderLiquidGlassLayer`s.
 
-### `lib/widgets/shared/glass_adaptive_scope.dart` — non-remounting quality cap
+### `lib/widgets/shared/glass_adaptive_scope.dart` — non-remounting quality cap & adapter reset
 
 Adds `GlassQualityCap`, a fixed-tree-shape wrapper around `_InheritedAdaptiveQuality` that caps the
 inherited `GlassQuality` downward while `maxQuality != null` and forwards the ancestor scope
 unchanged when `maxQuality == null`. Used by INF's `GlassDuring` so toggling a temporary quality
 cap during route transitions or tab switches never changes the widget tree shape or unmounts
 stateful pages below it.
+
+Also adds `resetToken` to `GlassAdaptiveScope`: changing it stops the current adapter, resets
+`_effectiveQuality` from `initialQuality ?? maxQuality` (bypassing the session cache so premium can
+be retried), and starts a fresh adapter without remounting the child `Navigator` subtree.
+
+### `lib/widgets/shared/lightweight_liquid_glass.dart` — `GlassBackdropGroup` sharing & layer reuse
+
+Reuses a `LayerHandle<BackdropFilterLayer>` across paints (clearing its filter before nulling in
+`dispose()`, matching `RenderLiquidGlassLayer`) and joins the enclosing `GlassBackdropGroup` via
+`GlassBackdropGroup.keyOf(context)` / `enclosingBackdropGroup(this)` so standard-tier glass widgets
+share a single Impeller backdrop read instead of copying the full screen per widget.
+
+### `lib/widgets/overlays/glass_sheet.dart` — default quality matches doc comment
+
+Changes `fallback: GlassQuality.premium` to `fallback: GlassQuality.standard` in `_GlassSheetState.build`
+to match the `quality` field doc comment (`Defaults to GlassQuality.standard`).
 
 ### `lib/widgets/surfaces/glass_vertical_bar.dart`, `lib/widgets/surfaces/glass_tab_bar.dart` & `lib/src/widgets/surfaces/tab_bar_vertical_layout.dart` — unified vertical rail
 

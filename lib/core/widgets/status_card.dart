@@ -451,7 +451,7 @@ class _Header extends StatelessWidget {
                         ),
                         if (author.vip != null) ...[
                           const SizedBox(width: 5),
-                          VipMark(vip: author.vip!, height: 14),
+                          VipMark(vip: author.vip!, height: 13.5),
                         ],
                       ],
                     ),
@@ -519,7 +519,7 @@ class _VisibilityPill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(visibilityIcon(PostVisibility.fromCode(status.visibleType)), size: 12, color: fg),
+            Icon(visibilityIcon(PostVisibility.fromCode(status.visibleType)), size: 13, color: fg),
             const SizedBox(width: 3),
             Text(
               label,

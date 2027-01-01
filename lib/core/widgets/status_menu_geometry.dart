@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
+
+import '../motion.dart';
 
 /// Where a post's menu sits and how it travels, shared by all three styles so the gesture is the
 /// same whichever material the menu is made of.
@@ -29,14 +32,15 @@ class StatusMenuGeometry {
     required Size menu,
   }) {
     final width = math.min(menu.width, screen.width - 32);
+    final height = math.min(menu.height, screen.height - safe.top - safe.bottom - 24);
     final left = (screen.width - width) / 2;
     final top = math.max(
       safe.top + 12,
-      (screen.height - menu.height) / 2,
+      (screen.height - height) / 2,
     );
     return StatusMenuGeometry._(
       origin: origin,
-      target: Rect.fromLTWH(left, top, width, menu.height),
+      target: Rect.fromLTWH(left, top, width, height),
     );
   }
 
@@ -92,23 +96,21 @@ class StatusMenuGeometry {
     );
   }
 
+  static const _openSeconds = 0.45;
+  static const _cornersDelay = 0.07;
+  static const _cornerDuration = _openSeconds - _cornersDelay;
+
+  static final _openSim = SpringSimulation(InfMotion.popupOpenSpring, 0, 1, 0);
+  static final _openResidual = 1 - _openSim.x(_openSeconds);
+
+  static final _cornerSim = SpringSimulation(InfMotion.popupCornerSpring, 1, 0, 0);
+  static final _cornerResidual = _cornerSim.x(_cornerDuration);
+
   /// The held widget, in global coordinates: the menu grows out of and returns into this.
   final Rect origin;
 
   /// Where the menu rests.
   final Rect target;
-
-  /// The menu's rectangle at [t], 0 at the held widget and 1 at rest.
-  ///
-  /// Interpolated as a rectangle so the growth reads as the card opening into the menu rather than
-  /// a panel fading in over it. The corner radius travels with it: the menu is a rounded card, the
-  /// widget it comes from may be a card of any shape.
-  ///
-  /// It only ever grows. A plain `lerp` from the held card would run backwards whenever the card is
-  /// the wider of the two — a post spans the screen and the menu is 268 wide, so the menu opened by
-  /// shrinking out of the card instead of growing inside it. The start is held to the target's size
-  /// at most, shrunk about its own centre so it still comes from the card that was held.
-  Rect rectAt(double t) => Rect.lerp(_start, target, _ease(t))!;
 
   /// The largest rectangle at [origin] that is no bigger than [target], centred on origin's centre.
   Rect get _start => Rect.fromCenter(
@@ -117,12 +119,121 @@ class StatusMenuGeometry {
         height: math.min(origin.height, target.height),
       );
 
-  double radiusAt(double t, {required double from, required double to}) =>
-      lerpDouble(from, to, _ease(t))!;
+  static double _openProgress(double t) {
+    final clamped = t.clamp(0.0, 1.0);
+    if (clamped == 0) return 0;
+    if (clamped == 1) return 1;
+    return _openSim.x(clamped * _openSeconds) + _openResidual * clamped;
+  }
 
-  /// Rises to the target with a curve that starts slowly, so the card is seen to open before the
-  /// menu arrives — the same reasoning as the container transform that opens a page.
-  static double _ease(double t) => Curves.easeInOutCubicEmphasized.transform(t.clamp(0.0, 1.0));
+  /// The menu's rectangle at [t], 0 at the held widget and 1 at rest.
+  ///
+  /// Opening uses a spring with residual correction so `t == 0` matches [_start] and `t == 1`
+  /// lands strictly on [target], plus a brief vertical dip toward the resting card. Closing uses a
+  /// monotonic curve so the panel tucks cleanly back into its origin without bouncing outward.
+  Rect rectAt(double t, {bool closing = false}) {
+    final clamped = t.clamp(0.0, 1.0);
+    if (clamped == 0) return _start;
+    if (clamped == 1) return target;
+    if (closing) {
+      return Rect.lerp(_start, target, Curves.easeInOutCubic.transform(clamped))!;
+    }
+    final progress = _openProgress(clamped);
+    final lerped = Rect.lerp(_start, target, progress)!;
+    var rect = Rect.fromCenter(
+      center: lerped.center,
+      width: math.max(0.0, lerped.width),
+      height: math.max(0.0, lerped.height),
+    );
+
+    final toCard = target.center.dy - _start.center.dy;
+    final distance = toCard.abs();
+    if (distance > 1) {
+      final dipFade = 1 - Curves.easeIn.transform(((clamped - 0.8) / 0.2).clamp(0.0, 1.0));
+      final dip = toCard.sign *
+          (math.min(1.0, distance / 30.0) * 12.0 + 0.06 * distance) *
+          InfMotion.riseAndFall(clamped * _openSeconds, 0.098, 3.3) *
+          dipFade;
+      rect = rect.shift(Offset(0, dip));
+    }
+    return rect;
+  }
+
+  /// The panel's corner radius at [t], starting at [from] and ending strictly at [to].
+  ///
+  /// While opening, the corner briefly lingers near a rounder capsule radius during the first
+  /// `_cornersDelay` seconds before springing down to [to].
+  double radiusAt(double t, {required double from, required double to, bool closing = false}) {
+    final clamped = t.clamp(0.0, 1.0);
+    if (closing) {
+      return lerpDouble(from, to, Curves.easeInOutCubic.transform(clamped))!;
+    }
+    if (clamped == 0) return from;
+    if (clamped == 1) return to;
+
+    final elapsed = clamped * _openSeconds;
+    final currentRect = rectAt(clamped);
+    final maxRadius = math.max(0.0, currentRect.shortestSide / 2);
+    final capsuleBoost = math.min(12.0, target.width * 0.06);
+    final peakRadius = math.min(maxRadius, math.max(from, to + capsuleBoost));
+    if (elapsed <= _cornersDelay) {
+      final phase = Curves.easeOut.transform((elapsed / _cornersDelay).clamp(0.0, 1.0));
+      return lerpDouble(from, peakRadius, phase)!.clamp(0.0, maxRadius);
+    }
+    final cornerT = ((elapsed - _cornersDelay) / _cornerDuration).clamp(0.0, 1.0);
+    final remaining = _cornerSim.x(cornerT * _cornerDuration) - _cornerResidual * cornerT;
+    return (to + (peakRadius - to) * remaining).clamp(0.0, maxRadius);
+  }
+
+  /// Inner row opacity at [t]. Applied only inside the menu surface, never above a glass layer.
+  static double contentRevealAt(double t, {required bool closing}) {
+    final clamped = t.clamp(0.0, 1.0);
+    if (!closing) return _openProgress(clamped).clamp(0.0, 1.0);
+    final dismissFraction = 1 - clamped;
+    return 1 - Curves.easeOut.transform((dismissFraction / 0.30).clamp(0.0, 1.0));
+  }
+
+  /// Inner row blur sigma at [t]. Resolves to exact 0 at rest and once faded out on dismiss.
+  static double contentBlurAt(double t, {required bool closing}) {
+    final clamped = t.clamp(0.0, 1.0);
+    final reveal = contentRevealAt(clamped, closing: closing);
+    if (!closing) {
+      if (clamped >= 1.0) return 0.0;
+      final base = 4.0 * (1 - reveal);
+      final bump = 1.9 * InfMotion.riseAndFall(clamped * _openSeconds, 0.069, 2.1);
+      final sigma = math.sqrt(base * base + bump * bump);
+      return sigma < 0.1 ? 0.0 : sigma;
+    }
+    if (reveal <= 0.0) return 0.0;
+    final sigma = 6.0 * (1 - reveal);
+    return sigma < 0.1 ? 0.0 : sigma;
+  }
+
+  /// Opacity of the captured source-button snapshot drawn inside the morphing panel.
+  ///
+  /// On open it fades out across the first 28% so the button yields quickly to the menu rows. On
+  /// close it re-emerges smoothly across the first 75% of the dismiss so the glyph is crisp before
+  /// handing back to the real button underneath.
+  static double sourceOpacityAt(double t, {required bool closing}) {
+    final clamped = t.clamp(0.0, 1.0);
+    if (!closing) {
+      return 1.0 - (clamped / 0.28).clamp(0.0, 1.0);
+    }
+    final d = 1.0 - clamped;
+    return lerpDouble(
+      0.0,
+      1.0,
+      const Cubic(0.25, 0.1, 0.25, 1.0).transform((d / 0.75).clamp(0.0, 1.0)),
+    )!;
+  }
+
+  /// Blur sigma of the captured source-button snapshot drawn inside the morphing panel.
+  static double sourceBlurAt(double t, {required bool closing}) {
+    final opacity = sourceOpacityAt(t, closing: closing);
+    if (opacity <= 0.001) return 0.0;
+    final sigma = (closing ? 3.0 : 4.0) * (1.0 - opacity);
+    return sigma < 0.1 ? 0.0 : sigma;
+  }
 
   /// How far through its travel the menu is when it is drawn at [t], for a style that also fades
   /// or blurs: zero where the menu is invisible, one where it rests.

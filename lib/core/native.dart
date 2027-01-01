@@ -372,10 +372,13 @@ class Native {
     } catch (_) {}
   }
 
-  /// Whether this device/display supports HDR rendering (Android 8+ `display.isHdr`,
-  /// iOS EDR headroom, macOS XDR/EDR screen). HarmonyOS, Linux and Windows currently report false.
+  static bool get _supportsHdr => isAndroid || isOhos || isApple;
+
+  /// Whether this device/display supports HDR rendering (Android 8+ `display.isHdr`, HarmonyOS
+  /// `display.hdrFormats`, iOS EDR headroom, macOS XDR/EDR screen). Linux and Windows currently
+  /// report false.
   static Future<bool> isHdrSupported() async {
-    if (!isAndroid && !isApple) return false;
+    if (!_supportsHdr) return false;
     try {
       return await _channel
               .invokeMethod<bool>('isHdrSupported')
@@ -386,10 +389,10 @@ class Native {
     }
   }
 
-  /// Whether the cached file at [path] carries an HDR Gain Map readable by Android 14+ ImageDecoder
-  /// or Apple ImageIO (iOS 17+ / macOS 14+).
+  /// Whether the cached file at [path] carries an HDR Gain Map readable by Android 14+ ImageDecoder,
+  /// HarmonyOS `image.ImageSource.getImageInfo().isHdr`, or Apple ImageIO (iOS 17+ / macOS 14+).
   static Future<bool> hasHdrGainmap(String path) async {
-    if ((!isAndroid && !isApple) || path.isEmpty) return false;
+    if (!_supportsHdr || path.isEmpty) return false;
     try {
       return await _channel
               .invokeMethod<bool>('hasHdrGainmap', {'path': path})
@@ -403,18 +406,19 @@ class Native {
   static final Set<Object> _hdrHolders = <Object>{};
   static bool _hdrWindowActive = false;
 
-  /// Requests `COLOR_MODE_HDR` for the window while [owner] is visible. Reference-counted so
-  /// nested full-screen viewers (e.g. `VideoPage` pushed over `ImageViewerPage`) never drop HDR
-  /// until the last holder releases it.
+  /// Requests HDR window color mode (`COLOR_MODE_HDR` on Android, `WIDE_GAMUT` on HarmonyOS)
+  /// while [owner] is visible. Reference-counted so nested full-screen viewers (e.g. `VideoPage`
+  /// pushed over `ImageViewerPage`) never drop HDR until the last holder releases it.
+  /// Apple platforms manage EDR headroom per layer automatically in Core Animation.
   static Future<void> acquireHdr(Object owner) async {
-    if (!Platform.isAndroid) return;
+    if (!isAndroid && !isOhos) return;
     _hdrHolders.add(owner);
     if (_hdrWindowActive) return;
     _hdrWindowActive = true;
     await _setHdrMode(true);
   }
 
-  /// Releases [owner]'s hold on `COLOR_MODE_HDR`, restoring `COLOR_MODE_DEFAULT` once none remain.
+  /// Releases [owner]'s hold on HDR window mode, restoring the default color space once none remain.
   static Future<void> releaseHdr(Object owner) async {
     if (!_hdrHolders.remove(owner)) return;
     if (_hdrHolders.isNotEmpty || !_hdrWindowActive) return;

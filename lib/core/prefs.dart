@@ -543,8 +543,8 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Enable HDR image/video display in full-screen viewers on supported Android devices.
-  /// Off by default; enabling checks hardware/system support first.
+  /// Enable HDR image/video display in full-screen viewers on supported Android, HarmonyOS, iOS,
+  /// and macOS (images only) devices. Off by default; enabling checks hardware/system support first.
   bool get hdrDisplay => _prefs.getBool('hdr_display') ?? false;
 
   Future<void> setHdrDisplay(bool enabled) async {

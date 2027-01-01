@@ -165,8 +165,8 @@ class CommentTile extends StatelessWidget {
                           const SizedBox(width: 5),
                           SmartImage(
                             url: badge.url,
-                            width: 19 * badge.aspect,
-                            height: 19,
+                            width: 22 * badge.aspect,
+                            height: 22,
                             fit: BoxFit.contain,
                             placeholderColor: Colors.transparent,
                           ),
@@ -517,6 +517,7 @@ class _ReplyPreview extends StatelessWidget {
                     tag: 'link-img-reply-${reply.id}-$index',
                     child: InlineLinkLabel(
                       icon: Icons.image_outlined,
+                      leading: InfImageGlyph(size: 13, color: scheme.primary),
                       label: '查看图片',
                       style: style?.copyWith(fontSize: 13),
                     ),

@@ -79,6 +79,7 @@ final _occluded = _Occluded();
 
 class _CoveredSnapshotState extends State<CoveredSnapshot> {
   final _controller = SnapshotController(allowSnapshotting: false);
+  final _backdropKey = BackdropKey();
   ModalRoute<dynamic>? _route;
   Animation<double>? _animation;
   bool _liquid = false;
@@ -187,8 +188,17 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
     final parentFrost = GlassFrostBudget.frostEnabledOf(context);
     final frostEnabled = parentFrost && !(_liquid && (_covered || _isMoving));
       final parentTicker = TickerMode.valuesOf(context).enabled;
+    final grouped = GlassFrostBudget(
+      frostEnabled: frostEnabled,
+      child: GlassBackdropGroup(
+        enabled: _liquid && widget.groupBackdrop,
+        child: widget.child,
+      ),
+    );
     // Fixed widget tree shape across every transition, occlusion and style change so the page's
     // State is never disposed or remounted, and no RenderOpacity sits above GlassBackdropGroup.
+    // A Flutter BackdropGroup lets frosted FadeSafeBackdrop panes on the page share one Impeller
+    // backdrop copy; LiquidGlassLayer manages its own BackdropGroup via GlassBackdropGroup.
     return _PaintGate(
       paintChild: !_hidden,
       child: TickerMode(
@@ -196,13 +206,9 @@ class _CoveredSnapshotState extends State<CoveredSnapshot> {
         child: SnapshotWidget(
           controller: _controller,
           mode: SnapshotMode.permissive,
-          child: GlassFrostBudget(
-            frostEnabled: frostEnabled,
-            child: GlassBackdropGroup(
-              enabled: _liquid && widget.groupBackdrop,
-              child: widget.child,
-            ),
-          ),
+          child: widget.groupBackdrop
+              ? BackdropGroup(backdropKey: _backdropKey, child: grouped)
+              : grouped,
         ),
       ),
     );

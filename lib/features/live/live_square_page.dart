@@ -133,6 +133,8 @@ class _LiveSquarePageState extends State<LiveSquarePage> with ShellTabAware {
     final resolved = await showActionSheet<String>(
       context: context,
       isScrollControlled: true,
+      // Solid in every style: keyboard input inside a frosted sheet re-renders the backdrop.
+      frosted: false,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final scheme = Theme.of(context).colorScheme;

@@ -16,8 +16,10 @@ import '../../core/status_store.dart';
 import '../../core/widgets/comment_sheet.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/detail_bottom_bar.dart';
+import '../../core/widgets/popup_anchor.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/share_sheet.dart';
+import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_card_host.dart';
 import '../../core/widgets/status_menu_route.dart';
 import 'discussion_lists.dart';
@@ -140,25 +142,25 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
         if (_long != null) _status = _withLongText(seed);
       }
     }
-    // Cached comments are loaded asynchronously off the UI isolate, and DiscussionLists itself is
-    // mounted two frames after Frame 0 so the first frame only builds the post header and chrome.
     _comments = _commentsPager(_sort)..seed(widget.cachedComments);
-    if (widget.cachedComments == null) {
-      final initial = _comments;
-      WeiboApi.instance.cachedComments(widget.statusId).then((page) {
-        if (mounted && identical(_comments, initial)) initial.seed(page);
-      }, onError: (_, _) {});
-    }
     _reposts = PagingController<Status>(
       fetch: (cursor) => WeiboApi.instance.reposts(widget.statusId, cursor),
       id: (status) => status.id,
       remember: StatusStore.instance.remember,
     );
-    _comments.refresh();
-    _load();
+    // Defer network/cache kickoff past Frame 0 so opening the route does not pay Dio/cookie/disk
+    // setup synchronously inside initState while building and laying out the first frame.
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (widget.cachedComments == null) {
+        final initial = _comments;
+        WeiboApi.instance.cachedComments(widget.statusId).then((page) {
+          if (mounted && identical(_comments, initial)) initial.seed(page);
+        }, onError: (_, _) {});
+      }
+      _comments.refresh();
+      _load();
       binding
         ..addPostFrameCallback((_) {
           if (mounted && !_discussionReady) setState(() => _discussionReady = true);
@@ -388,23 +390,21 @@ class _StatusDetailPageState extends State<StatusDetailPage> {
                   ),
                 ),
               if (status != null)
-                Builder(
-                  // The menu grows out of this button's own rectangle, so the button's context is
-                  // the anchor rather than the page's.
-                  builder: (buttonContext) => IconButton(
+                InfPopupAnchor<Object?>(
+                  originRadius: 20,
+                  // A bar's `⋯` opens its menu against its own corner, not in the middle of the
+                  // page: the button is where the finger is.
+                  placement: StatusMenuPlacement.anchored,
+                  actionsBuilder: (_) => statusActions(
+                    context,
+                    applied ?? status,
+                    onLongImage: () => openLongImage(context, status),
+                    onDeleted: () => Navigator.of(context).maybePop(),
+                  ),
+                  targetBuilder: (_, open) => IconButton(
                     icon: const Icon(Icons.more_horiz_rounded),
                     tooltip: '更多',
-                    onPressed: () => showStatusMenu(
-                      context,
-                      applied ?? status,
-                      anchor: buttonContext,
-                      onLongImage: () => openLongImage(context, status),
-                      onDeleted: () => Navigator.of(context).maybePop(),
-                      originRadius: 20,
-                      // A bar's `⋯` opens its menu against its own corner, not in the middle of
-                      // the page: the button is where the finger is.
-                      placement: StatusMenuPlacement.anchored,
-                    ),
+                    onPressed: open,
                   ),
                 ),
             ]),

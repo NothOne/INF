@@ -49,7 +49,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   UserProfile? _profile = WeiboApi.instance.cachedSelfProfile();
-  ProfileExtras? _extras;
+  ProfileExtras? _extras = WeiboApi.instance.cachedSelfProfileExtras();
   PagingController<Status>? _posts;
   String? _postsUid;
 
@@ -165,21 +165,49 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     if (hadPosts) await _posts?.refresh(background: background);
   }
 
+  static bool _hasProfileExtras(ProfileExtras extras) =>
+      extras.facts.isNotEmpty ||
+      extras.likes != null ||
+      extras.vip != null ||
+      extras.coverUrl != null ||
+      extras.verified != null ||
+      extras.gender != null ||
+      extras.interactions != null ||
+      extras.comments != null ||
+      extras.reposts != null ||
+      !identical(extras.tabs, ProfileTab.fallback);
+
   Future<void> _load() async {
     final uid = Session.instance.uid;
     if (uid == null || _loading) return;
     final generation = ++_generation;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    _ensurePosts(uid);
-    final extrasFuture = WeiboApi.instance.profileExtras(uid).catchError((Object _) => const ProfileExtras());
+    final hadProfile = _profile != null;
+    if (!hadProfile) {
+      _profile = WeiboApi.instance.cachedSelfProfile();
+      _extras ??= WeiboApi.instance.cachedSelfProfileExtras();
+    }
+    _loading = true;
+    _error = null;
+    final postsCreated = _ensurePosts(uid, notify: false);
+    if (!hadProfile || postsCreated) setState(() {});
+    final profileFuture = WeiboApi.instance.userProfile(uid);
+    final extrasFuture = WeiboApi.instance
+        .profileExtras(uid)
+        .then<ProfileExtras?>((extras) => extras, onError: (_) => null);
     try {
-      final profile = await WeiboApi.instance.userProfile(uid);
+      final results = await Future.wait<Object?>([profileFuture, extrasFuture]);
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) await settle;
       if (!mounted || generation != _generation) return;
+      final profile = results[0] as UserProfile?;
+      final extras = results[1] as ProfileExtras?;
+      final nextExtras = (extras != null && _hasProfileExtras(extras)) ? extras : _extras;
       if (profile == null) {
-        setState(() => _error = ApiException('个人资料暂时没加载出来'));
+        setState(() {
+          _loading = false;
+          _error = ApiException('个人资料暂时没加载出来');
+          _extras = nextExtras;
+        });
       } else {
         Session.instance.rememberAccountProfile(
           uid: profile.user.id.isNotEmpty ? profile.user.id : uid,
@@ -187,33 +215,40 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
           avatarUrl: profile.user.avatarUrl,
         );
         setState(() {
+          _loading = false;
           _profile = profile;
+          _extras = nextExtras;
           _loadedAt = DateTime.now();
         });
       }
-      final extras = await extrasFuture;
-      if (!mounted || generation != _generation) return;
-      setState(() => _extras = extras);
     } catch (error) {
-      if (mounted && generation == _generation) setState(() => _error = error);
+      final settle = RouteTransitionGate.waitUntilIdle();
+      if (settle != null) await settle;
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading = false;
+        _error = error;
+      });
     } finally {
-      if (mounted && generation == _generation) setState(() => _loading = false);
+      if (generation == _generation) _loading = false;
     }
   }
 
-  void _ensurePosts(String uid) {
-    if (_posts != null && _postsUid == uid) return;
+  bool _ensurePosts(String uid, {bool notify = true}) {
+    if (_posts != null && _postsUid == uid) return false;
     _posts?.dispose();
+    final cached = uid == Session.instance.uid ? WeiboApi.instance.cachedSelfTimeline() : null;
     final pager = PagingController<Status>(
       fetch: (cursor) => WeiboApi.instance.userTimeline(uid, cursor),
       id: (status) => status.id,
       remember: StatusStore.instance.remember,
     );
-    setState(() {
-      _posts = pager;
-      _postsUid = uid;
-    });
-    unawaited(pager.refresh());
+    if (cached != null) pager.seed(cached);
+    _posts = pager;
+    _postsUid = uid;
+    if (notify && mounted) setState(() {});
+    unawaited(pager.refresh(background: cached != null));
+    return true;
   }
 
   void _reset() {
@@ -417,7 +452,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([Session.instance, Prefs.instance.coverNotifier]),
+      animation: Session.instance,
       builder: (context, _) {
         return Scaffold(
           backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
@@ -453,14 +488,17 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
     final profile = _profile;
     final Widget content;
     if (profile != null) {
-      content = _ProfileHeader(
-        profile: profile,
-        extras: _extras,
-        localCoverPath: _localCoverOf(profile.user.id),
-        topInset: top,
-        onAvatar: () => _openAvatar(profile.user),
-        onCover: () => _showCoverMenu(profile.user.id),
-        onRelations: (kind) => openRelations(context, uid: profile.user.id, kind: kind),
+      content = AnimatedBuilder(
+        animation: Prefs.instance.coverNotifier,
+        builder: (context, _) => _ProfileHeader(
+          profile: profile,
+          extras: _extras,
+          localCoverPath: _localCoverOf(profile.user.id),
+          topInset: top,
+          onAvatar: () => _openAvatar(profile.user),
+          onCover: () => _showCoverMenu(profile.user.id),
+          onRelations: (kind) => openRelations(context, uid: profile.user.id, kind: kind),
+        ),
       );
     } else if (Session.instance.state == SessionState.loggedOut) {
       content = _LoggedOutHeader(
@@ -556,7 +594,7 @@ class _ProfilePageState extends State<ProfilePage> with ShellTabAware {
         action: user == null
             ? null
             : TextButton(
-                onPressed: () => openUser(context, user.id),
+                onPressed: () => openUser(context, user.id, seed: user),
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -927,15 +965,15 @@ class _ProfileHeader extends StatelessWidget {
         ),
         if (gender != null) ...[
           const SizedBox(width: 5),
-          GenderMark(female: gender == 'f'),
+          GenderMark(female: gender == 'f', size: 19),
         ],
         if (badge != null) ...[
           const SizedBox(width: 4),
-          VerifiedMark(badge: badge),
+          VerifiedMark(badge: badge, size: 20),
         ],
         if (vip != null) ...[
           const SizedBox(width: 4),
-          VipMark(vip: vip),
+          VipMark(vip: vip, height: 16),
         ],
       ],
     );
@@ -1154,7 +1192,7 @@ class _MemberChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          VipMark(vip: vip, height: 14),
+          VipMark(vip: vip, height: 13),
           const SizedBox(width: 5),
           Text(
             kindLabel,

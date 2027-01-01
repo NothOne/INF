@@ -28,7 +28,7 @@ class RepostTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             GestureDetector(
-              onTap: () => openUser(context, status.author.id),
+              onTap: () => openUser(context, status.author.id, seed: status.author),
               child: Avatar(url: status.author.avatarUrl, size: 40, verified: status.author.verified, verifiedBadge: status.author.verifiedBadge),
             ),
             const SizedBox(width: 12),
@@ -40,7 +40,7 @@ class RepostTile extends StatelessWidget {
                     children: [
                       Flexible(
                         child: GestureDetector(
-                          onTap: () => openUser(context, status.author.id),
+                          onTap: () => openUser(context, status.author.id, seed: status.author),
                           child: Text(
                             status.author.screenName,
                             maxLines: 1,
