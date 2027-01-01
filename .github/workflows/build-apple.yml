@@ -1,0 +1,122 @@
+name: build-apple
+
+on:
+  workflow_dispatch:
+  # release.yml calls this on a version tag; Apple builds are unsigned/ad-hoc and need no secrets.
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "assets/**"
+      - "ios/**"
+      - "macos/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/build-apple.yml"
+
+jobs:
+  macos:
+    # Job-level, not workflow-level: this file is also called from release.yml.
+    concurrency:
+      group: build-apple-macos-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      FLUTTER_VERSION: 3.47.7
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Report toolchain
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk macosx
+          swift --version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          architecture: arm64
+          cache: true
+
+      - name: Enable macOS desktop
+        run: flutter config --enable-macos-desktop
+
+      - run: flutter pub get
+
+      - name: Build macOS release
+        run: flutter build macos --release
+
+      - name: Verify and package DMG
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' pubspec.yaml)
+          app="build/macos/Build/Products/Release/INF.app"
+          lipo -info "$app/Contents/MacOS/INF"
+          codesign --verify --deep --strict "$app"
+          mkdir -p dist dmg-root
+          cp -R "$app" dmg-root/INF.app
+          ln -s /Applications dmg-root/Applications
+          dmg="dist/INF-$version-macos-universal.dmg"
+          hdiutil create -volname "INF" -srcfolder dmg-root -ov -format UDZO "$dmg"
+          rm -rf dmg-root
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inf-macos-${{ github.sha }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  ios:
+    # Job-level, not workflow-level: this file is also called from release.yml.
+    concurrency:
+      group: build-apple-ios-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      FLUTTER_VERSION: 3.47.7
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Report toolchain
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk iphoneos
+          swift --version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          architecture: arm64
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build iOS release (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Verify and package unsigned IPA
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' pubspec.yaml)
+          app="build/ios/iphoneos/Runner.app"
+          test -f "$app/Runner"
+          file "$app/Runner"
+          mkdir -p dist Payload
+          cp -R "$app" Payload/Runner.app
+          ipa="dist/INF-$version-ios-unsigned.ipa"
+          zip -qr "$ipa" Payload
+          rm -rf Payload
+          unzip -tq "$ipa"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inf-ios-${{ github.sha }}
+          path: dist/*.ipa
+          if-no-files-found: error

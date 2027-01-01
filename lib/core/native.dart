@@ -27,6 +27,15 @@ class Native {
   /// runner and never in a packaged app.
   static final bool isLinux = Platform.isLinux && !Platform.environment.containsKey('FLUTTER_TEST');
 
+  /// iOS / macOS app runtime, excluding `flutter test` on a macOS host for the same reason as
+  /// [isLinux].
+  static final bool isIOS = Platform.isIOS && !Platform.environment.containsKey('FLUTTER_TEST');
+  static final bool isMacOS = Platform.isMacOS && !Platform.environment.containsKey('FLUTTER_TEST');
+  static bool get isApple => isIOS || isMacOS;
+
+  /// True on Android devices (not HarmonyOS, Linux, or Apple platforms).
+  static bool get isAndroid => Platform.isAndroid && !isOhos;
+
   /// Gives the Linux WebView a private WebKitGTK data/cache directory under the app's own support
   /// directory, and needs to run before the first cookie or page access (Session reads cookies on
   /// startup). The vendored plugin also makes the cookie jar persistent and accepts cross-domain
@@ -168,7 +177,7 @@ class Native {
 
   /// Opens Android's 「默认打开」 page for this app (or app details before Android 12).
   static Future<bool> openDefaultLinkSettings() async {
-    if (isLinux) return false;
+    if (!isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>('openDefaultLinkSettings').timeout(
             const Duration(seconds: 3),
@@ -387,8 +396,7 @@ class Native {
   /// Acquires or releases transient Android audio focus (`AUDIOFOCUS_GAIN_TRANSIENT`) so background
   /// music pauses during video/audio playback and automatically resumes when playback stops.
   static Future<bool> setAudioFocus(bool active) async {
-    if (isLinux) return false;
-    if (isOhos) return false;
+    if (!isAndroid) return false;
     try {
       return await _channel
               .invokeMethod<bool>('setAudioFocus', {'active': active})
@@ -403,8 +411,7 @@ class Native {
   /// On Android 8+ when「安装未知应用」is not yet granted, opens that settings page and returns
   /// [ApkInstallResult.permissionRequired] so the caller can keep the APK and prompt a second tap.
   static Future<ApkInstallResult> installApk(String path) async {
-    if (isLinux) return ApkInstallResult.unsupported;
-    if (isOhos) return ApkInstallResult.unsupported;
+    if (!isAndroid) return ApkInstallResult.unsupported;
     try {
       final outcome = await _channel
           .invokeMethod<String>('installApk', {'path': path})
@@ -420,10 +427,10 @@ class Native {
     }
   }
 
-  /// Signs [info] with the bundled Android `libwbutil.so` (`newCalculateS`); null on HarmonyOS
-  /// or unsupported ABIs.
+  /// Signs [info] with the bundled Android `libwbutil.so` (`newCalculateS`); null on non-Android
+  /// platforms or unsupported ABIs.
   static Future<String?> weiboSign(String info) async {
-    if (isOhos) return null;
+    if (!isAndroid) return null;
     try {
       return await _channel
           .invokeMethod<String>('weiboSign', {'info': info})
@@ -433,9 +440,9 @@ class Native {
     }
   }
 
-  /// Returns `libwbutil.so`'s `getIValue` parameter; null on HarmonyOS or unsupported ABIs.
+  /// Returns `libwbutil.so`'s `getIValue` parameter; null on non-Android platforms or unsupported ABIs.
   static Future<String?> weiboI() async {
-    if (isOhos) return null;
+    if (!isAndroid) return null;
     try {
       return await _channel
           .invokeMethod<String>('weiboI')
@@ -447,7 +454,7 @@ class Native {
 
   /// Computes `libwbutil.so`'s `cum` signature for [unsignedPath] (e.g. `/2/account/login?...`).
   static Future<String?> weiboCum(String unsignedPath) async {
-    if (isOhos) return null;
+    if (!isAndroid) return null;
     try {
       return await _channel
           .invokeMethod<String>('weiboCum', {'path': unsignedPath})
@@ -457,9 +464,10 @@ class Native {
     }
   }
 
-  /// Android device metadata used by `api.weibo.cn/2/guest/login` & `account/login`; null on HarmonyOS.
+  /// Android device metadata used by `api.weibo.cn/2/guest/login` & `account/login`; null on
+  /// non-Android platforms.
   static Future<Map<String, Object?>?> clientDeviceInfo() async {
-    if (isOhos) return null;
+    if (!isAndroid) return null;
     try {
       final raw = await _channel
           .invokeMethod<Map<Object?, Object?>>('clientDeviceInfo')

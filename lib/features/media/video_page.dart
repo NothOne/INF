@@ -49,7 +49,7 @@ class VideoPage extends StatefulWidget {
 enum _Drag { none, seek, brightness, volume, dismiss }
 
 class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
-  bool get _wantHdr => Prefs.instance.hdrDisplay && !Native.isOhos;
+  bool get _wantHdr => Prefs.instance.hdrDisplay && Native.isAndroid;
   late bool _playingHdrStream = _wantHdr && widget.hdrUrl != null && widget.hdrUrl!.isNotEmpty;
   late String _url = _playingHdrStream ? widget.hdrUrl! : widget.url;
   bool _hdrHeld = false;

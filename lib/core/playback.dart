@@ -32,7 +32,7 @@ class Playback {
     final hook = onAudioFocus;
     if (hook != null) {
       hook(active);
-    } else if (!Native.isOhos) {
+    } else if (Native.isAndroid) {
       Native.setAudioFocus(active);
     }
   }
