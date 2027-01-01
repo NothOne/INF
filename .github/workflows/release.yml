@@ -90,9 +90,15 @@ jobs:
     permissions:
       contents: read
 
+  windows:
+    needs: check-version
+    uses: ./.github/workflows/build-windows.yml
+    permissions:
+      contents: read
+
   publish:
-    needs: [check-version, apk, hap, linux, apple]
-    # A failed HAP, Linux or Apple build must not block the APK release: the
+    needs: [check-version, apk, hap, linux, apple, windows]
+    # A failed HAP, Linux, Apple or Windows build must not block the APK release: the
     # HarmonyOS image is a GHCR pull that can be unavailable, and the APK is the
     # one that installs. Other platform assets are uploaded when their jobs succeed.
     if: ${{ always() && needs.check-version.result == 'success' && needs.apk.result == 'success' }}
@@ -203,6 +209,20 @@ jobs:
               echo "- **iOS**：\`INF-$VERSION-ios-unsigned.ipa\`，未签名，需通过 AltStore / SideStore / Sideloadly / Xcode 自行签名侧载。"
             else
               echo "- **iOS**：这次构建失败，没有 iOS 包。"
+            fi
+            ANY_WINDOWS=0
+            for arch in x64 arm64; do
+              if [ -f "dist/INF-$VERSION-windows-$arch.zip" ]; then
+                ANY_WINDOWS=1
+                if [ "$arch" = "arm64" ]; then
+                  echo "- **Windows（ARM64）**：\`INF-$VERSION-windows-arm64.zip\`（解压后运行 \`INF.exe\`，需系统已装 WebView2 Runtime；未签名，首次运行若被 SmartScreen 拦截请选择“更多信息 → 仍要运行”）。"
+                else
+                  echo "- **Windows（x64）**：\`INF-$VERSION-windows-x64.zip\`（解压后运行 \`INF.exe\`，需系统已装 WebView2 Runtime；未签名，首次运行若被 SmartScreen 拦截请选择“更多信息 → 仍要运行”）。"
+                fi
+              fi
+            done
+            if [ "$ANY_WINDOWS" = "0" ]; then
+              echo "- **Windows**：这次构建失败，没有 Windows 包。"
             fi
             echo
             echo "校验值："

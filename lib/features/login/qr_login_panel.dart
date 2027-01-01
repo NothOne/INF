@@ -205,7 +205,7 @@ class _QrLoginPanelState extends State<QrLoginPanel> with WidgetsBindingObserver
     final text = Theme.of(context).textTheme;
     final state = _status?.state;
     final expired = state == QrLoginState.failed;
-    final scanOnly = Native.isLinux || Native.isMacOS;
+    final scanOnly = Native.isLinux || Native.isMacOS || Native.isWindows;
     final caption = switch (state) {
       QrLoginState.scanned => '已扫描，请在微博 App 中点「允许登录」',
       QrLoginState.failed => _status?.message ?? '二维码已失效',

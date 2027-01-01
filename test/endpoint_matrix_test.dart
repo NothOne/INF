@@ -20,7 +20,7 @@ void main() {
         entity.path,
   ];
   final sources = {
-    for (final path in apiFiles) path: File(path).readAsStringSync(),
+    for (final path in apiFiles) path.replaceAll('\\', '/'): File(path).readAsStringSync(),
     'lib/core/group_chat_api.dart': File('lib/core/group_chat_api.dart').readAsStringSync(),
   };
   final all = sources.values.join('\n');

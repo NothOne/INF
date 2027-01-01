@@ -63,24 +63,25 @@ String userShareText(User user) {
 /// share_plus has no HarmonyOS implementation; there the system share panel is opened natively.
 Future<void> shareText(String text) async {
   if (Native.isOhos) return Native.share(text: text);
-  // Linux share_plus only speaks mailto:, which is rarely configured. Copying is the useful
+  // Desktop share_plus does not provide a useful general share sheet; copying is the reliable
   // equivalent, and the app already has a separate 复制链接 action for statuses.
-  if (Native.isLinux) return Clipboard.setData(ClipboardData(text: text));
+  if (Native.isLinux || Native.isWindows) return Clipboard.setData(ClipboardData(text: text));
   await SharePlus.instance.share(ShareParams(text: text));
 }
 
 Future<void> shareFile(String path, {String? mime, String? name}) async {
   if (Native.isOhos) return Native.share(path: path, mime: mime);
   // There is no desktop share sheet. Put a copy where file managers can find it and leave its
-  // path on the clipboard, so share_plus's "files not supported on Linux" never reaches the UI.
-  if (Native.isLinux) {
-    final home = Platform.environment['HOME'];
+  // path on the clipboard, so share_plus's unsupported-file errors never reach the UI.
+  if (Native.isLinux || Native.isWindows) {
+    final home = Platform.environment[Native.isWindows ? 'USERPROFILE' : 'HOME'];
     final source = File(path);
     if (home == null || !await source.exists()) throw StateError('share source is unavailable');
-    final dir = Directory('$home/Downloads/INF');
+    final sep = Platform.pathSeparator;
+    final dir = Directory('$home${sep}Downloads${sep}INF');
     await dir.create(recursive: true);
-    final fileName = name ?? path.split('/').last;
-    final target = await source.copy('${dir.path}/$fileName');
+    final fileName = name ?? path.split(RegExp(r'[/\\]')).last;
+    final target = await source.copy('${dir.path}$sep$fileName');
     await Clipboard.setData(ClipboardData(text: target.path));
     return;
   }

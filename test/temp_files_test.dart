@@ -103,7 +103,7 @@ void main() {
 
     test('a picture goes in the documents folder, so a draft outlives the cache', () async {
       final path = await DraftFiles.add(await picked('picked.jpg'));
-      expect(path, startsWith('${root.path}/documents/drafts/'));
+      expect(path.replaceAll('\\', '/'), startsWith('${root.path.replaceAll('\\', '/')}/documents/drafts/'));
       expect(await File(path).exists(), isTrue);
     });
 
@@ -145,7 +145,7 @@ void main() {
 
     test('saves under documents/covers, replaces previous file, and survives DraftFiles.sweep', () async {
       final first = await CoverFiles.save('u1', await picked('c1.jpg'));
-      expect(first, startsWith('${root.path}/documents/covers/'));
+      expect(first.replaceAll('\\', '/'), startsWith('${root.path.replaceAll('\\', '/')}/documents/covers/'));
       expect(await File(first).exists(), isTrue);
 
       await Prefs.instance.setCustomCover('u1', first);

@@ -1,0 +1,106 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  # release.yml calls this on a version tag; Windows builds are unsigned and need no secrets.
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "assets/**"
+      - "windows/**"
+      - "third_party/fvp/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/build-windows.yml"
+
+jobs:
+  windows:
+    # Job-level, not workflow-level: this file is also called from release.yml.
+    concurrency:
+      group: build-windows-${{ github.ref }}-${{ matrix.arch }}
+      cancel-in-progress: true
+    # Flutter builds Windows targets natively per host architecture (no x64 -> arm64 cross build).
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+            mdk_archive: mdk-sdk-windows-x64-vs2026.7z
+          - arch: arm64
+            runner: windows-11-arm
+            mdk_archive: mdk-sdk-windows-vs2026.7z
+    env:
+      FLUTTER_VERSION: 3.47.7
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          # Flutter publishes only an x64 Windows SDK archive; on windows-11-arm it runs under
+          # emulation and fetches/builds the native windows-arm64 engine artifacts.
+          architecture: x64
+          cache: true
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      # fvp's Windows build downloads mdk-sdk from GitHub (pinned to v0.41.0 with a SHA-256 in
+      # third_party/fvp/windows/CMakeLists.txt, per architecture). Cache the archive and extracted
+      # SDK so the common path skips both.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/fvp/windows/${{ matrix.mdk_archive }}
+            third_party/fvp/windows/mdk-sdk
+          key: fvp-mdk-0.41.0-${{ runner.os }}-${{ matrix.arch }}
+
+      - run: flutter pub get
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Verify and package ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pubspec = Get-Content -Path "pubspec.yaml" -Raw
+          if ($pubspec -notmatch '(?m)^version:\s*([^+\s]+)') {
+            throw "Could not read version from pubspec.yaml"
+          }
+          $version = $Matches[1]
+          $arch = "${{ matrix.arch }}"
+          $bundle = "build/windows/$arch/runner/Release"
+          $required = @(
+            "$bundle/INF.exe",
+            "$bundle/flutter_windows.dll",
+            "$bundle/fvp.dll",
+            "$bundle/mdk.dll",
+            "$bundle/webview_all_windows_plugin.dll",
+            "$bundle/WebView2Loader.dll",
+            "$bundle/data/app.so"
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file)) {
+              throw "Missing expected output: $file"
+            }
+          }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $zip = "dist/INF-$version-windows-$arch.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "$bundle/*" -DestinationPath $zip -CompressionLevel Optimal
+          $item = Get-Item $zip
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("Packaged {0} ({1:N2} MB) sha256={2}" -f $item.Name, ($item.Length / 1MB), $hash)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inf-windows-${{ matrix.arch }}-${{ github.sha }}
+          path: dist/*.zip
+          if-no-files-found: error
