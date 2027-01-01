@@ -105,8 +105,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   bool _occluding = false;
 
   bool get _wantHdrImage =>
-      Prefs.instance.hdrDisplay && Native.isAndroid && (Native.sdkInt ?? 0) >= 34;
-  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && Native.isAndroid;
+      Prefs.instance.hdrDisplay &&
+      ((Native.isAndroid && (Native.sdkInt ?? 0) >= 34) || Native.isApple);
+  bool get _wantHdrVideo => Prefs.instance.hdrDisplay && (Native.isAndroid || Native.isIOS);
   final Map<int, String> _hdrPaths = {};
   final Set<int> _probingHdr = {};
   bool _hdrHeld = false;
@@ -1181,7 +1182,7 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
 
     final showNativeHdr = widget.showHdr &&
         hdrPath != null &&
-        Platform.isAndroid &&
+        (Native.isAndroid || Native.isApple) &&
         !_livePlaying &&
         routeAnimation.isCompleted;
     final viewKeyStr = showNativeHdr ? 'hdr-$hdrPath-${fit.name}-$long' : null;
@@ -1272,47 +1273,72 @@ class _ZoomableImageState extends State<_ZoomableImage> with TickerProviderState
       ),
     );
 
+    final creationParams = showNativeHdr
+        ? <String, Object>{
+            'path': hdrPath,
+            'fit': fit == BoxFit.cover ? 'cover' : 'contain',
+            'topAligned': long,
+            'maxWidth': ?_cacheWidth,
+            'rect': _hdrRect(screen, dpr, box, long),
+          }
+        : null;
+
     final Widget content = showNativeHdr
         ? Stack(
             fit: StackFit.expand,
             children: [
               page,
               IgnorePointer(
-                // Keep the HDR ImageView full-viewport and drive it via imageMatrix so zoom, pan,
-                // long-image scroll, and dismiss drag keep HDR active without dual-layer jitter.
-                // Hybrid Composition (`initExpensiveAndroidView`) is required: default `AndroidView`
-                // draws into `PlatformViewWrapper`'s SDR `ImageReader` surface and flattens Gain Maps.
-                child: PlatformViewLink(
-                  key: ValueKey(viewKeyStr!),
-                  viewType: 'app.inf.flutter/hdr_image',
-                  surfaceFactory: (context, controller) {
-                    return AndroidViewSurface(
-                      controller: controller as AndroidViewController,
-                      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-                      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-                    );
-                  },
-                  onCreatePlatformView: (params) {
-                    final initialRect = _hdrRect(screen, dpr, box, long);
-                    return PlatformViewsService.initExpensiveAndroidView(
-                      id: params.id,
-                      viewType: 'app.inf.flutter/hdr_image',
-                      layoutDirection: TextDirection.ltr,
-                      creationParams: <String, Object>{
-                        'path': hdrPath,
-                        'fit': fit == BoxFit.cover ? 'cover' : 'contain',
-                        'topAligned': long,
-                        'maxWidth': ?_cacheWidth,
-                        'rect': initialRect,
-                      },
-                      creationParamsCodec: const StandardMessageCodec(),
-                      onFocus: () => params.onFocusChanged(true),
-                    )
-                      ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
-                      ..addOnPlatformViewCreatedListener((id) => _onHdrViewCreated(id, viewKeyStr))
-                      ..create();
-                  },
-                ),
+                // Keep the HDR view full-viewport and drive its destination rect from Dart so
+                // zoom, pan, long-image scroll, and dismiss drag keep HDR active without jitter.
+                // Android requires Hybrid Composition (`initExpensiveAndroidView`) so Gain Maps
+                // are not flattened through an SDR ImageReader texture.
+                child: Native.isIOS
+                    ? UiKitView(
+                        key: ValueKey(viewKeyStr!),
+                        viewType: 'app.inf.flutter/hdr_image',
+                        layoutDirection: TextDirection.ltr,
+                        creationParams: creationParams,
+                        creationParamsCodec: const StandardMessageCodec(),
+                        gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                        onPlatformViewCreated: (id) => _onHdrViewCreated(id, viewKeyStr),
+                      )
+                    : Native.isMacOS
+                        ? AppKitView(
+                            key: ValueKey(viewKeyStr!),
+                            viewType: 'app.inf.flutter/hdr_image',
+                            layoutDirection: TextDirection.ltr,
+                            creationParams: creationParams,
+                            creationParamsCodec: const StandardMessageCodec(),
+                            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                            hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                            onPlatformViewCreated: (id) => _onHdrViewCreated(id, viewKeyStr),
+                          )
+                        : PlatformViewLink(
+                            key: ValueKey(viewKeyStr!),
+                            viewType: 'app.inf.flutter/hdr_image',
+                            surfaceFactory: (context, controller) {
+                              return AndroidViewSurface(
+                                controller: controller as AndroidViewController,
+                                gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+                                hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                              );
+                            },
+                            onCreatePlatformView: (params) {
+                              return PlatformViewsService.initExpensiveAndroidView(
+                                id: params.id,
+                                viewType: 'app.inf.flutter/hdr_image',
+                                layoutDirection: TextDirection.ltr,
+                                creationParams: creationParams,
+                                creationParamsCodec: const StandardMessageCodec(),
+                                onFocus: () => params.onFocusChanged(true),
+                              )
+                                ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+                                ..addOnPlatformViewCreatedListener((id) => _onHdrViewCreated(id, viewKeyStr))
+                                ..create();
+                            },
+                          ),
               ),
             ],
           )

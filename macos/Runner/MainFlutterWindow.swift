@@ -13,7 +13,12 @@ class MainFlutterWindow: NSWindow {
     self.center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
-    nativeChannel.register(with: flutterViewController.registrar(forPlugin: "InfNative").messenger)
+    let registrar = flutterViewController.registrar(forPlugin: "InfNative")
+    nativeChannel.register(with: registrar.messenger)
+    registrar.register(
+      HdrImageViewFactory(messenger: registrar.messenger),
+      withId: HdrImageView.viewType
+    )
 
     super.awakeFromNib()
   }
