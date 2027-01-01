@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +52,20 @@ class InfMotion {
   static const exit = Cubic(0.3, 0.0, 1.0, 1.0);
   static const emphasized = Curves.easeOutCubic;
   static const spring = SpringDescription(mass: 1, stiffness: 260, damping: 28);
+
+  /// Spring-driven popup menu motion (iOS 26/27-inspired).
+  static final popupOpenSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 400, ratio: 0.754);
+  static final popupCornerSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 324, ratio: 0.75);
+  static Duration get popupOpen => scale(const Duration(milliseconds: 450));
+  static Duration get popupDismiss => scale(const Duration(milliseconds: 300));
+
+  /// Smooth unimodal bell curve that starts at 0, peaks at 1 when [time] == [peak], and decays
+  /// back toward 0 with steepness controlled by [sharpness].
+  static double riseAndFall(double time, double peak, double sharpness) {
+    if (time <= 0) return 0;
+    final x = time / peak;
+    return math.pow(x, sharpness).toDouble() * math.exp(sharpness * (1 - x));
+  }
 
   static const incomingTravel = 0.16;
 }

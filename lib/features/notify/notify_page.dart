@@ -42,50 +42,61 @@ class _NotifyPageState extends State<NotifyPage> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final appBar = AppBar(
+      title: const Text('通知'),
+      flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
+        child: Material(
+          color: Colors.transparent,
+          child: ContentColumn(child: InfChrome.of(context).barTabs(
+            context,
+            controller: _tabs,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            labels: [
+              for (final kind in NotificationKind.values)
+                _NotifyTabLabel(kind: kind),
+            ],
+          )),
+        ),
+      ),
+    );
+    return Scaffold(
+      backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
+      // The bar keeps its height when it leaves; the list is padded by it below instead.
+      extendBodyBehindAppBar: true,
+      appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
+      body: NotifyTabBody(
+        controller: _tabs,
+        shellTab: InfNavDest.notify,
+        standalone: widget.standalone,
+      ),
+    );
+  }
+}
+
+class _NotifyTabLabel extends StatelessWidget {
+  const _NotifyTabLabel({required this.kind});
+
+  final NotificationKind kind;
+
+  @override
+  Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: UnreadMonitor.instance,
-      builder: (context, _) {
-        final counts = UnreadMonitor.instance.counts;
-        final appBar = AppBar(
-          title: const Text('通知'),
-          flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
-            child: Material(
-              color: Colors.transparent,
-              child: ContentColumn(child: InfChrome.of(context).barTabs(
-                context,
-                controller: _tabs,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                labels: [
-                  for (final kind in NotificationKind.values)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(kind.label, style: const TextStyle(fontSize: 13.5)),
-                        if (counts.of(kind) > 0) ...[
-                          const SizedBox(width: 4),
-                          CountBadge(count: counts.of(kind)),
-                        ],
-                      ],
-                    ),
-                ],
-              )),
-            ),
-          ),
-        );
-        return Scaffold(
-          backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
-          // The bar keeps its height when it leaves; the list is padded by it below instead.
-          extendBodyBehindAppBar: true,
-          appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
-          body: NotifyTabBody(
-            controller: _tabs,
-            shellTab: InfNavDest.notify,
-            standalone: widget.standalone,
-          ),
+      builder: (context, child) {
+        final count = UnreadMonitor.instance.counts.of(kind);
+        if (count <= 0) return child!;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            child!,
+            const SizedBox(width: 4),
+            CountBadge(count: count),
+          ],
         );
       },
+      child: Text(kind.label, style: const TextStyle(fontSize: 13.5)),
     );
   }
 }

@@ -79,7 +79,7 @@ class _VerifiedPainter extends CustomPainter {
 /// Offline D3 solid-cutout membership badge (`VIP` / `SVIP` / `VVIP` + level in `InfDisplay`),
 /// avoiding network PNG fetches so feed and profile headers render crisply on frame 1.
 class InfVipGlyph extends StatelessWidget {
-  const InfVipGlyph({super.key, required this.vip, this.height = 15});
+  const InfVipGlyph({super.key, required this.vip, this.height = 14});
 
   final VipIcon vip;
   final double height;
@@ -109,41 +109,72 @@ class InfVipGlyph extends StatelessWidget {
         ),
     };
     final levelText = vip.level > 0 ? '${vip.level}' : '';
-    final fontSize = (height * 0.62).clamp(8.5, 11.5);
+    final fontSize = (height * 0.62).clamp(8.0, 12.0);
+    final radius = BorderRadius.circular(height * 0.28);
+    // `InfDisplay` has OS/2 sCapHeight = 1490 and UPM = 2048. Placing the alphabetic baseline
+    // explicitly at `(height + capHeight) / 2` centers uppercase letters and digits strictly on
+    // the pill's vertical midline across every height, instead of shifting upward under Flutter's
+    // default proportional leading. `letterSpacing: 0` avoids trailing space after the last
+    // letter, and `foregroundDecoration` paints the VVIP border without shrinking inner height.
+    const capRatio = 1490.0 / 2048.0;
+    final baselineOffset = (height + fontSize * capRatio) / 2;
+    const heightBehavior = TextHeightBehavior(
+      applyHeightToFirstAscent: false,
+      applyHeightToLastDescent: false,
+      leadingDistribution: TextLeadingDistribution.even,
+    );
     return Container(
       height: height,
-      padding: EdgeInsets.symmetric(horizontal: height * 0.28),
+      padding: EdgeInsets.symmetric(horizontal: height * 0.29),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(height * 0.28),
-        border: rim == Colors.transparent ? null : Border.all(color: rim.withValues(alpha: 0.72), width: 0.8),
+        borderRadius: radius,
       ),
+      foregroundDecoration: rim == Colors.transparent
+          ? null
+          : BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: rim.withValues(alpha: 0.72), width: 0.8),
+            ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          Text(
-            label,
-            style: infDisplayStyle(
-              null,
-              color: fg,
-              fontSize: fontSize,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.2,
-              height: 1.0,
+          Baseline(
+            baseline: baselineOffset,
+            baselineType: TextBaseline.alphabetic,
+            child: Text(
+              label,
+              textScaler: TextScaler.noScaling,
+              textHeightBehavior: heightBehavior,
+              style: infDisplayStyle(
+                null,
+                color: fg,
+                fontSize: fontSize,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0,
+                height: 1.0,
+              ),
             ),
           ),
           if (levelText.isNotEmpty) ...[
             SizedBox(width: height * 0.14),
-            Text(
-              levelText,
-              style: infDisplayStyle(
-                null,
-                color: fg.withValues(alpha: 0.92),
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0,
-                height: 1.0,
+            Baseline(
+              baseline: baselineOffset,
+              baselineType: TextBaseline.alphabetic,
+              child: Text(
+                levelText,
+                textScaler: TextScaler.noScaling,
+                textHeightBehavior: heightBehavior,
+                style: infDisplayStyle(
+                  null,
+                  color: fg.withValues(alpha: 0.92),
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0,
+                  height: 1.0,
+                ),
               ),
             ),
           ],
@@ -229,14 +260,14 @@ class _LivePainter extends CustomPainter {
     final outer = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.7
+      ..strokeWidth = 1.9
       ..strokeCap = StrokeCap.round;
-    const rect = Rect.fromLTWH(3.2, 3.2, 17.6, 17.6);
+    const rect = Rect.fromLTWH(2.6, 2.6, 18.8, 18.8);
     for (var i = 0; i < 8; i++) {
       canvas.drawArc(rect, i * 0.785398 + 0.14, 0.44, false, outer);
     }
-    canvas.drawCircle(const Offset(12, 12), 4.9, outer..strokeWidth = 1.65);
-    canvas.drawCircle(const Offset(12, 12), 2.15, Paint()..color = color);
+    canvas.drawCircle(const Offset(12, 12), 5.2, outer..strokeWidth = 1.8);
+    canvas.drawCircle(const Offset(12, 12), 2.35, Paint()..color = color);
     canvas.restore();
   }
 
@@ -271,16 +302,16 @@ class _TopPinPainter extends CustomPainter {
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.1
+      ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    canvas.drawLine(const Offset(5.5, 5.5), const Offset(18.5, 5.5), p);
+    canvas.drawLine(const Offset(4.0, 4.2), const Offset(20.0, 4.2), p);
     final arrow = Path()
-      ..moveTo(12, 19.2)
-      ..lineTo(12, 9.2)
-      ..moveTo(7.4, 13.6)
-      ..lineTo(12, 9.0)
-      ..lineTo(16.6, 13.6);
+      ..moveTo(12, 20.2)
+      ..lineTo(12, 8.2)
+      ..moveTo(6.2, 13.8)
+      ..lineTo(12, 8.0)
+      ..lineTo(17.8, 13.8);
     canvas.drawPath(arrow, p);
     canvas.restore();
   }
@@ -322,7 +353,7 @@ class InfPinBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          InfTopPinGlyph(size: outlined ? 11 : 10.5, color: fg),
+          InfTopPinGlyph(size: outlined ? 12 : 11.5, color: fg),
           const SizedBox(width: 2.5),
           Text(
             label,
@@ -411,37 +442,37 @@ class _NavPainter extends CustomPainter {
     switch (dest) {
       case InfNavDest.home:
         final house = Path()
-          ..moveTo(4.0, 10.6)
-          ..lineTo(10.8, 4.8)
-          ..quadraticBezierTo(12.0, 3.8, 13.2, 4.8)
-          ..lineTo(20.0, 10.6)
-          ..quadraticBezierTo(20.6, 11.2, 20.6, 12.0)
-          ..lineTo(20.6, 17.8)
-          ..quadraticBezierTo(20.6, 20.6, 17.8, 20.6)
-          ..lineTo(6.2, 20.6)
-          ..quadraticBezierTo(3.4, 20.6, 3.4, 17.8)
-          ..lineTo(3.4, 12.0)
-          ..quadraticBezierTo(3.4, 11.2, 4.0, 10.6)
+          ..moveTo(3.4, 10.2)
+          ..lineTo(10.8, 3.8)
+          ..quadraticBezierTo(12.0, 2.8, 13.2, 3.8)
+          ..lineTo(20.6, 10.2)
+          ..quadraticBezierTo(21.2, 10.8, 21.2, 11.7)
+          ..lineTo(21.2, 18.0)
+          ..quadraticBezierTo(21.2, 21.0, 18.2, 21.0)
+          ..lineTo(5.8, 21.0)
+          ..quadraticBezierTo(2.8, 21.0, 2.8, 18.0)
+          ..lineTo(2.8, 11.7)
+          ..quadraticBezierTo(2.8, 10.8, 3.4, 10.2)
           ..close();
         if (active) {
           canvas.drawPath(house, fill);
-          canvas.drawLine(const Offset(9.4, 16.4), const Offset(14.6, 16.4), cut);
+          canvas.drawLine(const Offset(9.2, 16.5), const Offset(14.8, 16.5), cut);
         } else {
           canvas.drawPath(house, stroke);
-          canvas.drawLine(const Offset(9.6, 16.4), const Offset(14.4, 16.4), stroke);
+          canvas.drawLine(const Offset(9.4, 16.5), const Offset(14.6, 16.5), stroke);
         }
       case InfNavDest.notify:
         final bell = Path()
-          ..moveTo(18.0, 15.8)
-          ..lineTo(18.0, 11.2)
-          ..arcToPoint(const Offset(6.0, 11.2), radius: const Radius.circular(6.0), clockwise: false)
-          ..lineTo(6.0, 15.8)
-          ..lineTo(4.2, 18.0)
-          ..lineTo(19.8, 18.0)
+          ..moveTo(18.7, 15.2)
+          ..lineTo(18.7, 10.1)
+          ..arcToPoint(const Offset(5.3, 10.1), radius: const Radius.circular(6.7), clockwise: false)
+          ..lineTo(5.3, 15.2)
+          ..lineTo(3.2, 17.8)
+          ..lineTo(20.8, 17.8)
           ..close();
         final clapper = Path()
-          ..moveTo(9.6, 18.8)
-          ..quadraticBezierTo(12.0, 21.5, 14.4, 18.8);
+          ..moveTo(9.4, 18.7)
+          ..quadraticBezierTo(12.0, 21.8, 14.6, 18.7);
         if (active) {
           canvas.drawPath(bell, fill);
           canvas.drawPath(clapper, stroke..strokeWidth = 2.0);
@@ -450,12 +481,12 @@ class _NavPainter extends CustomPainter {
           canvas.drawPath(clapper, stroke);
         }
       case InfNavDest.mail:
-        final box = RRect.fromRectAndRadius(const Rect.fromLTWH(3.0, 5.0, 18.0, 14.0), const Radius.circular(4.0));
+        final box = RRect.fromRectAndRadius(const Rect.fromLTWH(2.6, 4.2, 18.8, 15.6), const Radius.circular(4.2));
         final flap = Path()
-          ..moveTo(6.0, 8.8)
-          ..lineTo(11.3, 12.6)
-          ..quadraticBezierTo(12.0, 13.1, 12.7, 12.6)
-          ..lineTo(18.0, 8.8);
+          ..moveTo(5.8, 8.6)
+          ..lineTo(11.2, 12.7)
+          ..quadraticBezierTo(12.0, 13.3, 12.8, 12.7)
+          ..lineTo(18.2, 8.6);
         if (active) {
           canvas.drawRRect(box, fill);
           canvas.drawPath(flap, cut);
@@ -466,46 +497,46 @@ class _NavPainter extends CustomPainter {
       case InfNavDest.inbox:
         // Rounded chat bubble with two clean inner lines representing merged notifications & messages.
         final bubble = Path()
-          ..moveTo(6.2, 4.4)
-          ..lineTo(17.8, 4.4)
-          ..quadraticBezierTo(21.0, 4.4, 21.0, 7.6)
-          ..lineTo(21.0, 14.0)
-          ..quadraticBezierTo(21.0, 17.2, 17.8, 17.2)
-          ..lineTo(11.4, 17.2)
-          ..lineTo(6.4, 20.4)
-          ..quadraticBezierTo(5.6, 20.9, 5.6, 19.9)
-          ..lineTo(5.6, 17.0)
-          ..quadraticBezierTo(3.0, 16.5, 3.0, 13.8)
-          ..lineTo(3.0, 7.6)
-          ..quadraticBezierTo(3.0, 4.4, 6.2, 4.4)
+          ..moveTo(6.0, 3.8)
+          ..lineTo(18.0, 3.8)
+          ..quadraticBezierTo(21.4, 3.8, 21.4, 7.2)
+          ..lineTo(21.4, 13.9)
+          ..quadraticBezierTo(21.4, 17.3, 18.0, 17.3)
+          ..lineTo(11.2, 17.3)
+          ..lineTo(6.0, 20.8)
+          ..quadraticBezierTo(5.2, 21.3, 5.2, 20.2)
+          ..lineTo(5.2, 17.1)
+          ..quadraticBezierTo(2.6, 16.6, 2.6, 13.7)
+          ..lineTo(2.6, 7.2)
+          ..quadraticBezierTo(2.6, 3.8, 6.0, 3.8)
           ..close();
         if (active) {
           canvas.drawPath(bubble, fill);
-          canvas.drawLine(const Offset(7.8, 9.2), const Offset(16.2, 9.2), cut);
-          canvas.drawLine(const Offset(7.8, 12.8), const Offset(13.2, 12.8), cut);
+          canvas.drawLine(const Offset(7.5, 8.8), const Offset(16.5, 8.8), cut);
+          canvas.drawLine(const Offset(7.5, 12.6), const Offset(13.2, 12.6), cut);
         } else {
           canvas.drawPath(bubble, stroke);
-          canvas.drawLine(const Offset(7.8, 9.2), const Offset(16.2, 9.2), stroke);
-          canvas.drawLine(const Offset(7.8, 12.8), const Offset(13.2, 12.8), stroke);
+          canvas.drawLine(const Offset(7.5, 8.8), const Offset(16.5, 8.8), stroke);
+          canvas.drawLine(const Offset(7.5, 12.6), const Offset(13.2, 12.6), stroke);
         }
       case InfNavDest.profile:
         if (active) {
-          canvas.drawCircle(const Offset(12.0, 8.2), 4.0, fill);
+          canvas.drawCircle(const Offset(12.0, 7.6), 4.2, fill);
           final body = Path()
-            ..moveTo(4.6, 19.8)
-            ..cubicTo(5.4, 15.8, 8.4, 13.8, 12.0, 13.8)
-            ..cubicTo(15.6, 13.8, 18.6, 15.8, 19.4, 19.8)
-            ..quadraticBezierTo(19.5, 20.8, 18.4, 20.8)
-            ..lineTo(5.6, 20.8)
-            ..quadraticBezierTo(4.5, 20.8, 4.6, 19.8)
+            ..moveTo(3.8, 19.9)
+            ..cubicTo(4.7, 15.5, 8.0, 13.4, 12.0, 13.4)
+            ..cubicTo(16.0, 13.4, 19.3, 15.5, 20.2, 19.9)
+            ..quadraticBezierTo(20.3, 21.0, 19.1, 21.0)
+            ..lineTo(4.9, 21.0)
+            ..quadraticBezierTo(3.7, 21.0, 3.8, 19.9)
             ..close();
           canvas.drawPath(body, fill);
         } else {
-          canvas.drawCircle(const Offset(12.0, 8.2), 3.85, stroke);
+          canvas.drawCircle(const Offset(12.0, 7.6), 4.05, stroke);
           final shoulders = Path()
-            ..moveTo(4.9, 19.6)
-            ..cubicTo(5.7, 15.9, 8.6, 13.9, 12.0, 13.9)
-            ..cubicTo(15.4, 13.9, 18.3, 15.9, 19.1, 19.6);
+            ..moveTo(4.0, 19.8)
+            ..cubicTo(4.9, 15.6, 8.1, 13.6, 12.0, 13.6)
+            ..cubicTo(15.9, 13.6, 19.1, 15.6, 20.0, 19.8);
           canvas.drawPath(shoulders, stroke);
         }
       case InfNavDest.search:
@@ -552,10 +583,10 @@ class _ComposePainter extends CustomPainter {
     canvas.scale(s, s);
     final p = Paint()
       ..color = color
-      ..strokeWidth = 2.4
+      ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
-    canvas.drawLine(const Offset(12, 5.0), const Offset(12, 19.0), p);
-    canvas.drawLine(const Offset(5.0, 12), const Offset(19.0, 12), p);
+    canvas.drawLine(const Offset(12, 4.0), const Offset(12, 20.0), p);
+    canvas.drawLine(const Offset(4.0, 12), const Offset(20.0, 12), p);
     canvas.restore();
   }
 
@@ -590,24 +621,24 @@ class _RepostPainter extends CustomPainter {
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.9
+      ..strokeWidth = 2.0
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     final path = Path()
-      ..moveTo(4.9, 10.6)
-      ..lineTo(4.9, 8.7)
-      ..quadraticBezierTo(4.9, 6.0, 7.6, 6.0)
-      ..lineTo(18.3, 6.0)
-      ..moveTo(15.6, 3.5)
-      ..lineTo(18.6, 6.0)
-      ..lineTo(15.6, 8.5)
-      ..moveTo(19.1, 13.4)
-      ..lineTo(19.1, 15.3)
-      ..quadraticBezierTo(19.1, 18.0, 16.4, 18.0)
-      ..lineTo(5.7, 18.0)
-      ..moveTo(8.4, 20.5)
-      ..lineTo(5.4, 18.0)
-      ..lineTo(8.4, 15.5);
+      ..moveTo(3.4, 10.6)
+      ..lineTo(3.4, 8.4)
+      ..quadraticBezierTo(3.4, 5.4, 6.4, 5.4)
+      ..lineTo(19.6, 5.4)
+      ..moveTo(16.6, 2.7)
+      ..lineTo(19.9, 5.4)
+      ..lineTo(16.6, 8.1)
+      ..moveTo(20.6, 13.4)
+      ..lineTo(20.6, 15.6)
+      ..quadraticBezierTo(20.6, 18.6, 17.6, 18.6)
+      ..lineTo(4.4, 18.6)
+      ..moveTo(7.4, 21.3)
+      ..lineTo(4.1, 18.6)
+      ..lineTo(7.4, 15.9);
     canvas.drawPath(path, p);
     canvas.restore();
   }
@@ -643,14 +674,14 @@ class _CommentPainter extends CustomPainter {
     canvas.save();
     canvas.scale(s, s);
     final bubble = Path()
-      ..moveTo(12.0, 4.2)
-      ..cubicTo(16.9, 4.2, 20.3, 7.3, 20.3, 11.2)
-      ..cubicTo(20.3, 15.1, 16.9, 18.2, 12.0, 18.2)
-      ..cubicTo(10.7, 18.2, 9.5, 18.0, 8.5, 17.6)
-      ..lineTo(4.7, 19.2)
-      ..lineTo(5.7, 15.8)
-      ..cubicTo(4.4, 14.5, 3.7, 12.9, 3.7, 11.2)
-      ..cubicTo(3.7, 7.3, 7.1, 4.2, 12.0, 4.2)
+      ..moveTo(12.0, 3.2)
+      ..cubicTo(17.5, 3.2, 21.2, 6.7, 21.2, 11.0)
+      ..cubicTo(21.2, 15.3, 17.5, 18.8, 12.0, 18.8)
+      ..cubicTo(10.5, 18.8, 9.1, 18.5, 7.9, 18.0)
+      ..lineTo(3.4, 20.6)
+      ..lineTo(4.6, 16.3)
+      ..cubicTo(3.4, 14.8, 2.8, 13.0, 2.8, 11.0)
+      ..cubicTo(2.8, 6.7, 6.5, 3.2, 12.0, 3.2)
       ..close();
     if (active) {
       canvas.drawPath(bubble, Paint()..color = color);
@@ -660,7 +691,7 @@ class _CommentPainter extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.85
+          ..strokeWidth = 1.95
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
@@ -701,13 +732,13 @@ class _HeartPainter extends CustomPainter {
     canvas.save();
     canvas.scale(s, s);
     final heart = Path()
-      ..moveTo(12.0, 19.8)
-      ..cubicTo(12.0, 19.8, 4.2, 15.0, 3.5, 10.2)
-      ..cubicTo(2.9, 6.7, 5.4, 4.3, 8.2, 4.3)
-      ..cubicTo(9.9, 4.3, 11.2, 5.2, 12.0, 6.5)
-      ..cubicTo(12.8, 5.2, 14.1, 4.3, 15.8, 4.3)
-      ..cubicTo(18.6, 4.3, 21.1, 6.7, 20.5, 10.2)
-      ..cubicTo(19.8, 15.0, 12.0, 19.8, 12.0, 19.8)
+      ..moveTo(12.0, 20.8)
+      ..cubicTo(12.0, 20.8, 3.2, 15.5, 2.5, 10.1)
+      ..cubicTo(1.8, 6.2, 4.6, 3.4, 7.8, 3.4)
+      ..cubicTo(9.7, 3.4, 11.1, 4.4, 12.0, 5.9)
+      ..cubicTo(12.9, 4.4, 14.3, 3.4, 16.2, 3.4)
+      ..cubicTo(19.4, 3.4, 22.2, 6.2, 21.5, 10.1)
+      ..cubicTo(20.8, 15.5, 12.0, 20.8, 12.0, 20.8)
       ..close();
     if (liked) {
       canvas.drawPath(heart, Paint()..color = color);
@@ -717,7 +748,7 @@ class _HeartPainter extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.9
+          ..strokeWidth = 2.0
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
@@ -758,16 +789,16 @@ class _StarPainter extends CustomPainter {
     canvas.save();
     canvas.scale(s, s);
     final star = Path()
-      ..moveTo(12.0, 3.6)
-      ..lineTo(14.55, 8.78)
-      ..lineTo(20.26, 9.61)
-      ..lineTo(16.13, 13.63)
-      ..lineTo(17.1, 19.32)
-      ..lineTo(12.0, 16.64)
-      ..lineTo(6.9, 19.32)
-      ..lineTo(7.87, 13.63)
-      ..lineTo(3.74, 9.61)
-      ..lineTo(9.45, 8.78)
+      ..moveTo(12.0, 3.1)
+      ..lineTo(14.44, 9.54)
+      ..lineTo(21.32, 9.87)
+      ..lineTo(15.95, 14.18)
+      ..lineTo(17.76, 20.83)
+      ..lineTo(12.0, 17.05)
+      ..lineTo(6.24, 20.83)
+      ..lineTo(8.05, 14.18)
+      ..lineTo(2.68, 9.87)
+      ..lineTo(9.56, 9.54)
       ..close();
     if (favorited) {
       canvas.drawPath(
@@ -781,7 +812,7 @@ class _StarPainter extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4
+          ..strokeWidth = 1.5
           ..strokeJoin = StrokeJoin.round,
       );
     } else {
@@ -790,7 +821,7 @@ class _StarPainter extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.85
+          ..strokeWidth = 1.9
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
@@ -845,12 +876,12 @@ class _SuperTopicPainter extends CustomPainter {
     } else {
       final p = Paint()
         ..color = color
-        ..strokeWidth = 2.0
+        ..strokeWidth = 2.1
         ..strokeCap = StrokeCap.round;
-      canvas.drawLine(const Offset(4.8, 9.2), const Offset(19.2, 9.2), p);
-      canvas.drawLine(const Offset(4.0, 14.8), const Offset(20.0, 14.8), p);
-      canvas.drawLine(const Offset(10.5, 4.4), const Offset(8.1, 19.6), p);
-      canvas.drawLine(const Offset(16.0, 4.4), const Offset(13.6, 19.6), p);
+      canvas.drawLine(const Offset(4.2, 8.8), const Offset(19.8, 8.8), p);
+      canvas.drawLine(const Offset(3.4, 15.2), const Offset(20.6, 15.2), p);
+      canvas.drawLine(const Offset(10.4, 3.6), const Offset(7.8, 20.4), p);
+      canvas.drawLine(const Offset(16.2, 3.6), const Offset(13.6, 20.4), p);
     }
     canvas.restore();
   }
@@ -906,79 +937,79 @@ class _LinkKindPainter extends CustomPainter {
     final cutFill = Paint()..color = cutout;
     switch (kind) {
       case LinkKind.web:
-        final left = RRect.fromRectAndRadius(const Rect.fromLTWH(3.4, 9.0, 9.8, 9.8), const Radius.circular(4.9));
-        final right = RRect.fromRectAndRadius(const Rect.fromLTWH(10.8, 5.2, 9.8, 9.8), const Radius.circular(4.9));
+        final left = RRect.fromRectAndRadius(const Rect.fromLTWH(1.8, 8.4, 11.4, 11.4), const Radius.circular(5.7));
+        final right = RRect.fromRectAndRadius(const Rect.fromLTWH(10.8, 4.2, 11.4, 11.4), const Radius.circular(5.7));
         canvas.save();
         canvas.translate(12, 12);
         canvas.rotate(-0.785);
         canvas.translate(-12, -12);
-        canvas.drawRRect(left, stroke);
-        canvas.drawRRect(right, stroke);
+        canvas.drawRRect(left, stroke..strokeWidth = 2.2);
+        canvas.drawRRect(right, stroke..strokeWidth = 2.2);
         canvas.restore();
       case LinkKind.video:
-        final frame = RRect.fromRectAndRadius(const Rect.fromLTWH(2.6, 4.6, 18.8, 14.8), const Radius.circular(4.5));
+        final frame = RRect.fromRectAndRadius(const Rect.fromLTWH(2.0, 3.8, 20.0, 16.4), const Radius.circular(4.8));
         canvas.drawRRect(frame, fill);
         final play = Path()
-          ..moveTo(10.0, 8.5)
-          ..lineTo(15.8, 12.0)
-          ..lineTo(10.0, 15.5)
+          ..moveTo(9.8, 8.0)
+          ..lineTo(16.2, 12.0)
+          ..lineTo(9.8, 16.0)
           ..close();
         canvas.drawPath(play, cutFill);
       case LinkKind.audio:
-        for (final (x, y1, y2) in [(6.0, 9.4, 14.6), (10.0, 5.2, 18.8), (14.0, 8.0, 16.0), (18.0, 10.2, 13.8)]) {
-          canvas.drawLine(Offset(x, y1), Offset(x, y2), stroke..strokeWidth = 2.3);
+        for (final (x, y1, y2) in [(4.8, 8.8, 15.2), (9.6, 4.0, 20.0), (14.4, 7.2, 16.8), (19.2, 9.6, 14.4)]) {
+          canvas.drawLine(Offset(x, y1), Offset(x, y2), stroke..strokeWidth = 2.4);
         }
       case LinkKind.article:
-        final doc = RRect.fromRectAndRadius(const Rect.fromLTWH(4.6, 3.0, 14.8, 18.0), const Radius.circular(3.8));
+        final doc = RRect.fromRectAndRadius(const Rect.fromLTWH(3.8, 2.2, 16.4, 19.6), const Radius.circular(4.0));
         canvas.drawRRect(doc, fill);
-        canvas.drawLine(const Offset(8.4, 8.6), const Offset(15.6, 8.6), cut);
-        canvas.drawLine(const Offset(8.4, 12.4), const Offset(15.6, 12.4), cut);
-        canvas.drawLine(const Offset(8.4, 16.1), const Offset(12.6, 16.1), cut);
+        canvas.drawLine(const Offset(7.9, 8.2), const Offset(16.1, 8.2), cut..strokeWidth = 2.0);
+        canvas.drawLine(const Offset(7.9, 12.2), const Offset(16.1, 12.2), cut..strokeWidth = 2.0);
+        canvas.drawLine(const Offset(7.9, 16.2), const Offset(12.7, 16.2), cut..strokeWidth = 2.0);
       case LinkKind.place:
         final pin = Path()
-          ..moveTo(12.0, 21.2)
-          ..cubicTo(12.0, 21.2, 18.6, 15.3, 18.6, 10.3)
-          ..arcToPoint(const Offset(5.4, 10.3), radius: const Radius.circular(6.6), clockwise: false)
-          ..cubicTo(5.4, 15.3, 12.0, 21.2, 12.0, 21.2)
+          ..moveTo(12.0, 21.8)
+          ..cubicTo(12.0, 21.8, 19.2, 15.4, 19.2, 9.6)
+          ..arcToPoint(const Offset(4.8, 9.6), radius: const Radius.circular(7.2), clockwise: false)
+          ..cubicTo(4.8, 15.4, 12.0, 21.8, 12.0, 21.8)
           ..close();
         canvas.drawPath(pin, fill);
-        canvas.drawCircle(const Offset(12.0, 10.2), 2.55, cutFill);
+        canvas.drawCircle(const Offset(12.0, 9.5), 2.8, cutFill);
       case LinkKind.superTopic:
         break;
       case LinkKind.vote:
-        final card = RRect.fromRectAndRadius(const Rect.fromLTWH(3.6, 3.8, 16.8, 16.4), const Radius.circular(4.2));
+        final card = RRect.fromRectAndRadius(const Rect.fromLTWH(2.6, 2.8, 18.8, 18.4), const Radius.circular(4.5));
         canvas.drawRRect(card, fill);
-        canvas.drawLine(const Offset(8.0, 15.8), const Offset(8.0, 12.0), cut..strokeWidth = 2.1);
-        canvas.drawLine(const Offset(12.0, 15.8), const Offset(12.0, 8.2), cut..strokeWidth = 2.1);
-        canvas.drawLine(const Offset(16.0, 15.8), const Offset(16.0, 10.6), cut..strokeWidth = 2.1);
+        canvas.drawLine(const Offset(7.6, 16.4), const Offset(7.6, 12.0), cut..strokeWidth = 2.2);
+        canvas.drawLine(const Offset(12.0, 16.4), const Offset(12.0, 7.6), cut..strokeWidth = 2.2);
+        canvas.drawLine(const Offset(16.4, 16.4), const Offset(16.4, 10.4), cut..strokeWidth = 2.2);
       case LinkKind.lottery:
-        final box = RRect.fromRectAndRadius(const Rect.fromLTWH(4.2, 9.6, 15.6, 10.8), const Radius.circular(2.8));
+        final box = RRect.fromRectAndRadius(const Rect.fromLTWH(3.4, 9.8, 17.2, 11.4), const Radius.circular(3.0));
         canvas.drawRRect(box, fill);
-        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(3.2, 6.6, 17.6, 3.4), const Radius.circular(1.6)), fill);
-        canvas.drawLine(const Offset(12.0, 6.6), const Offset(12.0, 20.4), cut..strokeWidth = 2.0);
-        canvas.drawCircle(const Offset(9.5, 4.9), 1.9, stroke..strokeWidth = 1.7);
-        canvas.drawCircle(const Offset(14.5, 4.9), 1.9, stroke..strokeWidth = 1.7);
+        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2.4, 6.2, 19.2, 3.8), const Radius.circular(1.7)), fill);
+        canvas.drawLine(const Offset(12.0, 6.2), const Offset(12.0, 21.2), cut..strokeWidth = 2.1);
+        canvas.drawCircle(const Offset(9.2, 4.4), 2.1, stroke..strokeWidth = 1.8);
+        canvas.drawCircle(const Offset(14.8, 4.4), 2.1, stroke..strokeWidth = 1.8);
       case LinkKind.group:
-        canvas.drawCircle(const Offset(9.4, 8.8), 3.3, fill);
+        canvas.drawCircle(const Offset(9.1, 8.2), 3.6, fill);
         final a = Path()
-          ..moveTo(3.8, 18.8)
-          ..cubicTo(4.5, 15.4, 6.8, 13.8, 9.4, 13.8)
-          ..cubicTo(12.0, 13.8, 14.3, 15.4, 15.0, 18.8)
+          ..moveTo(2.8, 19.4)
+          ..cubicTo(3.6, 15.6, 6.2, 13.8, 9.1, 13.8)
+          ..cubicTo(12.0, 13.8, 14.6, 15.6, 15.4, 19.4)
           ..close();
         canvas.drawPath(a, fill);
-        canvas.drawCircle(const Offset(16.1, 10.0), 2.4, fill);
+        canvas.drawCircle(const Offset(16.6, 9.6), 2.6, fill);
         final b = Path()
-          ..moveTo(15.6, 14.3)
-          ..cubicTo(17.9, 14.3, 19.6, 15.6, 20.2, 18.2);
-        canvas.drawPath(b, stroke..strokeWidth = 1.9);
+          ..moveTo(16.0, 14.2)
+          ..cubicTo(18.6, 14.2, 20.6, 15.7, 21.2, 18.8);
+        canvas.drawPath(b, stroke..strokeWidth = 2.0);
       case LinkKind.live:
         canvas.drawRRect(
-          RRect.fromRectAndRadius(const Rect.fromLTWH(4.0, 7.2, 16.0, 12.2), const Radius.circular(2.8)),
+          RRect.fromRectAndRadius(const Rect.fromLTWH(2.8, 6.8, 18.4, 13.8), const Radius.circular(3.2)),
           fill,
         );
-        canvas.drawLine(const Offset(9.2, 4.4), const Offset(12.0, 7.2), stroke..strokeWidth = 1.9);
-        canvas.drawLine(const Offset(14.8, 4.4), const Offset(12.0, 7.2), stroke..strokeWidth = 1.9);
-        canvas.drawCircle(const Offset(12.0, 13.3), 2.3, Paint()..color = cutout);
+        canvas.drawLine(const Offset(8.6, 3.4), const Offset(12.0, 6.8), stroke..strokeWidth = 2.0);
+        canvas.drawLine(const Offset(15.4, 3.4), const Offset(12.0, 6.8), stroke..strokeWidth = 2.0);
+        canvas.drawCircle(const Offset(12.0, 13.7), 2.6, Paint()..color = cutout);
     }
     canvas.restore();
   }
@@ -1013,15 +1044,15 @@ class _ImagePainter extends CustomPainter {
     final s = size.width / 24.0;
     canvas.save();
     canvas.scale(s, s);
-    final frame = RRect.fromRectAndRadius(const Rect.fromLTWH(2.8, 3.8, 18.4, 16.4), const Radius.circular(4.2));
+    final frame = RRect.fromRectAndRadius(const Rect.fromLTWH(2.0, 3.0, 20.0, 18.0), const Radius.circular(4.5));
     canvas.drawRRect(frame, Paint()..color = color);
-    canvas.drawCircle(const Offset(8.6, 9.2), 1.85, Paint()..color = cutout);
+    canvas.drawCircle(const Offset(8.2, 8.8), 2.05, Paint()..color = cutout);
     final hill = Path()
-      ..moveTo(5.6, 17.6)
-      ..lineTo(10.6, 12.6)
-      ..lineTo(13.8, 15.6)
-      ..lineTo(16.2, 13.0)
-      ..lineTo(18.6, 17.6)
+      ..moveTo(5.0, 18.2)
+      ..lineTo(10.4, 12.6)
+      ..lineTo(13.9, 15.9)
+      ..lineTo(16.6, 13.0)
+      ..lineTo(19.0, 18.2)
       ..close();
     canvas.drawPath(hill, Paint()..color = cutout);
     canvas.restore();

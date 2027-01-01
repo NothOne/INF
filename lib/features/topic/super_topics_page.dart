@@ -522,6 +522,7 @@ class SuperTopicsPageState extends State<SuperTopicsPage> with TickerProviderSta
     final scheme = Theme.of(context).colorScheme;
     await showActionSheet<void>(
       context: context,
+      frosted: false,
       builder: (sheetContext) => SafeArea(
         top: false,
         child: Padding(

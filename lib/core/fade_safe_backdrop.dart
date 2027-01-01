@@ -26,19 +26,42 @@ class FadeSafeBackdrop extends SingleChildRenderObjectWidget {
   @override
   RenderObject createRenderObject(BuildContext context) => RenderFadeSafeBackdrop()
     ..filter = filter
-    ..enabled = enabled;
+    ..enabled = enabled
+    ..backdropKey = BackdropGroup.of(context)?.backdropKey;
 
   @override
   void updateRenderObject(BuildContext context, RenderFadeSafeBackdrop renderObject) {
     renderObject
       ..filter = filter
-      ..enabled = enabled;
+      ..enabled = enabled
+      ..backdropKey = BackdropGroup.of(context)?.backdropKey;
   }
 }
 
 class RenderFadeSafeBackdrop extends RenderProxyBox {
-  ui.ImageFilter? filter;
-  bool enabled = true;
+  ui.ImageFilter? _filter;
+  ui.ImageFilter? get filter => _filter;
+  set filter(ui.ImageFilter? value) {
+    if (_filter == value) return;
+    _filter = value;
+    markNeedsPaint();
+  }
+
+  bool _enabled = true;
+  bool get enabled => _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    markNeedsPaint();
+  }
+
+  BackdropKey? _backdropKey;
+  BackdropKey? get backdropKey => _backdropKey;
+  set backdropKey(BackdropKey? value) {
+    if (_backdropKey == value) return;
+    _backdropKey = value;
+    markNeedsPaint();
+  }
 
   @override
   bool get alwaysNeedsCompositing => true;
@@ -47,32 +70,53 @@ class RenderFadeSafeBackdrop extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     final existing = layer;
     final backdrop = existing is _FadeSafeLayer ? existing : _FadeSafeLayer();
-    backdrop.source = this;
+    backdrop
+      ..source = this
+      ..filter = _filter
+      ..backdropKey = _backdropKey;
     layer = backdrop;
     context.pushLayer(backdrop, super.paint, offset);
   }
 }
 
-class _FadeSafeLayer extends ContainerLayer {
+class _FadeSafeLayer extends BackdropFilterLayer {
   RenderFadeSafeBackdrop? source;
 
   @override
   bool get alwaysNeedsAddToScene => true;
 
   @override
+  void markNeedsAddToScene() {
+    // BackdropFilterLayer's filter/backdropKey setters call markNeedsAddToScene unconditionally,
+    // which asserts !alwaysNeedsAddToScene in Layer.
+  }
+
+  @override
   void addToScene(ui.SceneBuilder builder) {
-    final filter = source?.filter;
     if (filter == null || source?.enabled != true || insideFade(this)) {
       engineLayer = null;
       addChildrenToScene(builder);
       return;
     }
-    final old = engineLayer;
-    engineLayer = builder.pushBackdropFilter(
-      filter,
-      oldLayer: old is ui.BackdropFilterEngineLayer ? old : null,
-    );
-    addChildrenToScene(builder);
-    builder.pop();
+    if (backdropKey != null && _inNestedRenderPass(this)) {
+      // Do not reuse a page BackdropGroup key from inside a nested render pass.
+      final old = engineLayer;
+      engineLayer = builder.pushBackdropFilter(
+        filter!,
+        blendMode: blendMode,
+        oldLayer: old is ui.BackdropFilterEngineLayer ? old : null,
+      );
+      addChildrenToScene(builder);
+      builder.pop();
+      return;
+    }
+    super.addToScene(builder);
   }
+}
+
+bool _inNestedRenderPass(Layer layer) {
+  for (Layer? parent = layer.parent; parent != null; parent = parent.parent) {
+    if (parent is BackdropFilterLayer || parent is ShaderMaskLayer) return true;
+  }
+  return false;
 }

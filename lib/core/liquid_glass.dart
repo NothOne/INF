@@ -25,12 +25,18 @@ import 'prefs.dart' show DarkTone, LiquidTier;
 /// The tier only changes the rim's ceiling: standard keeps the light shader's soft edge, ultra
 /// spends the brighter one iOS 27 measures on its controls. Everything else the shaders share
 /// stays at the slider's value, so switching tiers never moves a slider the user set.
-GlassThemeData liquidGlassTheme(InfLook look, {Color? tint}) {
+GlassThemeData liquidGlassTheme(InfLook look, {Color? tint, bool frosted = true}) {
   GlassThemeSettings tune(GlassThemeSettings base, double body, {double rimBoost = 1.0}) => base.copyWith(
         glassColor: tint ?? base.glassColor!.withValues(alpha: body),
         thickness: 12 + 40 * look.refraction,
         refractiveIndex: 1.1 + 0.28 * look.refraction,
-        frost: 28 * (1 - look.liquidClarity),
+        // Hits the 6-tap frostAt fast path on ultra (uFrost.z <= 0.3) instead of the 45-tap loop;
+        // standard derives its blur from frost * 0.25 so this does not affect it.
+        blur: 0.0,
+        frost: frosted ? 28 * (1 - look.liquidClarity) : 0.0,
+        // Keeps RenderLiquidGlassLayer to a single plain blur pass: non-unit frostWeight adds an
+        // extra full-screen ColorFilter BackdropFilterLayer (or ImageFilter.compose when shared).
+        frostWeight: 1.0,
         rimLight: base.rimLight! * (look.liquidUltra ? 2.4 : 2) * look.liquidShine * rimBoost,
       );
   final clarity = look.liquidClarity;
@@ -52,14 +58,25 @@ GlassThemeData liquidGlassTheme(InfLook look, {Color? tint}) {
 /// [liquidGlassTheme] for the look in the surrounding theme, so a preview with a look of its own
 /// follows its own sliders.
 class LiquidGlassTheme extends StatelessWidget {
-  const LiquidGlassTheme({super.key, this.tint, required this.child});
+  const LiquidGlassTheme({super.key, this.tint, this.frosted, required this.child});
 
   final Color? tint;
+
+  /// When `false`, drops backdrop frost for surfaces over a solid static background (such as the
+  /// tablet side rail over `PaperBackground`). When `null`, inherits whether an enclosing
+  /// [GlassTheme] already disabled frost.
+  final bool? frosted;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      GlassTheme(data: liquidGlassTheme(InfLook.of(context), tint: tint), child: child);
+  Widget build(BuildContext context) {
+    final effectiveFrosted =
+        frosted ?? ((GlassTheme.maybeOf(context)?.data.settingsFor(context)?.frost ?? 1) > 0);
+    return GlassTheme(
+      data: liquidGlassTheme(InfLook.of(context), tint: tint, frosted: effectiveFrosted),
+      child: child,
+    );
+  }
 }
 
 /// The settings for glass that words are read on: a post's menu, the reply box, the composer's
@@ -221,10 +238,9 @@ class _InfGlassQualityState extends State<InfGlassQuality> {
   Widget build(BuildContext context) {
     final ultra = widget.look.liquidUltra;
     return GlassAdaptiveScope(
-      // A new key restarts the adapter, which is how the premium glass comes back if the step down
-      // is turned down: the scope steps itself down on its own diagnostics, and only a fresh
-      // adapter can be told to try premium again.
-      key: ValueKey<int>(_generation),
+      // Bumping resetToken restarts the adapter without remounting the Navigator subtree below,
+      // which is how premium glass comes back if the step down is turned down.
+      resetToken: _generation,
       minQuality: ultra ? GlassQuality.standard : GlassQuality.minimal,
       maxQuality: ultra ? GlassQuality.premium : GlassQuality.standard,
       initialQuality: ultra ? GlassQuality.premium : GlassQuality.standard,

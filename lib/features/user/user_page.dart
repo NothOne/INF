@@ -25,6 +25,7 @@ import '../../core/widgets/avatar.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/pager_tail.dart';
+import '../../core/widgets/popup_anchor.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
@@ -34,17 +35,20 @@ import '../../core/widgets/user_marks.dart';
 import '../../core/widgets/viewer_hero.dart';
 
 class UserPage extends StatefulWidget {
-  const UserPage({super.key, required this.uid});
+  const UserPage({super.key, required this.uid, this.seed});
 
   final String uid;
+  final User? seed;
 
   @override
   State<UserPage> createState() => _UserPageState();
 }
 
 class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
-  UserProfile? _profile;
-  bool _loading = true;
+  late UserProfile? _profile = (widget.seed == null || widget.seed!.id.isEmpty)
+      ? null
+      : UserProfile(user: widget.seed!).withFollowing(RelationStore.instance.following(widget.seed!));
+  late bool _loading = _profile == null;
   bool _followBusy = false;
   Object? _error;
 
@@ -84,6 +88,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _outer.addListener(_outerMoved);
+    if (_profile != null) _start(_tabs[_tabController.index], notify: false);
     _load();
   }
 
@@ -111,7 +116,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
 
   String _key(ProfileTab tab) => tab == ProfileTab.posts ? 'posts:${_filter.name}' : tab.name;
 
-  void _start(ProfileTab tab) {
+  void _start(ProfileTab tab, {bool notify = true}) {
     final profile = _profile;
     if (profile == null) return;
     final uid = profile.user.id;
@@ -120,7 +125,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       if (_photos != null) return;
       _photos = PagingController<ProfilePhoto>(fetch: (cursor) => api.profilePhotos(uid, cursor), id: (photo) => photo.media.url)
         ..refresh();
-      setState(() {});
+      if (notify) setState(() {});
       return;
     }
     final key = _key(tab);
@@ -139,7 +144,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       id: (status) => status.id,
       remember: StatusStore.instance.remember,
     )..refresh();
-    setState(() {});
+    if (notify) setState(() {});
   }
 
   void _outerMoved() {
@@ -175,24 +180,6 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _loadTabs(String uid) async {
-    final extras = await WeiboApi.instance.profileExtras(uid);
-    final settle = RouteTransitionGate.waitUntilIdle();
-    if (settle != null) await settle;
-    if (!mounted) return;
-    setState(() => _extras = extras);
-    final tabs = extras.tabs;
-    if (listEquals(tabs, _tabs)) return;
-    final index = tabs.indexOf(_tabs[_tabController.index]);
-    final old = _tabController;
-    setState(() {
-      _tabs = tabs;
-      _tabController = _newTabs(index < 0 ? 0 : index);
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-    _start(_tabs[_tabController.index]);
-  }
-
   void _selectFilter(ProfilePostFilter filter) {
     if (filter == _filter) return;
     Haptic.selection.play();
@@ -217,10 +204,14 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
+    if (_profile == null) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else {
       _error = null;
-    });
+    }
     try {
       var uid = widget.uid;
       if (!RegExp(r'^\d+$').hasMatch(uid)) {
@@ -228,28 +219,47 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
         if (resolved == null) throw ApiException('找不到用户 ${widget.uid}');
         uid = resolved;
       }
-      final profile = await WeiboApi.instance.userProfile(uid);
+      final extrasFuture = WeiboApi.instance
+          .profileExtras(uid)
+          .then<ProfileExtras?>((extras) => extras, onError: (_) => null);
+      final results = await Future.wait<Object?>([
+        WeiboApi.instance.userProfile(uid),
+        extrasFuture,
+      ]);
+      final profile = results[0] as UserProfile?;
+      final extras = results[1] as ProfileExtras?;
       if (profile == null) throw ApiException('找不到用户 ${widget.uid}');
-      if (!mounted) return;
-      // Start fetching secondary profile tabs immediately, while deferring the heavy profile
-      // header layout commit until any push transition finishes.
-      final tabsReq = _loadTabs(profile.user.id);
       final settle = RouteTransitionGate.waitUntilIdle();
       if (settle != null) await settle;
       if (!mounted) return;
+      TabController? oldController;
       setState(() {
         _profile = profile.withFollowing(RelationStore.instance.following(profile.user));
         _loading = false;
+        if (extras != null) {
+          _extras = extras;
+          final tabs = extras.tabs;
+          if (!listEquals(tabs, _tabs)) {
+            final index = tabs.indexOf(_tabs[_tabController.index]);
+            oldController = _tabController;
+            oldController!.removeListener(_tabChanged);
+            _tabs = tabs;
+            _tabController = _newTabs(index < 0 ? 0 : index);
+          }
+        }
       });
+      if (oldController != null) {
+        final disposeMe = oldController!;
+        WidgetsBinding.instance.addPostFrameCallback((_) => disposeMe.dispose());
+      }
       _start(_tabs[_tabController.index]);
-      tabsReq.ignore();
     } catch (error) {
       final settle = RouteTransitionGate.waitUntilIdle();
       if (settle != null) await settle;
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = error;
+        if (_profile == null) _error = error;
       });
     }
   }
@@ -285,54 +295,47 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
 
   /// The page's `⋯`: the same menu, in the same place, as the one a post opens, so the app has one
   /// way of offering these rather than one per page.
-  void _showMenu(UserProfile profile, bool isSelf, BuildContext anchor) {
+  List<StatusAction> _menuActions(UserProfile profile, bool isSelf) {
     final user = profile.user;
     final blocked = RelationStore.instance.isBlocked(user.id);
-    showGlassActions(
-      context,
-      anchor: anchor,
-      originRadius: 20,
-      // Against the button's own corner: the header is where the finger already is.
-      placement: StatusMenuPlacement.anchored,
-      actions: [
+    return [
+      StatusAction(
+        icon: Icons.ios_share_rounded,
+        label: '分享用户',
+        run: () async => shareText(userShareText(user)),
+      ),
+      StatusAction(
+        icon: Icons.manage_search_rounded,
+        label: '搜索微博',
+        run: () async => openUserSearch(context, uid: user.id, name: user.screenName),
+      ),
+      StatusAction(
+        icon: Icons.date_range_rounded,
+        label: '按时间查看',
+        run: () async => openUserTime(context, uid: user.id, name: user.screenName),
+      ),
+      if (!isSelf)
         StatusAction(
-          icon: Icons.ios_share_rounded,
-          label: '分享用户',
-          run: () async => shareText(userShareText(user)),
+          icon: Icons.person_off_outlined,
+          label: '一键拉黑',
+          destructive: true,
+          startsGroup: true,
+          run: () => _blacklist(profile),
         ),
+      if (!isSelf)
         StatusAction(
-          icon: Icons.manage_search_rounded,
-          label: '搜索微博',
-          run: () async => openUserSearch(context, uid: user.id, name: user.screenName),
+          icon: Icons.report_outlined,
+          label: '举报用户',
+          destructive: true,
+          run: () async => openWeb(context, userReportLink(user.id)),
         ),
+      if (!isSelf)
         StatusAction(
-          icon: Icons.date_range_rounded,
-          label: '按时间查看',
-          run: () async => openUserTime(context, uid: user.id, name: user.screenName),
+          icon: blocked ? Icons.visibility_outlined : Icons.block_rounded,
+          label: blocked ? '取消屏蔽' : '屏蔽此人',
+          run: () => blocked ? _unblock(user) : confirmBlockUser(context, user),
         ),
-        if (!isSelf)
-          StatusAction(
-            icon: Icons.person_off_outlined,
-            label: '一键拉黑',
-            destructive: true,
-            startsGroup: true,
-            run: () => _blacklist(profile),
-          ),
-        if (!isSelf)
-          StatusAction(
-            icon: Icons.report_outlined,
-            label: '举报用户',
-            destructive: true,
-            run: () async => openWeb(context, userReportLink(user.id)),
-          ),
-        if (!isSelf)
-          StatusAction(
-            icon: blocked ? Icons.visibility_outlined : Icons.block_rounded,
-            label: blocked ? '取消屏蔽' : '屏蔽此人',
-            run: () => blocked ? _unblock(user) : confirmBlockUser(context, user),
-          ),
-      ],
-    );
+    ];
   }
 
   Future<void> _unblock(User user) async {
@@ -510,10 +513,13 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           systemOverlayStyle: overCover ? SystemUiOverlayStyle.light : null,
           title: title,
           actions: chrome.barActions(context, [
-            Builder(
-              // The button's own context, so the menu anchors to it rather than to the page.
-              builder: (buttonContext) => IconButton(
-                onPressed: () => _showMenu(profile, isSelf, buttonContext),
+            InfPopupAnchor<Object?>(
+              originRadius: 20,
+              // Against the button's own corner: the header is where the finger already is.
+              placement: StatusMenuPlacement.anchored,
+              actionsBuilder: (_) => _menuActions(profile, isSelf),
+              targetBuilder: (_, open) => IconButton(
+                onPressed: open,
                 tooltip: '更多',
                 icon: const Icon(Icons.more_horiz_rounded),
               ),
@@ -1073,9 +1079,9 @@ class _ProfileHeader extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(user.screenName, style: textTheme.titleLarge),
-                      if ((extras?.gender ?? user.gender) case final gender?) GenderMark(female: gender == 'f'),
-                      if ((extras?.verified ?? user.verifiedBadge) case final badge?) VerifiedMark(badge: badge),
-                      if ((extras?.vip ?? user.vip) case final vip?) VipMark(vip: vip),
+                      if ((extras?.gender ?? user.gender) case final gender?) GenderMark(female: gender == 'f', size: 19),
+                      if ((extras?.verified ?? user.verifiedBadge) case final badge?) VerifiedMark(badge: badge, size: 20),
+                      if ((extras?.vip ?? user.vip) case final vip?) VipMark(vip: vip, height: 16),
                     ],
                   ),
                   if (profile.verifiedReason != null && profile.verifiedReason!.isNotEmpty) ...[

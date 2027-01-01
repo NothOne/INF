@@ -1,5 +1,4 @@
-import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, TileMode, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -83,6 +82,12 @@ class ContainerTransformRoute<T> extends PageRoute<T> {
 
   @override
   bool get maintainState => true;
+
+  // The page underneath never slides or fades when a container expands out of it; keeping
+  // `canTransitionFrom` false stops the underlying route's secondaryAnimation (`_InfSlidePageTransitionsBuilder`)
+  // from translating the entire home feed and its liquid-glass controls every frame.
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
 
   @override
   Duration get transitionDuration => InfMotion.scale(const Duration(milliseconds: 450));
@@ -232,19 +237,13 @@ class _BackGestureDriverState extends State<_BackGestureDriver>
 /// is left of the travel it spends sliding from over the card to its own place.
 const double _alignFadeSpan = 0.3;
 
-/// How much the page is blurred at mid-flight, in sigma. Kept at 5.5 (down from 8) to trim
-/// full-screen GPU Gaussian fill cost on high-DPI 120 Hz screens while still hiding the handoff.
-const double _alignBlur = 5.5;
-
-/// Shared no-op filter reused when `ImageFiltered` is disabled so settled or invisible frames do
-/// not allocate a fresh `ImageFilter.blur(0, 0)` every tick.
-final ImageFilter _identityBlur = ImageFilter.blur(sigmaX: 0, sigmaY: 0, tileMode: TileMode.decal);
-
 /// Opacity, blur and offset of the aligned page at curved progress [t]. The route has no barrier,
 /// so a part-transparent page shows the very card the post was tapped on, and fading one out of
-/// the other hands the place over without a jump. Sharp, the page's copy of the post is not the
-/// card — the feed cuts a long post at six lines and a 全文 link — and that difference stayed on
-/// screen as the blur reached zero while the page was still opaque.
+/// the other hands the place over without a jump.
+///
+/// Full-screen `ImageFiltered(ImageFilter.blur)` is intentionally omitted (`blur: 0`): on high-DPI
+/// 120 Hz screens (such as 1600x2560 MatePad Mini / Maleoon 910) a full-screen blur pass adds
+/// ~6.5 ms/frame of GPU fill cost by itself, pushing the opening transition below 120 Hz.
 ///
 /// [travel] is how far the copy has moved from over the card to where the page puts it, and stays
 /// zero for the whole fade: crossed while apart, the two would both be seen at once.
@@ -254,14 +253,10 @@ final ImageFilter _identityBlur = ImageFilter.blur(sigmaX: 0, sigmaY: 0, tileMod
 @visibleForTesting
 ({double opacity, double blur, double travel}) containerAlignProfile(double t) {
   final fade = (t / _alignFadeSpan).clamp(0.0, 1.0);
-  // Rises as a quarter sine, so the blur is already several sigma while the page is only just
-  // showing; peaks a third of the way in, where the crossfade is past and the copy starts to move.
-  final focus = math.sin(math.pi * t / 2);
   return (
     // Smoothstep: eased at both ends, and exactly 0 and 1 at them.
     opacity: fade * fade * (3 - 2 * fade),
-    // Zero exactly where the page is invisible or settled, and nowhere else.
-    blur: 4 * _alignBlur * focus * (1 - focus),
+    blur: 0.0,
     travel: ((t - _alignFadeSpan) / (1 - _alignFadeSpan)).clamp(0.0, 1.0),
   );
 }
@@ -350,10 +345,6 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
             : aligned
                 ? profile.opacity
                 : Curves.easeOut.transform(((t - 0.18) / 0.5).clamp(0.0, 1.0));
-        // Unaligned, the page comes into focus as it fades in (capped at 6 sigma to keep
-        // high-DPI blur fill cost light, and skipped completely while the page is invisible).
-        final blur = settled ? 0.0 : (aligned ? profile.blur : 6.0 * (1 - pageOpacity));
-        final blurActive = blur > 0.25 && pageOpacity > 0.01;
         final fill = origin.color;
         final fillOpacity = fill == null ? 0.0 : 1 - Curves.easeIn.transform((t / 0.45).clamp(0.0, 1.0));
         final shape = RRect.fromRectAndRadius(rect, Radius.circular(radius));
@@ -369,7 +360,7 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
                 painter: _ShadowPainter(
                   shape,
                   // Fade the shadow out with the page so it never lingers over the page beneath
-                  // once the returning copy has dissolved, and skip blur work at the tail.
+                  // once the returning copy has dissolved.
                   alpha: (dark ? 0.45 : 0.16) *
                       (1 - (t - 0.85).clamp(0.0, 0.15) / 0.15) *
                       pageOpacity,
@@ -383,31 +374,26 @@ class _ContainerTransitionState extends State<_ContainerTransition> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Positioned.fromRect(
-                      rect: rect,
-                      child: ColoredBox(color: (fill ?? Colors.transparent).withValues(alpha: fillOpacity)),
+                    // Positioned.fill keeps Stack's child list shape constant across every frame
+                    // and avoids re-laying out the Stack on every tick: ClipRRect clips to `shape`.
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: fill != null && fillOpacity > 0.001
+                            ? fill.withValues(alpha: fillOpacity)
+                            : Colors.transparent,
+                      ),
                     ),
                     Opacity(
                       opacity: pageOpacity,
-                      child: ImageFiltered(
-                        enabled: blurActive,
-                        imageFilter: blurActive
-                            ? ImageFilter.blur(
-                                sigmaX: blur,
-                                sigmaY: blur,
-                                tileMode: TileMode.decal,
-                              )
-                            : _identityBlur,
-                        child: Transform.translate(
-                          offset: Offset(dx, dy),
-                          // Quiet only while the page is actually inside a translucent or blurred
-                          // pass: on return (and during an interactive back-gesture drag), the page
-                          // stays fully opaque and sharp for the first third of the shrink, so
-                          // bottom liquid-glass bars stay live instead of flashing flat on frame 0.
-                          child: GlassQuiet(
-                            quiet: !settled && (pageOpacity < 0.999 || blurActive),
-                            child: page!,
-                          ),
+                      child: Transform.translate(
+                        offset: Offset(dx, dy),
+                        // Stay quiet through the whole opening flight so live liquid glass does
+                        // not mount mid-expansion. On return (and during an interactive back
+                        // gesture), stay live for the opaque first third of the shrink so bottom
+                        // bars do not flash flat on frame 0.
+                        child: GlassQuiet(
+                          quiet: !settled && (!_settledOnce || pageOpacity < 0.999),
+                          child: page!,
                         ),
                       ),
                     ),
@@ -434,6 +420,10 @@ class _ShapeClipper extends CustomClipper<RRect> {
   bool shouldReclip(_ShapeClipper oldClipper) => oldClipper.shape != shape;
 }
 
+/// Soft elevation halo around the expanding/shrinking card without `MaskFilter.blur`:
+/// a full-screen `MaskFilter.blur(18)` on an animated RRect measured ~4 ms/frame on Maleoon 910
+/// (1600x2560), pushing 120 Hz route transitions over budget. Three concentric translucent strokes
+/// give crisp separation from the dimmed page underneath in < 0.1 ms.
 class _ShadowPainter extends CustomPainter {
   _ShadowPainter(this.shape, {required this.alpha});
 
@@ -442,13 +432,20 @@ class _ShadowPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (alpha <= 0) return;
-    canvas.drawRRect(
-      shape.shift(const Offset(0, 6)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: alpha)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
-    );
+    if (alpha <= 0.001) return;
+    final paint = Paint()..style = PaintingStyle.stroke;
+    final base = shape.shift(const Offset(0, 3));
+    const rings = [
+      (inflate: 1.5, width: 3.0, weight: 0.38),
+      (inflate: 5.0, width: 5.0, weight: 0.18),
+      (inflate: 10.0, width: 6.0, weight: 0.07),
+    ];
+    for (final ring in rings) {
+      paint
+        ..color = Colors.black.withValues(alpha: alpha * ring.weight)
+        ..strokeWidth = ring.width;
+      canvas.drawRRect(base.inflate(ring.inflate), paint);
+    }
   }
 
   @override

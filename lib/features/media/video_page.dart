@@ -23,7 +23,10 @@ import '../../core/video_surface.dart';
 import '../../core/widgets/cast_sheet.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/covered_snapshot.dart';
+import '../../core/widgets/popup_anchor.dart';
 import '../../core/widgets/smart_image.dart';
+import '../../core/widgets/status_actions.dart';
+import 'ohos_hdr_view.dart';
 
 class VideoPage extends StatefulWidget {
   const VideoPage({
@@ -49,7 +52,10 @@ class VideoPage extends StatefulWidget {
 enum _Drag { none, seek, brightness, volume, dismiss }
 
 class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
-  bool get _wantHdr => Prefs.instance.hdrDisplay && (Native.isAndroid || Native.isIOS);
+  static final ThemeData _speedMenuTheme = ThemeData.dark(useMaterial3: true);
+
+  bool get _wantHdr =>
+      Prefs.instance.hdrDisplay && (Native.isAndroid || Native.isOhos || Native.isIOS);
   late bool _playingHdrStream = _wantHdr && widget.hdrUrl != null && widget.hdrUrl!.isNotEmpty;
   late String _url = _playingHdrStream ? widget.hdrUrl! : widget.url;
   bool _hdrHeld = false;
@@ -810,7 +816,15 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                           child: _ready
                               ? AspectRatio(
                                   aspectRatio: _controller.value.aspectRatio,
-                                  child: VideoPlayer(_controller),
+                                  child: Native.isOhos && !_pip && _playingHdrStream
+                                      ? Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            VideoPlayer(_controller),
+                                            OhosHdrVideoOverlay(controller: _controller),
+                                          ],
+                                        )
+                                      : VideoPlayer(_controller),
                                 )
                               : (widget.coverUrl != null && widget.coverUrl!.isNotEmpty
                                   ? SmartImage(url: widget.coverUrl, fit: BoxFit.contain, placeholderColor: Colors.black)
@@ -1017,31 +1031,43 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                                   ),
                                 ],
                                 const Spacer(),
-                                PopupMenuButton<double>(
-                                  initialValue: _boost.locked ? 2.0 : _speed,
+                                InfPopupAnchor<double>(
+                                  originRadius: 14,
+                                  menuWidth: 120,
+                                  surface: (context, child, radius) => Material(
+                                    color: const Color(0xE6202028),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: radius,
+                                      side: BorderSide(color: Colors.white.withValues(alpha: 0.14), width: 0.6),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Theme(
+                                      data: _speedMenuTheme,
+                                      child: child,
+                                    ),
+                                  ),
                                   onSelected: (speed) {
                                     _boost.clearLock();
                                     setState(() => _speed = speed);
                                     _controller.setPlaybackSpeed(speed);
                                   },
-                                  color: const Color(0xFF24242C),
-                                  itemBuilder: (context) => [
+                                  actionsBuilder: (context) => [
                                     for (final speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0])
-                                      PopupMenuItem(
-                                        value: speed,
-                                        child: Text(
-                                          '$speed×',
-                                          style: TextStyle(
-                                            color: speed == (_boost.locked ? 2.0 : _speed) ? Colors.amber : Colors.white,
-                                          ),
-                                        ),
+                                      StatusAction(
+                                        label: '$speed×',
+                                        checked: speed == (_boost.locked ? 2.0 : _speed),
+                                        returns: speed,
                                       ),
                                   ],
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                    child: Text(
-                                      '${_boost.locked ? 2.0 : _speed}×',
-                                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                                  targetBuilder: (context, open) => Semantics(
+                                    button: true,
+                                    onTap: open,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                      child: InfPopupValueText(
+                                        '${_boost.locked ? 2.0 : _speed}×',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                                      ),
                                     ),
                                   ),
                                 ),

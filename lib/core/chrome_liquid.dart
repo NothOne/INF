@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassButton, GlassContainer, GlassSheet, LiquidRoundedSuperellipse;
+    show GlassButton, GlassContainer, GlassQuality, GlassSheet, LiquidRoundedSuperellipse;
 
 import 'liquid_glass.dart';
 import 'look.dart' hide GlassSheet;
@@ -21,6 +21,7 @@ Widget _glass(
   double? height,
   Color? fill,
   EdgeInsetsGeometry? padding,
+  GlassQuality? quality,
 }) {
   if (GlassQuiet.of(context)) {
     return Container(
@@ -36,7 +37,7 @@ Widget _glass(
   }
   return GlassContainer(
     useOwnLayer: true,
-    quality: glassQualityOf(InfLook.of(context)),
+    quality: quality ?? glassQualityOf(InfLook.of(context)),
     height: height,
     padding: padding,
     shape: LiquidRoundedSuperellipse(borderRadius: radius?.topLeft.x ?? 16),
@@ -105,6 +106,7 @@ class LiquidChrome extends GlassChrome {
           context,
           height: _barTabsHeight,
           radius: BorderRadius.circular(_barTabsHeight / 2),
+          quality: GlassQuality.standard,
           child: child,
         ),
       );
@@ -136,7 +138,14 @@ class LiquidChrome extends GlassChrome {
   }
 
   @override
-  Widget actionSheet(BuildContext context, {required Widget child}) => GlassSheet(child: child);
+  Widget actionSheet(BuildContext context, {required Widget child}) => GlassSheet(
+        quality: GlassQuality.standard,
+        interactionScale: 1.0,
+        stretch: 0.0,
+        enableInteractionGlow: false,
+        enableSaturationGlow: false,
+        child: child,
+      );
 
   @override
   Widget edgePanel(BuildContext context, {required Widget child}) =>
@@ -144,7 +153,7 @@ class LiquidChrome extends GlassChrome {
 
   @override
   Widget floatingPanel(BuildContext context, {required BorderRadius radius, required Widget child, double body = 0}) =>
-      _glass(context, radius: radius, child: child);
+      _glass(context, radius: radius, quality: GlassQuality.standard, child: child);
 
   /// Glass with the accent as its icon, as iOS 26 draws a compose button: the colour marks the
   /// action without flooding a disc of it over the page. The tint carries only enough of it to keep
@@ -225,25 +234,26 @@ class LiquidChrome extends GlassChrome {
   @override
   SnackBar snackBar(BuildContext context, Widget content) {
     final dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-    // White text needs a dark body whatever lies behind it.
+    // White text needs a dark body whatever lies behind it; a translucent pill avoids a live
+    // backdrop copy and refraction pass for transient toasts.
     final tint = dark ? const Color(0xFF33343E) : const Color(0xFF2B2B33);
     return SnackBar(
       backgroundColor: Colors.transparent,
       elevation: 0,
       padding: EdgeInsets.zero,
-      content: LiquidGlassTheme(
-        tint: tint.withValues(alpha: 0.78),
-        child: _glass(
-          context,
-          radius: BorderRadius.circular(16),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          // A snackbar's fill is not the surface colour: it is dark in both appearances so white
-          // text reads on it.
-          fill: tint,
-          child: DefaultTextStyle(
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-            child: content,
-          ),
+      content: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: 0.88),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.7),
+          boxShadow: const [
+            BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 6)),
+          ],
+        ),
+        child: DefaultTextStyle(
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          child: content,
         ),
       ),
     );

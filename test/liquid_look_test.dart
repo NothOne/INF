@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inf_flutter/core/liquid_glass.dart';
 import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/prefs.dart' show VisualStyle;
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassButton, GlassContainer, GlassThemeSettings;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassButton, GlassThemeSettings;
 
 void main() {
   group('liquid glass theme', () {
@@ -58,7 +58,7 @@ void main() {
     });
   });
 
-  testWidgets('only liquid draws its snackbar as glass', (tester) async {
+  testWidgets('only liquid draws its snackbar as a translucent dark pill', (tester) async {
     Future<SnackBar> capture(InfChrome chrome) async {
       late SnackBar bar;
       await tester.pumpWidget(MaterialApp(
@@ -81,7 +81,10 @@ void main() {
     final liquid = await capture(const LiquidChrome());
     expect(liquid.backgroundColor, Colors.transparent);
     expect(liquid.elevation, 0);
-    expect((liquid.content as LiquidGlassTheme).child, isA<GlassContainer>());
+    expect(liquid.content, isA<Container>());
+    final decoration = (liquid.content as Container).decoration as BoxDecoration;
+    expect(decoration.borderRadius, BorderRadius.circular(16));
+    expect(decoration.color!.a, closeTo(0.88, 0.01));
   });
 
   testWidgets('the liquid compose button is a glass button that reports its own context', (tester) async {

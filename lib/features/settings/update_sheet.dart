@@ -24,6 +24,8 @@ Future<void> showUpdateSheet(BuildContext context) async {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      // Solid in every style: scrollable release notes and live download progress updates.
+      frosted: false,
       builder: (_) => const _UpdateSheet(),
     );
   } finally {
@@ -37,6 +39,7 @@ Future<bool> showUpdateChannelSheet(BuildContext context) async {
   final beforeCustom = Prefs.instance.customUpdateMirror;
   await showActionSheet<void>(
     context: context,
+    frosted: false,
     builder: (sheetContext) => AnimatedBuilder(
       animation: Prefs.instance,
       builder: (sheetContext, _) {

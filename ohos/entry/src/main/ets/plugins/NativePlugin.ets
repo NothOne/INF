@@ -9,13 +9,16 @@ import { vibrator } from '@kit.SensorServiceKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { webview } from '@kit.ArkWeb';
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
+import { hdrCapability } from '@kit.ArkGraphics2D';
 import AbilityAware from '@ohos/flutter_ohos/src/main/ets/embedding/engine/plugins/ability/AbilityAware';
 import { AbilityPluginBinding } from '@ohos/flutter_ohos/src/main/ets/embedding/engine/plugins/ability/AbilityPluginBinding';
 import { FlutterPlugin, FlutterPluginBinding } from '@ohos/flutter_ohos/src/main/ets/embedding/engine/plugins/FlutterPlugin';
 import MethodChannel, { MethodCallHandler, MethodResult } from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodChannel';
 import MethodCall from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodCall';
 import Log from '@ohos/flutter_ohos/src/main/ets/util/Log';
+import HdrImageView, { HDR_IMAGE_VIEW_TYPE, HdrImageViewFactory } from './HdrImageView';
+import { HDR_VIDEO_VIEW_TYPE, HdrVideoViewFactory } from './HdrVideoView';
 
 const TAG = 'NativePlugin';
 const DEFAULT_URL = 'https://m.weibo.cn/';
@@ -90,11 +93,9 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
   }
 
   /**
-   * Asks the engine for the panel's high refresh rate. The engine votes 60 fps on every vsync and
-   * never learns that a finger is down — `OhosTouchProcessor::VsyncVotingTouchValue` has no callers
-   * in the embedding, so the app would sit at 60 on a 120 Hz screen. `LTPODispatchHighFrameRate` is
-   * the only exported way into that vote: it reports a lift, which holds 120 for a moment and then
-   * falls back to 60 without a word, so this is safe to call whenever the page is being touched.
+   * Nudges LTPO to 120 Hz on startup (`peakRefreshRate`). Do not call this during touch drag:
+   * `LTPODispatchHighFrameRate` reports `TOUCH_TYPE_UP`, which clears `is_touch_down_` set by the
+   * engine's native `OhosTouchProcessor::VsyncVotingTouchValue` hook.
    */
   static voteFrameRate(): void {
     NativePlugin.engine?.getFlutterEngine().getFlutterNapi()?.LTPODispatchHighFrameRate();
@@ -103,6 +104,14 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
   onAttachedToEngine(binding: FlutterPluginBinding): void {
     this.channel = new MethodChannel(binding.getBinaryMessenger(), 'app.inf.flutter/native');
     this.channel.setMethodCallHandler(this);
+    binding.getPlatformViewRegistry().registerViewFactory(
+      HDR_IMAGE_VIEW_TYPE,
+      new HdrImageViewFactory(binding.getBinaryMessenger()),
+    );
+    binding.getPlatformViewRegistry().registerViewFactory(
+      HDR_VIDEO_VIEW_TYPE,
+      new HdrVideoViewFactory(),
+    );
     NativePlugin.engine = binding;
   }
 
@@ -187,9 +196,13 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
         result.success(null);
         break;
       case 'isHdrSupported':
+        result.success(this.isHdrSupported());
+        break;
       case 'setHdrMode':
+        result.success(await this.setHdrMode(call.argument('enabled') === true));
+        break;
       case 'hasHdrGainmap':
-        result.success(false);
+        result.success(await HdrImageView.hasGainmapFile(this.str(call, 'path') ?? ''));
         break;
       case 'saveImage':
         result.success(await this.saveToGallery(this.str(call, 'path'), this.str(call, 'name') ?? 'INF-image.jpg',
@@ -288,6 +301,30 @@ export default class NativePlugin implements FlutterPlugin, AbilityAware, Method
     } catch (error) {
       return false;
     }
+  }
+
+  private isHdrSupported(): boolean {
+    try {
+      const formats = display.getDefaultDisplaySync().hdrFormats ?? [];
+      return formats.some((format: hdrCapability.HDRFormat) => format !== hdrCapability.HDRFormat.NONE);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private async setHdrMode(enabled: boolean): Promise<boolean> {
+    const supported = this.isHdrSupported();
+    try {
+      const win = await this.window();
+      const wideSupported = await win.isWindowSupportWideGamut();
+      const target = enabled && supported && wideSupported
+        ? window.ColorSpace.WIDE_GAMUT
+        : window.ColorSpace.DEFAULT;
+      await win.setWindowColorSpace(target);
+    } catch (error) {
+      Log.w(TAG, `setHdrMode colorSpace failed: ${JSON.stringify(error)}`);
+    }
+    return enabled && supported;
   }
 
   private isMetered(): boolean {

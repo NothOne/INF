@@ -209,6 +209,42 @@ void main() {
     expect(decoration.color, const Color(0xFFFFC21A));
   });
 
+  testWidgets('InfVipGlyph centers uppercase text by cap-height baseline without trailing letterSpacing or border inset',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: infTheme(Brightness.light, AccentTheme.brand),
+        home: const Scaffold(
+          body: Row(
+            children: [
+              VipMark(vip: VipIcon('', 1.6, kind: 'vvip', level: 2), height: 18),
+              GenderMark(female: true, size: 19),
+              VerifiedMark(badge: VerifiedBadge.blue, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+    final box = tester.widget<Container>(find.descendant(of: find.byType(InfVipGlyph), matching: find.byType(Container)));
+    expect((box.decoration as BoxDecoration).border, isNull);
+    expect((box.foregroundDecoration as BoxDecoration).border, isNotNull);
+
+    final labelText = tester.widget<Text>(find.text('VVIP'));
+    expect(labelText.style?.letterSpacing, 0);
+    expect(labelText.textScaler, TextScaler.noScaling);
+
+    final baselines = tester.widgetList<Baseline>(find.descendant(of: find.byType(InfVipGlyph), matching: find.byType(Baseline))).toList();
+    final fontSize = 18 * 0.62;
+    final expectedBaseline = (18 + fontSize * (1490.0 / 2048.0)) / 2;
+    expect(baselines, hasLength(2));
+    for (final b in baselines) {
+      expect(b.baseline, closeTo(expectedBaseline, 0.001));
+    }
+
+    expect(tester.getSize(find.byType(GenderMark)), const Size(19, 19));
+    expect(tester.getSize(find.byType(VerifiedMark)), const Size(20, 20));
+  });
+
   test('infDisplayStyle applies InfDisplay font family and tabular figures', () {
     final style = infDisplayStyle(const TextStyle(fontSize: 16), fontWeight: FontWeight.w800);
     expect(style.fontFamily, 'InfDisplay');

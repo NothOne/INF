@@ -157,23 +157,13 @@ class CommentSortBar extends StatelessWidget {
   Widget _segmented(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final label = Theme.of(context).textTheme.labelSmall ?? const TextStyle();
-    if (GlassQuiet.of(context)) {
-      return _QuietSegmented(
-        height: 30,
-        labels: const ['按热度', '按时间'],
-        selectedIndex: _index,
-        selectedStyle: label.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
-        unselectedStyle: label.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
-      );
-    }
-    return GlassSegmentedControl(
-      quality: glassQualityOf(InfLook.of(context)),
+    return _SegmentedPill(
       height: 30,
-      segments: const [GlassSegment(label: '按热度'), GlassSegment(label: '按时间')],
+      labels: const ['按热度', '按时间'],
       selectedIndex: _index,
-      onSegmentSelected: (index) => onSort(index == 1),
-      selectedTextStyle: label.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
-      unselectedTextStyle: label.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+      onSelected: (index) => onSort(index == 1),
+      selectedStyle: label.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+      unselectedStyle: label.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
     );
   }
 
@@ -433,6 +423,83 @@ class _QuietSegmented extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SegmentedPill extends StatelessWidget {
+  const _SegmentedPill({
+    required this.height,
+    required this.labels,
+    required this.selectedIndex,
+    required this.selectedStyle,
+    required this.unselectedStyle,
+    required this.onSelected,
+  });
+
+  final double height;
+  final List<String> labels;
+  final int selectedIndex;
+  final TextStyle selectedStyle;
+  final TextStyle unselectedStyle;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final trackColor = isLight ? const Color(0x21767680) : const Color(0x3D787880);
+    final pillColor = isLight ? Colors.white : const Color(0x4DEBEBF5);
+    final innerRadius = BorderRadius.circular((height - 4) / 2);
+    final count = labels.length;
+    final alignmentX = count > 1 ? -1.0 + 2.0 * selectedIndex / (count - 1) : 0.0;
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: trackColor,
+        borderRadius: BorderRadius.circular(height / 2),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            duration: InfMotion.feedback,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment(alignmentX, 0),
+            child: FractionallySizedBox(
+              widthFactor: 1 / count,
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: pillColor,
+                  borderRadius: innerRadius,
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < count; i++)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelected(i),
+                    child: Center(
+                      child: AnimatedDefaultTextStyle(
+                        duration: InfMotion.feedback,
+                        style: i == selectedIndex ? selectedStyle : unselectedStyle,
+                        child: Text(
+                          labels[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

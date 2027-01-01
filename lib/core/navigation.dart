@@ -41,6 +41,7 @@ import '../features/settings/about_page.dart';
 import '../features/settings/appearance_page.dart';
 import '../features/settings/customize_page.dart';
 import '../features/settings/interaction_page.dart';
+import '../features/settings/open_source_page.dart';
 import '../features/settings/privacy_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/storage_page.dart';
@@ -192,8 +193,8 @@ Future<void> openCopyText(
       ),
     );
 
-Future<void> openUser(BuildContext context, String uid) =>
-    pushInf(context, UserPage(uid: uid), pane: 'user:$uid');
+Future<void> openUser(BuildContext context, String uid, {User? seed}) =>
+    pushInf(context, UserPage(uid: uid, seed: seed), pane: 'user:$uid');
 
 /// 搜他的微博: a keyword searched in one account's posts only.
 Future<void> openUserSearch(BuildContext context, {required String uid, required String name}) =>
@@ -291,6 +292,9 @@ Future<void> openSettingsPrivacy(BuildContext context) => pushInf(context, const
 Future<void> openSettingsStorage(BuildContext context) => pushInf(context, const SettingsStoragePage());
 
 Future<void> openSettingsAbout(BuildContext context) => pushInf(context, const SettingsAboutPage());
+
+Future<void> openSettingsOpenSource(BuildContext context) =>
+    pushInf(context, const SettingsOpenSourcePage());
 
 Future<void> openSettingsCustomize(BuildContext context) => pushInf(context, const SettingsCustomizePage());
 

@@ -28,6 +28,7 @@ Future<void> openChatLink(BuildContext context, String url) async {
 Future<void> showChatLinkSheet(BuildContext context, String url) {
   return showActionSheet<void>(
     context: context,
+    frosted: false,
     builder: (sheetContext) {
       final scheme = Theme.of(sheetContext).colorScheme;
       return SafeArea(

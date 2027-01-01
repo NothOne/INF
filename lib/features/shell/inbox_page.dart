@@ -67,121 +67,128 @@ class _InboxPageState extends State<InboxPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: UnreadMonitor.instance,
-      builder: (context, _) {
-        final counts = UnreadMonitor.instance.counts;
-        final notifyUnread = counts.notifications;
-        final messageUnread = counts.messages;
-        final appBar = AppBar(
-          centerTitle: true,
-          flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
-          title: _InboxSectionSwitch(
-            section: _section,
-            position: _sectionCurve,
-            notifyUnread: notifyUnread,
-            messageUnread: messageUnread,
-            onSelect: _selectSection,
-          ),
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
-            child: Material(
-              color: Colors.transparent,
-              child: ContentColumn(
-                child: InfChrome.of(context).barTabsFrame(
-                  context,
-                  child: ClipRect(
-                    child: AnimatedSwitcher(
-                      duration: InfMotion.feedback,
-                      switchInCurve: InfMotion.emphasized,
-                      switchOutCurve: Curves.easeInCubic,
-                      transitionBuilder: (child, animation) {
-                        final targetKey = ValueKey(_section == 0 ? 'inbox-notify-tabs' : 'inbox-message-tabs');
-                        final isIncoming = child.key == targetKey;
-                        final dir = _section == 1 ? 1.0 : -1.0;
-                        final slide = Tween<Offset>(
-                          begin: Offset((isIncoming ? 0.08 : -0.08) * dir, 0),
-                          end: Offset.zero,
-                        ).animate(animation);
-                        return FadeTransition(
-                          opacity: animation,
-                          child: SlideTransition(position: slide, child: child),
-                        );
-                      },
-                      child: _section == 0
-                          ? KeyedSubtree(
-                              key: const ValueKey('inbox-notify-tabs'),
-                              child: InfChrome.of(context).barTabs(
-                                context,
-                                framed: false,
-                                controller: _notifyTabs,
-                                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                                labels: [
-                                  for (final kind in NotificationKind.values)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(kind.label, style: const TextStyle(fontSize: 13.5)),
-                                        if (counts.of(kind) > 0) ...[
-                                          const SizedBox(width: 4),
-                                          CountBadge(count: counts.of(kind)),
-                                        ],
-                                      ],
-                                    ),
-                                ],
-                              ),
-                            )
-                          : KeyedSubtree(
-                              key: const ValueKey('inbox-message-tabs'),
-                              child: InfChrome.of(context).barTabs(
-                                context,
-                                framed: false,
-                                controller: _messageTabs,
-                                labels: const [
-                                  Text('关注的人', style: TextStyle(fontSize: 13.5)),
-                                  Text('未关注人', style: TextStyle(fontSize: 13.5)),
-                                ],
-                              ),
-                            ),
-                    ),
-                  ),
+    final appBar = AppBar(
+      centerTitle: true,
+      flexibleSpace: widget.standalone ? lookBarBackground(context) : null,
+      title: _InboxSectionSwitch(
+        section: _section,
+        position: _sectionCurve,
+        onSelect: _selectSection,
+      ),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(InfChrome.barTabsHeight),
+        child: Material(
+          color: Colors.transparent,
+          child: ContentColumn(
+            child: InfChrome.of(context).barTabsFrame(
+              context,
+              child: ClipRect(
+                child: AnimatedSwitcher(
+                  duration: InfMotion.feedback,
+                  switchInCurve: InfMotion.emphasized,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) {
+                    final targetKey = ValueKey(_section == 0 ? 'inbox-notify-tabs' : 'inbox-message-tabs');
+                    final isIncoming = child.key == targetKey;
+                    final dir = _section == 1 ? 1.0 : -1.0;
+                    final slide = Tween<Offset>(
+                      begin: Offset((isIncoming ? 0.08 : -0.08) * dir, 0),
+                      end: Offset.zero,
+                    ).animate(animation);
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(position: slide, child: child),
+                    );
+                  },
+                  child: _section == 0
+                      ? KeyedSubtree(
+                          key: const ValueKey('inbox-notify-tabs'),
+                          child: InfChrome.of(context).barTabs(
+                            context,
+                            framed: false,
+                            controller: _notifyTabs,
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                            labels: [
+                              for (final kind in NotificationKind.values)
+                                _InboxNotifyTabLabel(kind: kind),
+                            ],
+                          ),
+                        )
+                      : KeyedSubtree(
+                          key: const ValueKey('inbox-message-tabs'),
+                          child: InfChrome.of(context).barTabs(
+                            context,
+                            framed: false,
+                            controller: _messageTabs,
+                            labels: const [
+                              Text('关注的人', style: TextStyle(fontSize: 13.5)),
+                              Text('未关注人', style: TextStyle(fontSize: 13.5)),
+                            ],
+                          ),
+                        ),
                 ),
               ),
             ),
           ),
-        );
-        return Scaffold(
-          backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
-          extendBodyBehindAppBar: true,
-          appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
-          body: Stack(
-            children: [
-              _InboxSectionLayer(
-                position: _sectionCurve,
-                index: 0,
-                active: _section == 0,
-                child: NotifyTabBody(
-                  controller: _notifyTabs,
-                  shellTab: InfNavDest.inbox,
-                  active: _section == 0,
-                  standalone: widget.standalone,
-                ),
-              ),
-              _InboxSectionLayer(
-                position: _sectionCurve,
-                index: 1,
-                active: _section == 1,
-                child: MessageTabBody(
-                  controller: _messageTabs,
-                  shellTab: InfNavDest.inbox,
-                  active: _section == 1,
-                  standalone: widget.standalone,
-                ),
-              ),
-            ],
+        ),
+      ),
+    );
+    return Scaffold(
+      backgroundColor: widget.standalone ? Theme.of(context).colorScheme.surface : Colors.transparent,
+      extendBodyBehindAppBar: true,
+      appBar: widget.standalone ? appBar : ShellTopBar(child: appBar),
+      body: Stack(
+        children: [
+          _InboxSectionLayer(
+            position: _sectionCurve,
+            index: 0,
+            active: _section == 0,
+            child: NotifyTabBody(
+              controller: _notifyTabs,
+              shellTab: InfNavDest.inbox,
+              active: _section == 0,
+              standalone: widget.standalone,
+            ),
           ),
+          _InboxSectionLayer(
+            position: _sectionCurve,
+            index: 1,
+            active: _section == 1,
+            child: MessageTabBody(
+              controller: _messageTabs,
+              shellTab: InfNavDest.inbox,
+              active: _section == 1,
+              standalone: widget.standalone,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InboxNotifyTabLabel extends StatelessWidget {
+  const _InboxNotifyTabLabel({required this.kind});
+
+  final NotificationKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: UnreadMonitor.instance,
+      builder: (context, child) {
+        final count = UnreadMonitor.instance.counts.of(kind);
+        if (count <= 0) return child!;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            child!,
+            const SizedBox(width: 4),
+            CountBadge(count: count),
+          ],
         );
       },
+      child: Text(kind.label, style: const TextStyle(fontSize: 13.5)),
     );
   }
 }
@@ -235,56 +242,60 @@ class _InboxSectionSwitch extends StatelessWidget {
   const _InboxSectionSwitch({
     required this.section,
     required this.position,
-    required this.notifyUnread,
-    required this.messageUnread,
     required this.onSelect,
   });
 
   final int section;
   final Animation<double> position;
-  final int notifyUnread;
-  final int messageUnread;
   final ValueChanged<int> onSelect;
 
   static String _label(String name, int unread) => unread > 0 ? '$name ${unread > 99 ? '99+' : unread}' : name;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final labelStyle = Theme.of(context).textTheme.titleSmall ?? const TextStyle(fontSize: 14);
-    final notifyLabel = _label('通知', notifyUnread);
-    final messageLabel = _label('私信', messageUnread);
-    if (InfLook.of(context).liquid) {
-      final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      final extraChars = (notifyLabel.length > messageLabel.length ? notifyLabel.length : messageLabel.length) - 2;
-      final width = (196.0 + (extraChars > 0 ? extraChars * 11.0 : 0.0)) * textScale.clamp(1.0, 1.25);
-      final maxWidth = (MediaQuery.sizeOf(context).width - 48).clamp(196.0, 280.0);
-      return SizedBox(
-        width: width.clamp(196.0, maxWidth),
-        child: GlassSegmentedControl(
-          quality: glassQualityOf(InfLook.of(context)),
-          height: 36,
-          segments: [
-            GlassSegment(label: notifyLabel),
-            GlassSegment(label: messageLabel),
-          ],
-          selectedIndex: section,
-          onSegmentSelected: onSelect,
-          selectedTextStyle: labelStyle.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
-          unselectedTextStyle: labelStyle.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
-        ),
-      );
-    }
     return AnimatedBuilder(
-      animation: position,
-      builder: (context, _) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _tab(context, 0, '通知', notifyUnread, position.value),
-          const SizedBox(width: 20),
-          _tab(context, 1, '私信', messageUnread, position.value),
-        ],
-      ),
+      animation: UnreadMonitor.instance,
+      builder: (context, _) {
+        final counts = UnreadMonitor.instance.counts;
+        final notifyUnread = counts.notifications;
+        final messageUnread = counts.messages;
+        final scheme = Theme.of(context).colorScheme;
+        final labelStyle = Theme.of(context).textTheme.titleSmall ?? const TextStyle(fontSize: 14);
+        final notifyLabel = _label('通知', notifyUnread);
+        final messageLabel = _label('私信', messageUnread);
+        if (InfLook.of(context).liquid) {
+          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final extraChars = (notifyLabel.length > messageLabel.length ? notifyLabel.length : messageLabel.length) - 2;
+          final width = (196.0 + (extraChars > 0 ? extraChars * 11.0 : 0.0)) * textScale.clamp(1.0, 1.25);
+          final maxWidth = (MediaQuery.sizeOf(context).width - 48).clamp(196.0, 280.0);
+          return SizedBox(
+            width: width.clamp(196.0, maxWidth),
+            child: GlassSegmentedControl(
+              quality: glassQualityOf(InfLook.of(context)),
+              height: 36,
+              segments: [
+                GlassSegment(label: notifyLabel),
+                GlassSegment(label: messageLabel),
+              ],
+              selectedIndex: section,
+              onSegmentSelected: onSelect,
+              selectedTextStyle: labelStyle.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+              unselectedTextStyle: labelStyle.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+            ),
+          );
+        }
+        return AnimatedBuilder(
+          animation: position,
+          builder: (context, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _tab(context, 0, '通知', notifyUnread, position.value),
+              const SizedBox(width: 20),
+              _tab(context, 1, '私信', messageUnread, position.value),
+            ],
+          ),
+        );
+      },
     );
   }
 

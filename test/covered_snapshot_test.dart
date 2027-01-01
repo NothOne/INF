@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:inf_flutter/core/fade_safe_backdrop.dart';
 import 'package:inf_flutter/core/liquid_glass.dart';
 import 'package:inf_flutter/core/look.dart';
 import 'package:inf_flutter/core/models.dart';
@@ -348,5 +349,40 @@ void main() {
     await tester.pump();
     expect(tickerEnabled, isTrue);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('GlassBarBackground skips FadeSafeBackdrop at rest and adds it when scrolled under', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [InfLook(VisualStyle.glass)]),
+        home: Scaffold(
+          body: ScrollNotificationObserver(
+            child: Stack(
+              children: [
+                ListView.builder(
+                  itemCount: 40,
+                  itemBuilder: (_, i) => SizedBox(height: 40, child: Text('$i')),
+                ),
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: 80,
+                  child: GlassBarBackground(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(FadeSafeBackdrop), findsNothing);
+    expect(find.byType(GlassSurface), findsNothing);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassSurface), findsOneWidget);
+    expect(find.byType(FadeSafeBackdrop), findsOneWidget);
   });
 }

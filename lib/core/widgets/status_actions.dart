@@ -22,16 +22,19 @@ import 'compose_options.dart';
 @immutable
 class StatusAction {
   const StatusAction({
-    required this.icon,
+    this.icon,
     required this.label,
     this.detail,
     this.run,
     this.returns,
     this.destructive = false,
     this.startsGroup = false,
+    this.checked = false,
+    this.enabled = true,
+    this.subActions = const [],
   });
 
-  final IconData icon;
+  final IconData? icon;
   final String label;
 
   /// A second line under [label], for a row whose meaning needs it ("回复 @某人").
@@ -51,6 +54,15 @@ class StatusAction {
   /// Whether a divider belongs above this row. The menu groups what belongs together, because
   /// eight rows in one column is taller than a thumb reaches comfortably.
   final bool startsGroup;
+
+  /// Whether this row displays a trailing checkmark as the active selection.
+  final bool checked;
+
+  /// Whether this row can be highlighted and activated.
+  final bool enabled;
+
+  /// Nested choices unfolded as a stacked submenu card instead of closing the menu on tap.
+  final List<StatusAction> subActions;
 }
 
 /// What can be done with a post, in the order and the groups every style shows them.
@@ -109,12 +121,28 @@ List<StatusAction> statusActions(
         startsGroup: true,
         run: () => _openEditor(context, current),
       ),
-      StatusAction(
-        icon: visibilityIcon(PostVisibility.fromCode(current.visibleType)),
-        label: '修改可见范围',
-        detail: currentVisibilityLabel == null ? null : '当前：$currentVisibilityLabel',
-        run: () => modifyStatusVisibility(context, current),
-      ),
+      if (!current.pinned && current.visibleType != 9)
+        StatusAction(
+          icon: visibilityIcon(PostVisibility.fromCode(current.visibleType)),
+          label: '修改可见范围',
+          detail: currentVisibilityLabel == null ? null : '当前：$currentVisibilityLabel',
+          subActions: [
+            for (final visibility in PostVisibility.values)
+              StatusAction(
+                icon: visibilityIcon(visibility),
+                label: visibility.label,
+                checked: visibility == PostVisibility.fromCode(current.visibleType),
+                run: () => applyStatusVisibility(context, current, visibility),
+              ),
+          ],
+        )
+      else
+        StatusAction(
+          icon: visibilityIcon(PostVisibility.fromCode(current.visibleType)),
+          label: '修改可见范围',
+          detail: currentVisibilityLabel == null ? null : '当前：$currentVisibilityLabel',
+          run: () => modifyStatusVisibility(context, current),
+        ),
     ],
     if (current.editCount > 0)
       StatusAction(
@@ -268,6 +296,16 @@ Future<void> modifyStatusVisibility(BuildContext context, Status status) async {
   final current = PostVisibility.fromCode(status.visibleType);
   final chosen = await showVisibilityPicker(context, current);
   if (chosen == null || !context.mounted) return;
+  await applyStatusVisibility(context, status, chosen);
+}
+
+/// Saves [chosen] as the new visibility for [status], confirming first when widening a
+/// fans/friends-only post to public.
+Future<void> applyStatusVisibility(
+  BuildContext context,
+  Status status,
+  PostVisibility chosen,
+) async {
   if (status.visibleType != null && chosen.code == status.visibleType) return;
 
   // Match weibo.com's confirmation when widening a fans/friends-only post to public.

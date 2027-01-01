@@ -113,18 +113,31 @@ extension WeiboApiStatuses on WeiboApi {
     return text.isEmpty ? null : (text: text, links: rich.links);
   }
 
+  static final _selfTimelineCache = CachedPage<Status>(
+    key: 'self_posts',
+    parse: parseUserTimeline,
+  );
+
   Future<PageResult<Status>> userTimeline(String uid, String? cursor) async {
-    final data = await _get(
-      'api/container/getIndex',
-      query: {
-        'type': 'uid',
-        'value': uid,
-        'containerid': '107603$uid',
-        'since_id': cursor,
-      },
-    );
-    return parseUserTimeline(data);
+    final isSelfFirst = cursor == null && uid == session.uid;
+    final query = {
+      'type': 'uid',
+      'value': uid,
+      'containerid': '107603$uid',
+      'since_id': cursor,
+    };
+    if (isSelfFirst) {
+      final accepted = (await _get(
+        'api/container/getIndex',
+        query: query,
+        parse: _selfTimelineCache.detacher(isFirstPage: true),
+      )) as Accepted<Status>;
+      return _selfTimelineCache.attach(accepted);
+    }
+    return parseUserTimeline(await _get('api/container/getIndex', query: query));
   }
+
+  PageResult<Status>? cachedSelfTimeline() => _selfTimelineCache.read();
 
   /// 搜他的微博. m.weibo.cn's own search box searches the whole site; weibo.com's profile search
   /// narrows to the account, but answers only the signed-in weibo.com cookie, never a visitor.
@@ -175,6 +188,19 @@ extension WeiboApiStatuses on WeiboApi {
 
   Future<User?> user(String uid) async => (await userProfile(uid))?.user;
 
+  static final _profileExtrasCache = CachedValue<ProfileExtras>(
+    key: 'profile_extras',
+    wrap: (data) {
+      final map = asMap(data);
+      return {'info': map?['info'], 'detail': map?['detail']};
+    },
+    parse: (raw) {
+      final map = asMap(raw);
+      if (map == null) return null;
+      return parseProfileExtras(map['info'], map['detail']);
+    },
+  );
+
   /// The sections weibo.com shows on someone's page; the usual four when it does not answer.
   Future<ProfileExtras> profileExtras(String uid) async {
     Future<dynamic> visit(String path) => _asVisitor((cookie) => _getPublic(
@@ -183,13 +209,22 @@ extension WeiboApiStatuses on WeiboApi {
           referer: 'https://weibo.com/u/$uid',
           cookie: cookie,
         ));
-    final detail = visit('detail').then<dynamic>((data) => data, onError: (_) => null);
+    final detailFuture = visit('detail').then<dynamic>((data) => data, onError: (_) => null);
+    dynamic infoData;
     try {
-      return parseProfileExtras(await visit('info'), await detail);
+      infoData = await visit('info');
     } catch (_) {
-      return parseProfileExtras(null, await detail);
+      infoData = null;
     }
+    final detailData = await detailFuture;
+    final extras = parseProfileExtras(infoData, detailData);
+    if (uid == session.uid && (infoData != null || detailData != null)) {
+      _profileExtrasCache.write({'info': infoData, 'detail': detailData});
+    }
+    return extras;
   }
+
+  ProfileExtras? cachedSelfProfileExtras() => _profileExtrasCache.read();
 
   /// 精选: what weibo.com calls the account's 热门内容.
   Future<PageResult<Status>> profileFeatured(String uid, String? cursor) =>

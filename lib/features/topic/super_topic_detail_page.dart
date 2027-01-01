@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -18,6 +20,7 @@ import '../../core/super_topic_store.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/paged_status_list.dart';
+import '../../core/widgets/popup_anchor.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/smart_image.dart';
 import '../../core/widgets/status_actions.dart';
@@ -68,6 +71,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
   bool _channelsAdopted = false;
   bool _followBusy = false;
   bool _checkinBusy = false;
+  Future<SuperTopicDetail?>? _extendFuture;
 
   static List<SuperTopicChannel> _defaultChannels(String id) => [
         SuperTopicChannel(title: '热门', flowId: '${id}_-_recommend', channelId: 'recommend'),
@@ -114,8 +118,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
   void initState() {
     super.initState();
     _outer.addListener(_onOuterScroll);
+    _extendFuture = _fetchExtend();
     _startChannel(_channels.first);
-    _loadExtend();
   }
 
   @override
@@ -150,13 +154,44 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
 
   Future<PageResult<Status>> _fetchChannel(String baseFlowId, _ChannelState state, String? cursor) async {
     final requestedFlow = state.activeFlowId;
-    final page = await WeiboApi.instance.superTopicPage(requestedFlow, cursor: cursor);
+    final SuperTopicPageData page;
+    try {
+      page = await WeiboApi.instance.superTopicPage(requestedFlow, cursor: cursor);
+    } catch (_) {
+      if (cursor == null && _extendFuture != null) {
+        final pending = _extendFuture!;
+        _extendFuture = null;
+        unawaited(_applyExtendLater(pending));
+      }
+      rethrow;
+    }
     if (cursor == null) {
       if (page.sortOptions.isNotEmpty) state.sortOptions = page.sortOptions;
       state.pinnedNotice = page.pinnedNotice;
-      if (page.detail != null) {
-        await RouteTransitionGate.waitUntilIdle();
-        if (mounted) _applyDetail(page.detail!);
+      SuperTopicDetail? combined = page.detail;
+      if (!_channelsAdopted) {
+        final pending = _extendFuture;
+        _extendFuture = null;
+        if (pending != null) {
+          var timedOut = false;
+          final extend = await pending.timeout(
+            const Duration(milliseconds: 400),
+            onTimeout: () {
+              timedOut = true;
+              return null;
+            },
+          );
+          if (extend != null) {
+            combined = extend.merge(combined);
+          } else if (timedOut) {
+            unawaited(_applyExtendLater(pending));
+          }
+        }
+      }
+      if (combined != null) {
+        final settle = RouteTransitionGate.waitUntilIdle();
+        if (settle != null) await settle;
+        if (mounted) _applyDetail(combined);
       } else if (mounted) {
         setState(() {});
       }
@@ -166,14 +201,14 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
 
   void _applyDetail(SuperTopicDetail incoming) {
     final merged = incoming.merge(_detail);
-    final shouldAdoptChannels = !_channelsAdopted && incoming.channels.length >= 2;
+    final shouldAdoptChannels = !_channelsAdopted && merged.channels.length >= 2;
     if (!shouldAdoptChannels) {
       setState(() => _detail = merged);
       return;
     }
     _channelsAdopted = true;
     final prevFlow = _activeChannel.flowId;
-    final nextChannels = incoming.channels;
+    final nextChannels = merged.channels;
     final nextIndex = nextChannels.indexWhere((c) => c.flowId == prevFlow);
     final targetIndex = nextIndex >= 0 ? nextIndex : 0;
     final oldController = _tabController;
@@ -183,17 +218,34 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
       _channels = nextChannels;
       _tabController = _createTabController(targetIndex);
     });
-    oldController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => oldController.dispose());
+  }
+
+  Future<SuperTopicDetail?> _fetchExtend() async {
+    try {
+      final extend = await WeiboApi.instance.superTopicExtend(_id);
+      if (extend != null) SuperTopicStore.instance.recordDetail(extend);
+      return extend;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _applyExtendLater(Future<SuperTopicDetail?> future) async {
+    final extend = await future;
+    if (extend == null || !mounted) return;
+    final settle = RouteTransitionGate.waitUntilIdle();
+    if (settle != null) await settle;
+    if (!mounted) return;
+    setState(() => _detail = extend.merge(_detail));
   }
 
   Future<void> _loadExtend() async {
-    try {
-      final extend = await WeiboApi.instance.superTopicExtend(_id);
-      if (extend == null) return;
-      SuperTopicStore.instance.recordDetail(extend);
-      await RouteTransitionGate.waitUntilIdle();
-      if (mounted) setState(() => _detail = extend.merge(_detail));
-    } catch (_) {}
+    final extend = await _fetchExtend();
+    if (extend == null) return;
+    final settle = RouteTransitionGate.waitUntilIdle();
+    if (settle != null) await settle;
+    if (mounted) setState(() => _detail = extend.merge(_detail));
   }
 
   Future<bool> _refresh() async {
@@ -293,9 +345,9 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
     );
   }
 
-  void _showMoreMenu(BuildContext anchor) {
+  List<StatusAction> _moreActions() {
     final pinned = SuperTopicStore.instance.isPinned(_id);
-    final actions = <StatusAction>[
+    return [
       StatusAction(
         icon: pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         label: pinned ? '取消置顶常用' : '置顶为常用超话',
@@ -344,7 +396,6 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
         run: () => openWeb(context, 'https://weibo.com/p/$_id/super_index'),
       ),
     ];
-    showGlassActions(context, anchor: anchor, placement: StatusMenuPlacement.anchored, actions: actions);
   }
 
   Future<void> _showRelatedSheet() async {
@@ -375,9 +426,12 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> with Ticker
             tooltip: '搜索本超话内容',
             icon: const Icon(Icons.search_rounded),
           ),
-          Builder(
-            builder: (anchor) => IconButton(
-              onPressed: () => _showMoreMenu(anchor),
+          InfPopupAnchor<Object?>(
+            originRadius: 20,
+            placement: StatusMenuPlacement.anchored,
+            actionsBuilder: (_) => _moreActions(),
+            targetBuilder: (_, open) => IconButton(
+              onPressed: open,
               tooltip: '更多',
               icon: const Icon(Icons.more_horiz_rounded),
             ),
@@ -593,11 +647,7 @@ class _SuperTopicHeaderState extends State<_SuperTopicHeader> {
     final followed = detail.followed == true;
     final checkedIn = detail.checkedIn == true;
 
-    return AnimatedSize(
-      duration: InfMotion.feedback,
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: Column(
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (hasCover)
@@ -798,7 +848,6 @@ class _SuperTopicHeaderState extends State<_SuperTopicHeader> {
             ),
           ),
         ],
-      ),
     );
   }
 

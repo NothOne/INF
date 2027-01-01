@@ -137,11 +137,24 @@ Color glassTintBase(ColorScheme scheme, DarkTone tone) {
   return scheme.surface;
 }
 
+final _glassFilterCache = <(int, int), ImageFilter>{};
+
 /// Blur plus a saturation lift, like iOS materials: plain blur over a colourful feed turns grey.
 ImageFilter _glassFilter(double sigma, double strength) {
-  final s = 1 + 0.6 * strength;
-  final blur = sigma * strength;
-  return ImageFilter.compose(
+  final key = ((sigma * 10).round(), (strength * 20).round());
+  final cached = _glassFilterCache.remove(key);
+  if (cached != null) {
+    _glassFilterCache[key] = cached;
+    return cached;
+  }
+  if (_glassFilterCache.length >= 32) {
+    _glassFilterCache.remove(_glassFilterCache.keys.first);
+  }
+  final qSigma = key.$1 / 10;
+  final qStrength = key.$2 / 20;
+  final s = 1 + 0.6 * qStrength;
+  final blur = qSigma * qStrength;
+  final filter = ImageFilter.compose(
     outer: ColorFilter.matrix(<double>[
       0.2126 * (1 - s) + s, 0.7152 * (1 - s), 0.0722 * (1 - s), 0, 0,
       0.2126 * (1 - s), 0.7152 * (1 - s) + s, 0.0722 * (1 - s), 0, 0,
@@ -150,6 +163,8 @@ ImageFilter _glassFilter(double sigma, double strength) {
     ]),
     inner: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
   );
+  _glassFilterCache[key] = filter;
+  return filter;
 }
 /// A pane of frosted glass: whatever scrolls behind it is blurred, lifted and tinted, with a thin
 /// bright rim along the edge that catches the light.
@@ -297,9 +312,6 @@ class _GlassBarBackgroundState extends State<GlassBarBackground> {
     if (under != _scrolledUnder) setState(() => _scrolledUnder = under);
   }
 
-  /// How much of the material a bar keeps with nothing under it.
-  static const _rest = 0.4;
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -311,15 +323,21 @@ class _GlassBarBackgroundState extends State<GlassBarBackground> {
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOut,
       builder: (context, t, child) {
-        final k = lerpDouble(_rest, 1, t)!;
+        final border = Border(
+          bottom: BorderSide(color: scheme.onSurface.withValues(alpha: lerpDouble(0.05, 0.08, t)!), width: 0.6),
+        );
+        if (t <= 0.001) {
+          return DecoratedBox(
+            decoration: BoxDecoration(color: resting, border: border),
+            child: child,
+          );
+        }
+        // Keep blur at full sigma throughout the transition so we never rebuild an
+        // ImageFilter.blur kernel per frame; only the tint and hairline animate.
         final tint = Color.lerp(resting, engaged, t)!;
         return GlassSurface(
-          strength: k,
-          // GlassSurface scales the tint by the strength; this one is already the colour wanted.
-          tint: tint.withValues(alpha: (tint.a / k).clamp(0.0, 1.0)),
-          rimSides: Border(
-            bottom: BorderSide(color: scheme.onSurface.withValues(alpha: lerpDouble(0.05, 0.08, t)!), width: 0.6),
-          ),
+          tint: tint,
+          rimSides: border,
           child: child!,
         );
       },

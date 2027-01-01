@@ -26,6 +26,14 @@ export class VideoPlayerPlugin implements FlutterPlugin, AbilityAware, MethodCal
     return TAG;
   }
 
+  static setExternalSurface(textureId: number, surfaceId: string): boolean {
+    return VideoPlayerApiImpl.setExternalSurface(textureId, surfaceId);
+  }
+
+  static clearExternalSurface(textureId: number, expectedSurfaceId?: string): boolean {
+    return VideoPlayerApiImpl.clearExternalSurface(textureId, expectedSurfaceId);
+  }
+
   async onMethodCall(call: MethodCall, result: MethodResult): Promise<void> {
     if (call.method == "getFileFdByPath") {
       try {

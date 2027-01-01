@@ -117,13 +117,15 @@ class _AmbientLight extends StatelessWidget {
             top: 0,
             height: 260,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: pool(const Alignment(-0.9, -1.2), scheme.primary, dark ? 0.16 : 0.09),
-                ),
+              child: RepaintBoundary(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    gradient: pool(const Alignment(1.0, -1.0), scheme.tertiary, dark ? 0.12 : 0.07),
+                    gradient: pool(const Alignment(-0.9, -1.2), scheme.primary, dark ? 0.16 : 0.09),
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: pool(const Alignment(1.0, -1.0), scheme.tertiary, dark ? 0.12 : 0.07),
+                    ),
                   ),
                 ),
               ),

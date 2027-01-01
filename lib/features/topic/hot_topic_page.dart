@@ -74,15 +74,7 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
     _outer.addListener(_onOuterScroll);
     _tabController.addListener(_tabChanged);
     _start(_tabs.first);
-    _loadRelated();
-    _loadDetail();
-    if (_entry == null) {
-      HotSearchStore.instance.load().then((_) async {
-        await RouteTransitionGate.waitUntilIdle();
-        final found = HotSearchStore.instance.lookup(widget.query);
-        if (found != null && mounted) setState(() => _entry = found);
-      });
-    }
+    _loadMeta();
   }
 
   void _onOuterScroll() {
@@ -126,50 +118,54 @@ class _HotTopicPageState extends State<HotTopicPage> with SingleTickerProviderSt
     return page;
   }
 
-  /// Only hashtags have a topic card; a plain keyword is searched, not hosted.
-  Future<void> _loadDetail() async {
-    if (!_isTopic) return;
-    final topic = '#$_name#';
-    await Future.wait<void>([
-      WeiboApi.instance
-          .topicDetail(topic)
-          .then((detail) async {
-            if (detail == null) return;
-            await RouteTransitionGate.waitUntilIdle();
-            if (mounted) setState(() => _detail = detail);
-          })
-          .catchError((_) {}),
-      WeiboApi.instance
-          .topicTrend(topic)
-          .then((trend) async {
-            await RouteTransitionGate.waitUntilIdle();
-            if (mounted) setState(() => _trend = trend);
-          })
-          .catchError((_) {}),
-    ]);
-  }
-
-  Future<void> _loadRelated() async {
-    try {
-      final related = await WeiboApi.instance.searchSuggestions(_name);
-      await RouteTransitionGate.waitUntilIdle();
-      if (mounted) setState(() => _related = related);
-    } catch (_) {}
+  /// Fetches topic metadata, trend, related suggestions, and hot-search entry in parallel, then
+  /// commits everything in a single setState so the NestedScrollView header expands once.
+  Future<bool> _loadMeta({bool forceEntry = false}) async {
+    final topic = _isTopic ? '#$_name#' : null;
+    final detailFuture = topic == null
+        ? Future<TopicInfo?>.value(null)
+        : WeiboApi.instance.topicDetail(topic).then<TopicInfo?>((v) => v, onError: (_) => null);
+    final trendFuture = topic == null
+        ? Future<List<TopicTrendPoint>?>.value(null)
+        : WeiboApi.instance.topicTrend(topic).then<List<TopicTrendPoint>?>((v) => v, onError: (_) => null);
+    final relatedFuture = WeiboApi.instance
+        .searchSuggestions(_name)
+        .then<SearchSuggestions?>((v) => v, onError: (_) => null);
+    final loadEntry = forceEntry || _entry == null;
+    final entryFuture = loadEntry
+        ? HotSearchStore.instance
+            .load(force: forceEntry)
+            .then<(bool, HotSearch?)>(
+              (ok) => (ok, HotSearchStore.instance.lookup(widget.query)),
+              onError: (_) => (false, null),
+            )
+        : Future<(bool, HotSearch?)>.value((true, null));
+    final results = await Future.wait<Object?>([detailFuture, trendFuture, relatedFuture, entryFuture]);
+    final settle = RouteTransitionGate.waitUntilIdle();
+    if (settle != null) await settle;
+    final detail = results[0] as TopicInfo?;
+    final trend = results[1] as List<TopicTrendPoint>?;
+    final related = results[2] as SearchSuggestions?;
+    final (entryOk, entry) = results[3] as (bool, HotSearch?);
+    if (mounted && (detail != null || trend != null || related != null || entry != null)) {
+      setState(() {
+        if (detail != null) _detail = detail;
+        if (trend != null) _trend = trend;
+        if (related != null) _related = related;
+        if (entry != null) _entry = entry;
+      });
+    }
+    return entryOk;
   }
 
   Future<bool> _refresh() async {
     final tab = _active;
-    _loadDetail();
-    final head = HotSearchStore.instance.load(force: true).then((ok) {
-      final found = HotSearchStore.instance.lookup(widget.query);
-      if (found != null && mounted) setState(() => _entry = found);
-      return ok;
-    });
+    final meta = _loadMeta(forceEntry: true);
     if (tab.isAi) {
-      final results = await Future.wait<bool>([_aiController.reload(), head]);
+      final results = await Future.wait<bool>([_aiController.reload(), meta]);
       return results.first;
     }
-    final results = await Future.wait<bool>([_pagers[tab]!.refresh(), head]);
+    final results = await Future.wait<bool>([_pagers[tab]!.refresh(), meta]);
     return results.first;
   }
 
@@ -347,11 +343,7 @@ class _TopicHead extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: AnimatedSize(
-        duration: InfMotion.feedback,
-        curve: Curves.easeOutCubic,
-        alignment: Alignment.topCenter,
-        child: Column(
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -441,7 +433,6 @@ class _TopicHead extends StatelessWidget {
               ],
             ),
           ],
-        ),
       ),
     );
   }
@@ -599,6 +590,8 @@ Future<void> _showHeatSheet(BuildContext context, {required _HeatData heat, requ
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    // Tall chart+list sheet stays solid to avoid large-area live glass.
+    frosted: false,
     builder: (context) => ConstrainedBox(
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
       child: _HeatSheet(heat: heat, title: title),
@@ -861,7 +854,7 @@ class _UserStrip extends StatelessWidget {
           final user = users[index];
           return InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () => openUser(context, user.id),
+            onTap: () => openUser(context, user.id, seed: user),
             child: SizedBox(
               width: 58,
               child: Column(

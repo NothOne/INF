@@ -6,6 +6,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         GlassBackdropGroup,
         GlassQuality,
+        GlassQualityCap,
         GlassTab,
         GlassTabBar,
         GlassVerticalBar,
@@ -18,7 +19,7 @@ import '../../core/haptics.dart';
 import '../../core/image_cache.dart';
 import '../../core/layout.dart';
 import '../../core/links.dart';
-import '../../core/liquid_glass.dart' show GlassDuring, glassQualityOf;
+import '../../core/liquid_glass.dart' show GlassDuring, LiquidGlassTheme, glassQualityOf;
 import '../../core/look.dart';
 import '../../core/motion.dart';
 import '../../core/native.dart';
@@ -126,6 +127,7 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
 
   /// The tabs move between the bar layout and the rail layout without being rebuilt.
   final GlobalKey _tabsKey = GlobalKey();
+  Timer? _prebuildTimer;
   double _downAccum = 0;
   double _upAccum = 0;
 
@@ -139,9 +141,26 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     shellBarsVisible.value = true;
     currentShellTab.value = _current;
     WidgetsBinding.instance.addPostFrameCallback((_) => _openIncomingLink());
-    // Prebuild the remaining visible tab pages offstage once the landing tab has had its start.
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _visited.addAll(_tabs.where((d) => d.isTab)));
+    // Prebuild remaining visible tab pages one at a time offstage to avoid a single-frame spike.
+    _scheduleNextPrebuild(const Duration(milliseconds: 1200));
+  }
+
+  void _scheduleNextPrebuild(Duration delay) {
+    _prebuildTimer?.cancel();
+    _prebuildTimer = Timer(delay, () {
+      if (!mounted) return;
+      InfNavDest? next;
+      for (final dest in _tabs) {
+        if (dest.isTab && !_visited.contains(dest)) {
+          next = dest;
+          break;
+        }
+      }
+      if (next == null) return;
+      setState(() => _visited.add(next!));
+      if (_tabs.any((d) => d.isTab && !_visited.contains(d))) {
+        _scheduleNextPrebuild(const Duration(milliseconds: 350));
+      }
     });
   }
 
@@ -287,8 +306,10 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
                 child: TickerMode(
                   enabled: current,
                   child: GlassBackdropGroup(
-                    enabled: current,
-                    joinEnclosing: true,
+                    // Enclosing FadeTransition stops enclosingBackdropGroup from reaching the
+                    // shell's outer group, so each active tab starts its own boundary.
+                    enabled: current && InfLook.of(context).liquid,
+                    joinEnclosing: false,
                     child: RepaintBoundary(child: _tabBody(dest)),
                   ),
                 ),
@@ -346,6 +367,7 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
 
   @override
   void dispose() {
+    _prebuildTimer?.cancel();
     Prefs.instance.navNotifier.removeListener(_onNavPrefs);
     Prefs.instance.homeLayoutNotifier.removeListener(_onHomeLayoutPrefs);
     WidgetsBinding.instance.removeObserver(this);
@@ -495,38 +517,44 @@ class _RootShellState extends State<RootShell> with SingleTickerProviderStateMix
     final railWidth = _NavSpec.railWidth + padding.left;
     final width = size.width - railWidth;
     final fabAction = Prefs.instance.fabAction;
-    return GlassBackdropGroup(
-      enabled: InfLook.of(context).liquid,
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _tabSwitching,
-        builder: (context, switching, child) => GlassDuring(active: switching, child: child!),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: railWidth,
-              child: AnimatedBuilder(
-                animation: UnreadMonitor.instance,
-                builder: (context, _) => _SideRail(
-                  index: _currentIndex,
-                  tabs: _tabs,
-                  badges: _badges,
-                  onSelect: _selectIndex,
-                  composeVisible: _fabVisible,
-                  fabAction: fabAction,
-                  onCompose: _onFabPressed,
-                  railAlign: Prefs.instance.railAlign,
-                  railPositionY: Prefs.instance.railPositionY,
-                  dragEnabled: Prefs.instance.railDragEnabled,
-                  composePinnedBottom: Prefs.instance.railComposePinnedBottom,
-                ),
-              ),
-            ),
-            Expanded(
-              child: _tabsArea(width: width, wrapGlassDuring: false),
-            ),
-          ],
+    // The rail sits in its own column over solid PaperBackground — nothing ever scrolls beneath
+    // it, so skipping backdrop frost and isolating it in a RepaintBoundary avoids full-screen
+    // GPU backdrop copies on every feed scroll frame while keeping the rail's glass shader & rim.
+    Widget rail = SizedBox(
+      width: railWidth,
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: UnreadMonitor.instance,
+          builder: (context, _) => _SideRail(
+            index: _currentIndex,
+            tabs: _tabs,
+            badges: _badges,
+            onSelect: _selectIndex,
+            composeVisible: _fabVisible,
+            fabAction: fabAction,
+            onCompose: _onFabPressed,
+            railAlign: Prefs.instance.railAlign,
+            railPositionY: Prefs.instance.railPositionY,
+            dragEnabled: Prefs.instance.railDragEnabled,
+            composePinnedBottom: Prefs.instance.railComposePinnedBottom,
+          ),
         ),
+      ),
+    );
+    if (InfLook.of(context).liquid) {
+      rail = LiquidGlassTheme(frosted: false, child: rail);
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: _tabSwitching,
+      builder: (context, switching, child) => GlassDuring(active: switching, child: child!),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          rail,
+          Expanded(
+            child: _tabsArea(width: width, wrapGlassDuring: false),
+          ),
+        ],
       ),
     );
   }
@@ -785,10 +813,13 @@ class _SideRailState extends State<_SideRail> {
               ),
             ),
           );
-    final compose = _FabButton(
-      visible: widget.composeVisible,
-      action: widget.fabAction,
-      onPressed: widget.onCompose,
+    final compose = GlassQualityCap(
+      maxQuality: GlassQuality.standard,
+      child: _FabButton(
+        visible: widget.composeVisible,
+        action: widget.fabAction,
+        onPressed: widget.onCompose,
+      ),
     );
     final handleHeight = widget.dragEnabled ? 22.0 : 0.0;
     final handle = widget.dragEnabled

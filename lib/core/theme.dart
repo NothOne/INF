@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'liquid_glass.dart' show GlassQuiet;
 import 'look.dart';
 import 'motion.dart';
 import 'native.dart';
@@ -260,9 +261,13 @@ class _InfSlidePageTransitionsBuilder extends PageTransitionsBuilder {
   ) {
     // Fixed widget tree shape (FractionalTranslation -> Stack) at every progress value so the
     // page's State is never remounted when an animation starts or settles.
+    // Wrapping `child` in a RepaintBoundary keeps the sliding page on a GPU TransformLayer, and
+    // GlassQuiet on the moving route (`pRaw < 1.0`) pauses live liquid-glass refraction shaders on
+    // the entering/leaving page while it translates across screen coordinates (leaving the
+    // underlying route untouched so popping back does not pay a teardown/remount spike on settle).
     return AnimatedBuilder(
       animation: Listenable.merge([animation, secondaryAnimation]),
-      child: child,
+      child: RepaintBoundary(child: child),
       builder: (context, foreground) {
         final pRaw = animation.value.clamp(0.0, 1.0);
         final pCurve = animation.status == AnimationStatus.reverse ? Curves.easeInCubic : Curves.easeOutCubic;
@@ -279,13 +284,14 @@ class _InfSlidePageTransitionsBuilder extends PageTransitionsBuilder {
           child: Stack(
             fit: StackFit.passthrough,
             children: [
-              foreground!,
-              if (s > 0.001)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ColoredBox(color: Colors.black.withValues(alpha: s * 0.14)),
+              GlassQuiet(quiet: pRaw < 1.0, child: foreground!),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: s > 0.001 ? Colors.black.withValues(alpha: s * 0.14) : Colors.transparent,
                   ),
                 ),
+              ),
             ],
           ),
         );

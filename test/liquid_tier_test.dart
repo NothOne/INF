@@ -48,6 +48,16 @@ void main() {
       );
 
       expect(b.rimLight!, greaterThan(a.rimLight!));
+      // Base blur stays at 0 so ultra hits the 6-tap frostAt fast path instead of the 45-tap loop.
+      expect(a.blur, 0.0);
+      expect(b.blur, 0.0);
+      expect(liquidGlassTheme(const InfLook(VisualStyle.liquid)).dark.settings!.blur, 0.0);
+      expect(
+        liquidGlassTheme(
+          const InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra),
+        ).dark.settings!.blur,
+        0.0,
+      );
       // The sliders own these, so changing the tier must not move them.
       for (final (ours, theirs) in [
         (b.thickness, a.thickness),
@@ -150,6 +160,38 @@ void main() {
         await tester.pump();
       }
       expect(asked, 1);
+    });
+
+    testWidgets('downgrade reset does not remount the child subtree', (tester) async {
+      var initCount = 0;
+      var disposeCount = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: InfGlassQuality(
+            look: const InfLook(VisualStyle.liquid, liquidTier: LiquidTier.ultra),
+            child: _MountCounter(
+              onInit: () => initCount++,
+              onDispose: () => disposeCount++,
+            ),
+          ),
+        ),
+      );
+      expect(initCount, 1);
+      expect(disposeCount, 0);
+
+      final before = tester.widget<GlassAdaptiveScope>(find.byType(GlassAdaptiveScope));
+      before.onDiagnostic!(GlassAdaptiveDiagnostic(
+        from: GlassQuality.premium,
+        to: GlassQuality.standard,
+        reason: GlassQualityChangeReason.thermalDegradation,
+        phase: AdaptivePhase.runtime,
+      ));
+      await tester.pump();
+
+      final after = tester.widget<GlassAdaptiveScope>(find.byType(GlassAdaptiveScope));
+      expect(after.resetToken, greaterThan(before.resetToken));
+      expect(initCount, 1);
+      expect(disposeCount, 0);
     });
 
     testWidgets('standard is never asked to drop to itself', (tester) async {
@@ -293,4 +335,31 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
     });
   });
+}
+
+class _MountCounter extends StatefulWidget {
+  const _MountCounter({required this.onInit, required this.onDispose});
+
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+
+  @override
+  State<_MountCounter> createState() => _MountCounterState();
+}
+
+class _MountCounterState extends State<_MountCounter> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

@@ -14,6 +14,7 @@ import '../../core/widgets/smart_image.dart';
 Future<void> showPlaceSheet(BuildContext context, Place place) {
   return showActionSheet<void>(
     context: context,
+    frosted: false,
     builder: (sheetContext) => _PlaceSheet(place: place, host: context),
   );
 }

@@ -33,11 +33,30 @@ import { image } from '@kit.ImageKit';
 const TAG: string = "VideoPlayerApiImpl";
 const BLACK_COLOR = 0xFF000000;
 export class VideoPlayerApiImpl {
+  private static activePlayers: Map<number, VideoPlayer> = new Map<number, VideoPlayer>();
   private videoPlayers: HashMap<String, VideoPlayer> = new HashMap<String, VideoPlayer>();
   private flutterState: FlutterState | null = null;
   private binding: AbilityPluginBinding | null = null;
   private AudioFocus: Boolean = false;
   private pixelMaps: HashMap<string, image.PixelMap> = new HashMap();
+
+  static setExternalSurface(textureId: number, surfaceId: string): boolean {
+    const player = VideoPlayerApiImpl.activePlayers.get(textureId);
+    if (player == null) {
+      return false;
+    }
+    player.setExternalSurface(surfaceId);
+    return true;
+  }
+
+  static clearExternalSurface(textureId: number, expectedSurfaceId?: string): boolean {
+    const player = VideoPlayerApiImpl.activePlayers.get(textureId);
+    if (player == null) {
+      return false;
+    }
+    player.clearExternalSurface(expectedSurfaceId);
+    return true;
+  }
 
   constructor(flutterState: FlutterState | null, binding: AbilityPluginBinding | null) {
     this.flutterState = flutterState;
@@ -45,7 +64,12 @@ export class VideoPlayerApiImpl {
   }
 
   private disposeAllPlayers(): void {
-    this.videoPlayers.forEach(videoPlayer => videoPlayer?.release());
+    this.videoPlayers.forEach((videoPlayer, key) => {
+      if (key != null) {
+        VideoPlayerApiImpl.activePlayers.delete(Number.parseInt(key.toString()));
+      }
+      videoPlayer?.release();
+    });
     this.videoPlayers.clear();
   }
 
@@ -150,10 +174,12 @@ export class VideoPlayerApiImpl {
       let videoPlayer = new VideoPlayer(playerModel, surfaceTextureEntry, rawFileDescriptor, null, eventChannel, this.AudioFocus, null);
       await videoPlayer.createAVPlayer();
       this.videoPlayers.set(textureId.toString(), videoPlayer);
+      VideoPlayerApiImpl.activePlayers.set(textureId, videoPlayer);
     } else if (uri != null) {
       let videoPlayer = new VideoPlayer(playerModel, surfaceTextureEntry, null, uri, eventChannel, this.AudioFocus, header);
       await videoPlayer.createAVPlayer();
       this.videoPlayers.set(textureId.toString(), videoPlayer);
+      VideoPlayerApiImpl.activePlayers.set(textureId, videoPlayer);
     }
 
     let textureMessage = new TextureMessage();
@@ -162,10 +188,12 @@ export class VideoPlayerApiImpl {
   }
 
   dispose(arg: TextureMessage): void {
-    let videoPlayer = this.videoPlayers.get(arg.getTextureId().toString());
+    const id = arg.getTextureId().valueOf();
+    let videoPlayer = this.videoPlayers.get(id.toString());
     videoPlayer?.release();
-    this.flutterState?.getTextureRegistry().unregisterTexture(arg.getTextureId().valueOf());
-    this.videoPlayers.remove(arg.getTextureId().toString());
+    VideoPlayerApiImpl.activePlayers.delete(id);
+    this.flutterState?.getTextureRegistry().unregisterTexture(id);
+    this.videoPlayers.remove(id.toString());
   }
 
   setLooping(arg: LoopingMessage) {

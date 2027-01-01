@@ -25,8 +25,10 @@ import '../../core/widgets/hot_search_row.dart';
 import '../../core/widgets/inf_icons.dart';
 import '../../core/widgets/paged_status_list.dart';
 import '../../core/widgets/pager_tail.dart';
+import '../../core/widgets/popup_anchor.dart';
 import '../../core/widgets/refresh.dart';
 import '../../core/widgets/shell_top_bar.dart';
+import '../../core/widgets/status_actions.dart';
 import '../../core/widgets/status_card_host.dart';
 import '../../core/widgets/transitions.dart';
 import 'feed_controller.dart';
@@ -48,8 +50,8 @@ class FeedPageState extends State<FeedPage> {
   late final FeedController _controller = FeedController();
   final ScrollController _scroll = ScrollController();
   final GlobalKey<InfRefreshIndicatorState> _refreshKey = GlobalKey<InfRefreshIndicatorState>();
-  final GlobalKey<PopupMenuButtonState<FeedSource>> _pickerKey = GlobalKey<PopupMenuButtonState<FeedSource>>();
-  final GlobalKey<PopupMenuButtonState<HotSection>> _sectionPickerKey = GlobalKey<PopupMenuButtonState<HotSection>>();
+  final GlobalKey<InfPopupAnchorState<FeedSource>> _pickerKey = GlobalKey<InfPopupAnchorState<FeedSource>>();
+  final GlobalKey<InfPopupAnchorState<HotSection>> _sectionPickerKey = GlobalKey<InfPopupAnchorState<HotSection>>();
   List<HomeTab> _tabs = Prefs.instance.homeTabs;
   late HomeTab _page = Prefs.instance.defaultHomeTab;
   late PageController _pages = PageController(initialPage: _indexOf(_page));
@@ -98,11 +100,11 @@ class FeedPageState extends State<FeedPage> {
     if (_page != HomeTab.feed) {
       final idx = _indexOf(HomeTab.feed);
       _pages.animateToPage(idx, duration: InfMotion.tabIn, curve: Curves.easeOutCubic).whenComplete(() {
-        if (mounted) _pickerKey.currentState?.showButtonMenu();
+        if (mounted) _pickerKey.currentState?.open();
       });
       return;
     }
-    _pickerKey.currentState?.showButtonMenu();
+    _pickerKey.currentState?.open();
   }
 
   /// The bottom bar's home button: back to the top of the page shown, or refresh it when already
@@ -274,7 +276,7 @@ class FeedPageState extends State<FeedPage> {
     if (page == _page) {
       switch (page) {
         case HomeTab.feed:
-          _pickerKey.currentState?.showButtonMenu();
+          _pickerKey.currentState?.open();
         case HomeTab.recommend:
           showRecommendChannels(context, current: _channel, onSelect: _selectChannel);
         case HomeTab.board:
@@ -282,7 +284,7 @@ class FeedPageState extends State<FeedPage> {
           if (_hotSection == HotSection.search) {
             showHotBoardEditor(context, current: shownBoard(_board), onSelect: _selectBoard);
           } else {
-            _sectionPickerKey.currentState?.showButtonMenu();
+            _sectionPickerKey.currentState?.open();
           }
       }
       return;
@@ -709,7 +711,7 @@ class _SourcePicker extends StatelessWidget {
   });
 
   final FeedController controller;
-  final GlobalKey<PopupMenuButtonState<FeedSource>> pickerKey;
+  final GlobalKey<InfPopupAnchorState<FeedSource>> pickerKey;
 
   /// The group menu only opens from the page it belongs to; elsewhere a tap goes back to it.
   final bool enabled;
@@ -725,76 +727,56 @@ class _SourcePicker extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: enabled ? null : onTapDisabled,
-      child: PopupMenuButton<FeedSource>(
+      child: InfPopupAnchor<FeedSource>(
         key: pickerKey,
         enabled: enabled,
-        tooltip: '切换分组',
+        openOnPointerDown: true,
+        originRadius: 18,
+        menuWidth: 210,
         onOpened: controller.loadSources,
         onSelected: (source) {
           if (source.key == _manageSentinel.key) {
-            Haptic.selection.play();
             onManage();
             return;
           }
-          if (source.key != current.key) Haptic.selection.play();
           controller.selectSource(source);
         },
-        position: PopupMenuPosition.under,
-        itemBuilder: (context) {
+        actionsBuilder: (context) {
           final sources = controller.sources;
           if (sources == null) {
             return const [
-              PopupMenuItem<FeedSource>(
-                enabled: false,
-                child: Text('加载中…'),
-              ),
+              StatusAction(label: '加载中…', enabled: false),
             ];
           }
-          final entries = <PopupMenuEntry<FeedSource>>[];
-          for (var index = 0; index < sources.length; index++) {
-            final source = sources[index];
-            if (index > 0 && _blockOf(sources[index - 1]) != _blockOf(source)) {
-              entries.add(const PopupMenuDivider());
-            }
-            entries.add(
-              PopupMenuItem<FeedSource>(
-                value: source,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        source.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (source.key == current.key)
-                      Icon(Icons.check_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
-                  ],
-                ),
+          return [
+            for (var index = 0; index < sources.length; index++)
+              StatusAction(
+                label: sources[index].name,
+                checked: sources[index].key == current.key,
+                startsGroup: index > 0 && _blockOf(sources[index - 1]) != _blockOf(sources[index]),
+                returns: sources[index],
               ),
-            );
-          }
-          entries.add(const PopupMenuDivider());
-          entries.add(
-            PopupMenuItem<FeedSource>(
-              value: _manageSentinel,
-              child: Row(
-                children: [
-                  Icon(Icons.tune_rounded, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  const Text('管理分组'),
-                ],
-              ),
+            const StatusAction(
+              icon: Icons.tune_rounded,
+              label: '管理分组',
+              startsGroup: true,
+              returns: _manageSentinel,
             ),
-          );
-          return entries;
+          ];
         },
-        // The bar's tabs give their labels room to tap; this one is inside the popup's own button,
+        // The bar's tabs give their labels room to tap; this one is inside the popup's own anchor,
         // so it asks for the same minimum itself rather than shrinking to the words.
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 36),
-          child: Center(child: HomeTabLabel(title: title, active: enabled)),
+        targetBuilder: (context, open) => Tooltip(
+          message: '切换分组',
+          child: Semantics(
+            button: true,
+            enabled: enabled,
+            onTap: enabled ? open : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56, minHeight: 36),
+              child: Center(child: HomeTabLabel(title: title, active: enabled)),
+            ),
+          ),
         ),
       ),
     );
@@ -809,8 +791,8 @@ class _SourcePicker extends StatelessWidget {
       };
 }
 
-/// 微博热搜 or 热门榜单, picked from the bar's third tab. A plain popup menu rather than a sheet: two
-/// rows, and it opens and closes in the time a frosted sheet takes just to fade in.
+/// 微博热搜 or 热门榜单, picked from the bar's third tab. Uses the shared spring popup anchor so
+/// pressing and dragging down picks a section in one motion.
 class _SectionPicker extends StatelessWidget {
   const _SectionPicker({
     required this.section,
@@ -821,7 +803,7 @@ class _SectionPicker extends StatelessWidget {
   });
 
   final HotSection section;
-  final GlobalKey<PopupMenuButtonState<HotSection>> pickerKey;
+  final GlobalKey<InfPopupAnchorState<HotSection>> pickerKey;
 
   /// The menu only opens from the page it belongs to; elsewhere a tap goes back to it.
   final bool enabled;
@@ -833,30 +815,33 @@ class _SectionPicker extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: enabled ? null : onTapDisabled,
-      child: PopupMenuButton<HotSection>(
+      child: InfPopupAnchor<HotSection>(
         key: pickerKey,
         enabled: enabled,
-        tooltip: '切换热搜与榜单',
+        originRadius: 18,
+        menuWidth: 164,
         onSelected: onSelect,
-        position: PopupMenuPosition.under,
-        itemBuilder: (context) => [
+        actionsBuilder: (context) => [
           for (final value in HotSection.values)
-            PopupMenuItem<HotSection>(
-              value: value,
-              child: Row(
-                children: [
-                  Expanded(child: Text(value.label)),
-                  if (value == section)
-                    Icon(Icons.check_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
-                ],
-              ),
+            StatusAction(
+              label: value.label,
+              checked: value == section,
+              returns: value,
             ),
         ],
-        // The bar's tabs give their labels room to tap; this one is inside the popup's own button,
+        // The bar's tabs give their labels room to tap; this one is inside the popup's own anchor,
         // so it asks for the same minimum itself rather than shrinking to the words.
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 36),
-          child: Center(child: HomeTabLabel(title: section.label, active: enabled)),
+        targetBuilder: (context, open) => Tooltip(
+          message: '切换热搜与榜单',
+          child: Semantics(
+            button: true,
+            enabled: enabled,
+            onTap: enabled ? open : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56, minHeight: 36),
+              child: Center(child: HomeTabLabel(title: section.label, active: enabled)),
+            ),
+          ),
         ),
       ),
     );
@@ -890,11 +875,8 @@ class HomeTabLabel extends StatelessWidget {
       children: [
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: long ? 88 : 72),
-          child: Text(
+          child: InfPopupValueText(
             title,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: long ? style.copyWith(fontSize: _longSize, height: height) : null,
           ),
@@ -938,7 +920,7 @@ class HomeTabs extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final List<Widget> labels;
 
-  /// Indices whose label widget hosts its own [PopupMenuButton] tap handler.
+  /// Indices whose label widget hosts its own [InfPopupAnchor] tap/drag handler.
   final Set<int> menuTabs;
 
   /// The narrowest a tab may be: two characters plus the room an arrow needs on the selected one.

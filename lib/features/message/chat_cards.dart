@@ -445,20 +445,20 @@ class WeiboStatusChatCard extends StatelessWidget {
                       if (hasStats) ...[
                         if (status.repostsCount > 0)
                           _MiniStat(
-                            icon: const InfRepostIcon(size: 12),
+                            icon: const InfRepostIcon(size: 13),
                             count: status.repostsCount,
                           ),
                         if (status.commentsCount > 0) ...[
                           const SizedBox(width: 8),
                           _MiniStat(
-                            icon: const InfCommentIcon(size: 12),
+                            icon: const InfCommentIcon(size: 13),
                             count: status.commentsCount,
                           ),
                         ],
                         if (status.likesCount > 0) ...[
                           const SizedBox(width: 8),
                           _MiniStat(
-                            icon: InfLikeIcon(liked: status.liked, size: 12),
+                            icon: InfLikeIcon(liked: status.liked, size: 13),
                             count: status.likesCount,
                           ),
                         ],
@@ -620,7 +620,7 @@ class WeiboUserChatCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => openUser(context, user.id),
+          onTap: () => openUser(context, user.id, seed: user),
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Row(

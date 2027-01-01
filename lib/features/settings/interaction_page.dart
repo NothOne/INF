@@ -90,7 +90,7 @@ class SettingsInteractionPage extends StatelessWidget {
                 await prefs.setHdrDisplay(true);
               },
               title: const Text('HDR 显示'),
-              subtitle: const Text('仅在全屏查看图片（Android 14+ / iOS 17+ / macOS 14+）和播放视频（Android / iOS）时启用 HDR，信息流保持 SDR'),
+              subtitle: const Text('仅在全屏查看图片（Android 14+ / 鸿蒙 / iOS 17+ / macOS 14+）和播放视频（Android / 鸿蒙 / iOS）时启用 HDR，信息流保持 SDR'),
             ),
             const SettingsHint('全屏播放时点左上角的缩小按钮，视频会飘在角落里继续播；拖到两侧松手会吸附到最近的一边'),
           ],

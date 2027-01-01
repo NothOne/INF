@@ -54,6 +54,8 @@ export class VideoPlayer {
   private index: number = 0;
   private rawFile?: resourceManager.RawFileDescriptor | null = {} as resourceManager.RawFileDescriptor;
   private url: string | null = null;
+  private defaultSurfaceId: string = '';
+  private externalSurfaceId: string | null = null;
   private surfaceId: string = '';
   private seekTime: number = PlayConstants.PROGRESS_SEEK_TIME;
   private positionX: number = PlayConstants.POSITION_X;
@@ -82,7 +84,8 @@ export class VideoPlayer {
   constructor(playerModel: PlayerModel, textureEntry: SurfaceTextureEntry, rawFile: resourceManager.RawFileDescriptor | null, url: string | null, eventChannel: EventChannel, AudioFocus: Boolean, headers: Record<string, string> | null) {
     this.playerModel = playerModel;
     this.textureEntry = textureEntry;
-    this.surfaceId = textureEntry.getSurfaceId().toString();
+    this.defaultSurfaceId = textureEntry.getSurfaceId().toString();
+    this.surfaceId = this.defaultSurfaceId;
     this.rawFile = rawFile;
     this.url = url;
     this.eventChannel = eventChannel;
@@ -294,6 +297,52 @@ export class VideoPlayer {
       this.avPlayer?.reset();
       this.sendError(err);
     })
+  }
+
+  /**
+   * Routes decoded video frames to an external XComponent surface (e.g. for direct HDR
+   * compositing via RenderService), bypassing Flutter's SDR texture pipeline.
+   */
+  setExternalSurface(surfaceId: string): void {
+    this.externalSurfaceId = surfaceId;
+    this.applySurface(surfaceId);
+  }
+
+  /**
+   * Restores the default Flutter texture surface when [expectedSurfaceId] still owns the player,
+   * so closing an HDR surface hands playback back cleanly (e.g. to the floating mini window).
+   */
+  clearExternalSurface(expectedSurfaceId?: string): void {
+    if (expectedSurfaceId != null && this.externalSurfaceId !== expectedSurfaceId) {
+      return;
+    }
+    this.externalSurfaceId = null;
+    this.applySurface(this.defaultSurfaceId);
+  }
+
+  private applySurface(targetSurfaceId: string): void {
+    if (this.surfaceId === targetSurfaceId) {
+      return;
+    }
+    this.surfaceId = targetSurfaceId;
+    if (this.avPlayer == null) {
+      return;
+    }
+    const state = this.avPlayer.state;
+    if (
+      state === AvplayerStatus.INITIALIZED ||
+      state === AvplayerStatus.PREPARED ||
+      state === AvplayerStatus.PLAYING ||
+      state === AvplayerStatus.PAUSED ||
+      state === AvplayerStatus.COMPLETED ||
+      state === AvplayerStatus.STOPPED
+    ) {
+      try {
+        this.avPlayer.surfaceId = targetSurfaceId;
+      } catch (e) {
+        Log.w(TAG, 'set surfaceId failed: ' + JSON.stringify(e));
+      }
+    }
   }
 
   /**

@@ -14,17 +14,10 @@ void main() {
     expect(end.travel, 1);
   });
 
-  test('the page is blurred wherever it is half dissolved into the card within the light blur budget', () {
-    var peak = 0.0;
+  test('the aligned transition keeps blur at zero to stay within 120 Hz GPU budgets', () {
     for (var i = 0; i <= 100; i++) {
-      final profile = containerAlignProfile(i / 100);
-      if (profile.blur > peak) peak = profile.blur;
-      if (profile.opacity > 0.15 && profile.opacity < 0.85) {
-        expect(profile.blur, greaterThan(2), reason: 'sharp at t=${i / 100}, opacity ${profile.opacity}');
-      }
+      expect(containerAlignProfile(i / 100).blur, 0);
     }
-    expect(peak, lessThanOrEqualTo(5.5 + 0.001));
-    expect(peak, greaterThan(5.0));
   });
 
   test('the page only gains opacity, and only starts moving once it is opaque', () {

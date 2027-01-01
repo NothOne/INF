@@ -58,7 +58,15 @@ Widget buildStatusCard(
     enableImageHeroes: enableImageHeroes,
     heroScope: heroScope,
     onOpenStatus: (id) => openStatus(context, statusId: id, seed: status),
-    onOpenUser: (uid) => openUser(context, uid),
+    onOpenUser: (uid) => openUser(
+      context,
+      uid,
+      seed: uid == status.author.id
+          ? status.author
+          : uid == status.repostOf?.author.id
+              ? status.repostOf!.author
+              : null,
+    ),
     onOpenTopic: (name) {
       if (name.endsWith('[超话]')) {
         final clean = name.substring(0, name.length - 4).trim();

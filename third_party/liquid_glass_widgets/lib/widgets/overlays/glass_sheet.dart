@@ -522,7 +522,7 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
     final effectiveQuality = GlassThemeHelpers.resolveQuality(
       context,
       widgetQuality: widget.quality,
-      fallback: GlassQuality.premium,
+      fallback: GlassQuality.standard,
     );
 
     final effectiveSettings = GlassThemeHelpers.resolveSettings(

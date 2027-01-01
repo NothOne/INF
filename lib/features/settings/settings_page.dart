@@ -173,7 +173,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SettingsNavTile(
               icon: Icons.info_outline_rounded,
               title: '关于',
-              subtitle: 'INF $appVersion',
+              subtitle: 'INF $appVersion · 开源说明',
               onTap: () => openSettingsAbout(context),
             ),
           ],

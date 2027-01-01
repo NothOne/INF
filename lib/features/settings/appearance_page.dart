@@ -363,7 +363,7 @@ class _LiquidTunerState extends State<_LiquidTuner> {
           Theme(
             data: theme.copyWith(extensions: [look]),
             child: InfGlassQuality(
-              look: look.copyWith(liquidTier: LiquidTier.ultra),
+              look: look,
               child: GlassSettled(
                 child: const LiquidGlassTheme(child: _LiquidPreview()),
               ),
